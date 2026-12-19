@@ -1,0 +1,264 @@
+# 校骑潮汐｜管理与调度 API
+
+## 1. 文档信息与已确认约束
+
+| 版本 | 日期 | 状态 | 基础路径 | 配套文档 |
+|---|---|---|---|---|
+| 1.0 | 2026-12-19 | 待审阅 | /api/v1 | [数据库设计](DATABASE.md)、[PRD](PRD.md)、[架构](ARCHITECTURE.md) |
+
+沿用 DATABASE.md 第 1 节五项已确认规则。A1 保留管理员手动发起，禁止逐单确认和直接改库存。A2 积压上报只标记候选来源，匹配已有缺口。A3 单车按站内与在途聚合记账。A4 允许跨区，完成时间与里程相同时优先取车站所属区域。A5 人工与自动重试合计最多 3 次，耗尽后仅保留异常记录和待处置载货。
+
+## 2. 通用契约
+
+- HTTP REST，路径均相对 /api/v1，正文使用 UTF-8 JSON。GET 只读；POST 创建资源或发起受控动作；PATCH 局部修改，未传字段保持原值，只有明确可空的字段允许置空。拒绝未声明字段。ID 为正十进制字符串，计数和版本为整数。数据库下划线名称对应小驼峰属性。
+- 所有正常响应包含 code、message、requestId、data。失败时 data 可为 null，字段校验信息可放入 data.fields。HTTP 201 表示资源已创建，202 表示请求已持久化并受理。任务和方案状态单独读取。响应头 X-Request-Id 与 requestId 相同。布尔值使用 true 或 false。PATCH 至少提交一项允许修改的属性。
+- 会话由 Spring Security 管理。先请求 CSRF 凭据，浏览器携带 HttpOnly 会话 Cookie 和写请求头 X-CSRF-TOKEN；登录后刷新 CSRF 凭据，退出使会话失效。仅角色 ADMIN（管理员兼调度员）可操作。内部定时器无公开身份入口。由服务器确定操作者和来源。
+- 带键写请求必须使用 Idempotency-Key（假设 UUID 字符串）。按账号与键唯一，比较方法、路径、版本和规范化请求摘要。相同输入返回原操作编号和资源引用，不重新执行；同键异参返回 2002。重复请求先检查当前权限，再查去重记录，再检查业务版本。响应未知时用原键重发相同请求；已知 requestId 可查询操作结果。技术故障尚未受理时允许同键重试。
+- 配置更新携带 If-Match，值为最近读取的带双引号版本号。一般资源使用 version；模式和仿真控制使用 configVersion。版本缺失为 1001，旧版本为 2001。过期后重新读取并使用新键提交新决定。
+- **假设**：分页参数 page 从 1 开始，size 默认 20、上限 100，sort 使用字段名加 asc 或 desc，例如 createdAt,desc。响应为 items、page、size、total。默认创建时间倒序、id 倒序；任务池默认排程顺序。只允许表中声明的排序字段及 id，最后按 id 稳定排序。列表未命中返回空数组。
+- 真实时间和仿真时间均使用带偏移的 ISO 8601，例如 2026-12-19T07:30:00+08:00。from、to 按真实创建时间左闭右开；simFrom、simTo 按仿真时间左闭右开。校园时区 Asia/Shanghai，作息 localTime 使用 HH:mm:ss，weekdays 从周一 1 到周日 7。距离为米，持续时间为秒，百分比为整数，数量为整辆。默认查询当前轮次，历史列表支持 runId。
+
+成功示例：
+
+```json
+{"code":0,"message":"已受理","requestId":"r71","data":{"id":"71","state":"PENDING"}}
+```
+
+失败示例：
+
+```json
+{"code":2001,"message":"配置已变更，请重新读取","requestId":"r72","data":{"configVersion":8}}
+```
+
+### 2.1 错误码
+
+与 DATABASE.md 第 3.1 节一一对应。下表按段列出完整集合。各接口表只补充主要业务错误。所有接口均可能返回 1001、1005、5001、5003；管理接口另有 1002、1003；路径资源不存在为 1004；带键接口均可能返回 2002，带版本接口均可能返回 2001。守恒异常冻结写入时返回 5002。
+
+| 分段 | HTTP | 代码与含义 |
+|---|---|---|
+| 成功 | 200、201、202 | 0 成功或受理 |
+| 输入与访问 | 400、401、403、404、429 | 1001 参数无效，1002 未登录或登录失败，1003 权限或 CSRF 拒绝，1004 资源不存在，1005 过频 |
+| 并发 | 409 | 2001 版本过期，2002 幂等键异参，2003 状态或模式不允许，2004 认领或资源冲突 |
+| 调度 | 409 | 3001 无可用量或空位，3002 路线不通，3003 时间不足，3004 冷却或事件接管，3005 额度耗尽 |
+| 恢复 | 409 | 4001 不可重试或已耗尽，4002 超出可撤销量 |
+| 服务 | 503、500 | 5001 依赖未就绪，5002 守恒异常冻结，5003 未预期错误 |
+
+已受理后才发现的业务阻碍通过 resultCode 返回。成功读取失败记录时外层仍为 0。枚举只在 DATABASE.md 第 3 节定义；以下示例是契约示例，不代表运行记录。
+
+### 2.2 阅读接口表
+
+| 标记 | 解释 |
+|---|---|
+| 公开、管理 | 无需登录、需要 ADMIN 会话。写入均检查 CSRF。 |
+| 读、键、键版、会话 | 天然幂等只读、幂等键、幂等键加版本、按表内说明的会话动作。 |
+| 请求 | 路径花括号为必填 ID。GET 列出查询参数，其余列出 JSON 正文。问号表示可选。分页指第 2 节通用参数。 |
+| 示例 | 仅展示 data 的关键字段，默认 HTTP 200。列表省略分页元数据时仍遵守统一分页格式。无请求体标为“无”。 |
+
+## 3. 认证、会话与健康
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| GET /auth/csrf | 获取写入凭据 | 公开 | 无 | `{"header":"X-CSRF-TOKEN","token":"…"}` | 5001 | 读 | 登录前后均可 |
+| POST /auth/login | 建立会话 | 公开 | username、password | `{"id":"1","role":"ADMIN"}` | 1002、1003 | 会话，非幂等 | 账号启用，失败不泄露账号存在性 |
+| GET /auth/me | 当前身份 | 管理 | 无 | `{"id":"1","username":"admin","role":"ADMIN"}` | 1002 | 读 | 有效会话 |
+| POST /auth/logout | 退出 | 管理 | 无 | `{"loggedOut":true}` | 1002 | 会话，效果幂等 | 再次调用可返回未登录，后台继续 |
+| GET /health | 读取就绪状态 | 公开 | 无 | `{"ready":true}` | 5001、5002 | 读 | 无；只公开是否就绪 |
+
+## 4. 站点、库存与阈值
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| GET /stations | 站点筛选 | 管理 | keyword?、area?、分页 | `{"items":[{"id":"7","name":"滨江楼"}]}` | 1001 | 读 | 无 |
+| GET /stations/{id} | 查看站点和版本 | 管理 | 无 | `{"id":"7","capacity":64,"version":2}` | 1004 | 读 | 无 |
+| PATCH /stations/{id} | 修改站名、容量 | 管理 | name?、capacity?，至少一项 | `{"id":"7","version":3}` | 1001、2004 | 键版 | 容量须覆盖实物、预留车位及所有目标 |
+| GET /inventory | 首页一致快照 | 管理 | stationId? | `{"atStation":712,"inTransit":8,"total":720,"items":[{"stationId":"7","onHand":14,"reservedIn":8,"reservedOut":0,"target":22,"gap":0}]}` | 5002 | 读 | 全校汇总不随站点筛选改变 |
+| GET /stations/{id}/rides | 模拟借还曲线 | 管理 | simFrom、simTo | `{"items":[{"simAt":"2026-12-19T07:30:00+08:00","out":3,"in":1}]}` | 1001 | 读 | 仅统计 RIDE，按仿真分钟升序 |
+| GET /stations/{id}/policy | 查询目标、阈值与冷却 | 管理 | 无 | `{"baseTarget":24,"urgentPct":10,"triggerPct":20,"clearPct":40,"cooldownMinutes":10,"version":1}` | 1004 | 读 | 无 |
+| PATCH /stations/{id}/policy | 更新站点规则 | 管理 | baseTarget?、urgentPct?、triggerPct?、clearPct?、cooldownMinutes? | `{"version":2,"triggerPct":20}` | 1001、2004 | 键版 | 0＜紧急＜触发＜解除≤100，冷却正整数；不改变已发车承诺 |
+
+库存持有语义使用 BikeState。atStation 为全校 onHand 合计，inTransit 为车载总量。可用量按 onHand − reservedOut + reservedIn 计算，gap 为目标减可用量后的非负数。不得在请求中提交库存、载货量或预留量。
+
+## 5. 校园事件与调度车
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| GET /events | 检索作息 | 管理 | kind?、enabled?、stationId?、分页 | `{"items":[{"id":"4","kind":"CLASS_START","enabled":true}]}` | 1001 | 读 | 无 |
+| GET /events/{id} | 读取目标配置 | 管理 | 无 | `{"id":"4","localTime":"08:00:00","weekdays":[1,2,3,4,5],"targets":[{"stationId":"7","targetMode":"ABSOLUTE","targetValue":22}],"version":1}` | 1004 | 读 | 无 |
+| POST /events | 新增事件 | 管理 | name、kind、localTime、weekdays、targets、enabled? | 201 `{"id":"4","version":0}` | 1001、2004 | 键 | 至少一站，启用时同站同日同截止不得冲突 |
+| PATCH /events/{id} | 修改事件或启停 | 管理 | 新增字段任选，targets 传入时完整替换 | `{"enabled":false,"version":2}` | 1001、2004 | 键版 | 停用后释放未出发占用，在途继续；保存原事件快照 |
+| GET /trucks | 车队状态与配置 | 管理 | area?、enabled?、state?、分页 | `{"items":[{"id":"2","capacity":20,"area":"WEST","state":"IDLE","cargo":0,"version":1}]}` | 1001 | 读 | 无 |
+| POST /trucks | 增加运力 | 管理 | code、nodeCode、area?、capacity? | 201 `{"id":"4","state":"IDLE","capacity":20}` | 1001、2004 | 键 | 起点必须在路网，车号唯一，初始空载 |
+| PATCH /trucks/{id} | 设置容量、优先区、启停 | 管理 | capacity?、area?、enabled? | `{"id":"2","capacity":18,"version":2}` | 1001、2003 | 键版 | 仅空闲且空载，容量 1–30，不可停用最后一辆 |
+
+kind 取 EventKind，targetMode 取 TargetMode。绝对值直接生效，调整值相对基础目标计算。启用、编辑均复核目标范围。车队数量取启用记录数，默认 3 辆。area 与站点区域代码一致，null 表示全校。距离采用校园道路估算。
+
+## 6. 实时上报、巡检与总开关
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| POST /reports | 上报缺口或积压 | 管理 | stationId、reason、note? | 202 `{"requestId":"r81","taskId":"31","resultCode":0}` | 1001、3004 | 键 | reason 仅 SHORTAGE_REPORT、SURPLUS_REPORT。手动模式只登记，归并时返回原任务引用 |
+| POST /inspections | 主动巡检一次 | 管理 | stationId?，省略为全校 | 202 `{"requestId":"r82","state":"ACCEPTED"}` | 2003、3004 | 键 | 运行期间可触发；手动模式仅核查和登记，需另行主动发起 |
+| GET /dispatch-mode | 读取派车开关 | 管理 | 无 | `{"mode":"AUTO","modeEpoch":3,"configVersion":6}` | 5001 | 读 | 无 |
+| PATCH /dispatch-mode | 暂停或恢复自动调度 | 管理 | mode | `{"mode":"MANUAL","modeEpoch":4,"configVersion":7}` | 2001、2003 | 键版 | 仅实际切换递增授权版本；在途完成，未出发旧授权失效 |
+
+告警按站点独立处理，默认低于 20% 触发，低于 10% 为高紧急，达到 40% 解除。任务结束后冷却 10 个仿真分钟。已有任务合并上报，切勿将上报量累加为库存。活动事件站点关联事件；积压上报只登记可选来源。没有新任务时 taskId 可为空，使用操作编号查询处理说明。
+
+### 6.1 来源与原因映射
+
+| 入口 | source | reason | 任务语义 |
+|---|---|---|---|
+| 作息自动触发 | EVENT | EVENT_WINDOW | PRE_DISPATCH |
+| 自动巡检 | PATROL | THRESHOLD | REPLENISH |
+| 管理员上报 | REPORT | SHORTAGE_REPORT、SURPLUS_REPORT | 缺口可触发 REPLENISH，积压只记录来源 |
+| 主动创建或巡检 | MANUAL | MANUAL_TASK、MANUAL_INSPECTION | REPLENISH 或仅登记 |
+| 预调度补跑 | MANUAL | EVENT_RERUN | PRE_DISPATCH |
+| 反向补偿 | COMPENSATION | REVERSAL | COMPENSATE |
+
+表中为新建时的来源。已存在的需求保留首次来源，后续触发另记审计。补偿仍关联有效事件时采用该事件期限，否则按实时紧急度排队。
+
+## 7. 统一任务池与失败批次
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| GET /tasks | 查询任务池 | 管理 | state?、source?、taskType?、priority?、stationId?、truckId?、分页，sort 可选 deadline 或 createdAt | `{"items":[{"id":"31","state":"WAITING","priority":3}]}` | 1001 | 读 | 默认先按优先级 |
+| GET /tasks/{id} | 查询任务、认领和各次分配 | 管理 | 无 | `{"id":"31","state":"EXECUTING","truckId":"2","allocations":[{"id":"51","tripId":"41","quantity":8}]}` | 1004 | 读 | 历史可查 |
+| POST /tasks | 主动发起单站补车 | 管理 | stationId、note? | 202 `{"id":"32","source":"MANUAL","reason":"MANUAL_TASK","state":"WAITING"}` | 2003、3001、3004 | 键 | 运行中，按实时缺口核算；活动事件使用补跑，禁止自定库存或认领车辆 |
+| POST /tasks/{id}/cancel | 停止任务或补偿已送达部分 | 管理 | reasonText、compensate | 202 `{"requestKey":"v1","state":"REQUESTED"}` | 2003、4002 | 键 | 按第 8 节撤销规则，合趟只处理本任务 |
+| GET /batches/{id} | 查询执行阶段及尝试历史 | 管理 | 无 | `{"id":"61","stage":"UNLOAD","state":"RETRY_WAIT","retryCount":0,"failures":[{"attemptNo":0,"errorCode":5001}]}` | 1004 | 读 | 仅展示脱敏原因 |
+| POST /batches/{id}/retry | 人工领取一次失败批次重试 | 管理 | 无 | 202 `{"id":"61","state":"PROCESSING","retryCount":1}` | 2003、2004、4001 | 键 | 仅 RETRY_WAIT、退避已到、运行中且未耗尽；与自动重试互斥 |
+
+### 7.1 任务池典型响应
+
+```json
+{
+  "code":0,"message":"查询成功","requestId":"r90",
+  "data":{"page":1,"size":20,"total":1,"items":[{
+    "id":"31","runId":"1","source":"EVENT","taskType":"PRE_DISPATCH",
+    "reason":"EVENT_WINDOW","stationId":"7","pickupId":null,
+    "priority":3,"urgency":"NORMAL","deadline":"2026-12-19T08:00:00+08:00",
+    "simAt":"2026-12-19T07:30:00+08:00","createdAt":"2026-12-19T15:01:00+08:00",
+    "state":"WAITING","quantity":8,"delivered":0,"remaining":8,
+    "truckId":null,"cancelRequested":false,"resultCode":0
+  }]}
+}
+```
+
+remaining 为 quantity 减 delivered。优先级 1 为不超过 10 分钟的未过期预调度，2 为高紧急实时，3 为普通预调度，4 为低紧急实时。同组事件按最早截止和较大缺口排序；实时按较大缺口排序；再按创建时间和编号升序。只有任务池能认领车辆，认领时同步校验唯一活动任务、唯一活动车号和资源版本。冲突重算，禁止抢占已出发趟次。
+
+## 8. 方案、进度与撤销
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| GET /plans | 查询方案 | 管理 | state?、source?、from?、to?、分页 | `{"items":[{"id":"71","state":"EXECUTING","planned":8}]}` | 1001 | 读 | 无 |
+| GET /plans/{id} | 查询方案与路线 | 管理 | 无 | `{"id":"71","trips":[{"id":"41","truckId":"2","pickupId":"1","distanceM":1500,"allocations":[{"taskId":"31","stopNo":1,"stationId":"7","quantity":8}]}]}` | 1004 | 读 | 使用建单时路线和站名 |
+| GET /plans/{id}/progress | 查询送达与异常 | 管理 | 无 | `{"id":"71","state":"EXECUTING","planned":8,"delivered":0,"inTransit":8}` | 1004 | 读 | 以已提交阶段为准 |
+| POST /plans/pre-dispatch | 主动发起或补跑一次事件 | 管理 | eventId、localDate | 202 `{"requestId":"r93","state":"ACCEPTED"}` | 2003、2004、3003、3005 | 键 | 仅运行中、事件启用且处在提前 30 分钟窗口内，复用原需求，成功排程即执行 |
+| POST /plans/{id}/revoke | 撤销方案 | 管理 | reasonText、compensate | 202 `{"requestKey":"v2","state":"REQUESTED"}` | 2003、4002 | 键 | 只影响原方案分配，按已发车情况分开处理 |
+| GET /reversals/{requestKey} | 追踪撤销及反向任务 | 管理 | 无 | `{"requestKey":"v2","lines":[{"lineNo":1,"allocationId":"51","compensationTaskId":"39","state":"COMPENSATING","quantity":8,"compensated":0}]}` | 1004 | 读 | 原任务和方案结果保留 |
+
+### 8.1 方案进度典型响应
+
+```json
+{
+  "code":0,"message":"查询成功","requestId":"r94",
+  "data":{"id":"71","state":"EXECUTING","planned":8,"delivered":0,
+    "inTransit":8,"remaining":8,"cancelRequested":false,"resultCode":0,
+    "trips":[{"id":"41","state":"DEPARTED","truckId":"2",
+      "batches":[{"id":"60","stage":"LOAD","stopNo":0,"state":"SUCCESS"},
+                 {"id":"61","stage":"UNLOAD","stopNo":1,"state":"PENDING"}]}]}
+}
+```
+
+planned 是本次接纳量，上限 120 辆；delivered 只统计实际卸车。remaining = planned − delivered，包含仍在途部分。inTransit 由本方案已装未卸的批次数量求得。所有任务、车辆和批次状态分别使用 TaskState、TruckState 和 BatchState。成功批次禁止重做，失败批次复用原 id。
+
+**撤销语义**：compensate 必填。false 只停止未出发部分，已出发的趟次继续到达。true 另对申请时已送达且可撤销的份额申请反向搬运。当前在途部分送达后可另行申请。无可停任务且无可补数量时返回 4002。已承诺和已完成的补偿不得重复申请。每条撤销记录保留原分配编号与反向任务编号，受相同库存、限额、时间和授权校验。
+
+## 9. 审计、操作结果与模拟生成器
+
+| 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
+|---|---|---|---|---|---|---|---|
+| GET /audit-logs | 查询脱敏审计 | 管理 | planId?、taskId?、requestId?、action?、from?、to?、分页 | `{"items":[{"id":"91","planId":"71","action":"LOAD","state":"SUCCEEDED","resultCode":0}]}` | 1001 | 读 | 无删除入口 |
+| GET /operations/{requestId} | 核实异步或超时结果 | 管理 | 无 | `{"requestId":"r93","state":"SUCCEEDED","planId":"71","resultCode":0}` | 1004 | 读 | 查询最近操作结果，运输进度另查方案 |
+| GET /simulation | 查询生成器配置与状态 | 管理 | 无 | `{"runId":"1","clock":"RUNNING","simAt":"2026-12-19T07:30:00+08:00","speed":1,"tickSeconds":60,"configVersion":4}` | 5001 | 读 | 故障时仍可查最近提交点 |
+| PATCH /simulation/config | 调整实际更新频率 | 管理 | speed，正数，最多两位小数 | `{"speed":60,"tickSeconds":60,"configVersion":5}` | 1001、2003 | 键版 | 非故障；不跳过中间分钟 |
+| POST /simulation/start | 启动或恢复 | 管理 | 无 | `{"clock":"RUNNING","configVersion":6}` | 2003、5002 | 键版 | STOPPED 或 PAUSED，先核对守恒 |
+| POST /simulation/pause | 暂停仿真 | 管理 | 无 | `{"clock":"PAUSED","configVersion":7}` | 2003 | 键版 | RUNNING，完成正在提交的短事务后冻结 |
+| POST /simulation/stop | 停止调度时钟与生成器 | 管理 | 无 | `{"clock":"STOPPED","configVersion":8}` | 2003 | 键版 | RUNNING 或 PAUSED，保留轮次与载货，不清空库存 |
+| POST /simulation/step | 手动推进一次 | 管理 | 无 | `{"clock":"PAUSED","simAt":"2026-12-19T07:31:00+08:00","configVersion":9}` | 2003、2004、5002 | 键版 | 仅 PAUSED；推进 60 个仿真秒并处理所有到期阶段，结束仍暂停 |
+
+**假设**：初始 speed 为 1，每 60 个仿真秒发生一次骑行和巡检，实际更新间隔为 60 / speed 秒。停止释放定时驱动，暂停保留单步能力。单步只授权本次推进，遵守自动开关。模式与仿真控制共用 configVersion，控制变化或单步完成后递增，定时推进不改变该版本。FAULTED 必须恢复数据一致性并经启动检查，不提供强制解除接口。
+
+## 10. 调度时序与状态机
+
+### 10.1 自动预调度
+
+```mermaid
+sequenceDiagram
+    participant C as 仿真时钟
+    participant E as 事件服务
+    participant Q as 统一任务池
+    participant P as 排程器
+    participant X as 执行器
+    C->>E: 截止前30分钟检查
+    E->>E: 读取站点目标和已承诺数量
+    E->>Q: 按事件实例归并净缺口
+    Q->>P: 获取任务和空车快照
+    P->>P: 最短路和多趟时间窗校验
+    alt 模式允许且资源有效
+        P->>X: 认领车辆与任务并预留
+        X->>X: 到期分批装车和卸车
+        X->>Q: 更新送达量并释放认领
+    else 不可行或版本冲突
+        P->>Q: 保留原因与剩余需求
+    end
+```
+
+### 10.2 实时补车
+
+```mermaid
+sequenceDiagram
+    participant C as 巡检或管理员
+    participant R as 实时服务
+    participant Q as 统一任务池
+    participant X as 执行器
+    C->>R: 分钟巡检或缺车上报
+    alt 站点存在活动事件
+        R->>Q: 关联事件并复核缺口
+    else 无活动事件
+        R->>R: 检查滞回与冷却及净缺口
+        alt 自动模式且允许补车
+            R->>Q: 按告警周期归并
+            Q->>X: 按优先级和可用运力派车
+            X->>Q: 趟末重排或结束并进入冷却
+        else 手动模式或被抑制
+            R-->>C: 返回登记结果与原因
+        end
+    end
+```
+
+### 10.3 方案执行状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> EXECUTING : 执行器接管
+    EXECUTING --> EXECUTING : 下一批或重试未提交批次
+    EXECUTING --> SUCCESS : 全部送达
+    EXECUTING --> PARTIAL_SUCCESS : 结束时部分送达
+    EXECUTING --> FAILED : 结束时零送达
+    SUCCESS --> [*]
+    PARTIAL_SUCCESS --> [*]
+    FAILED --> [*]
+```
+
+任务状态与方案状态独立。任务从 WAITING 经 CLAIMED 到 EXECUTING，趟末返回 WAITING 或进入 COMPLETED、CANCELLED、EXPIRED、FAILED。终态不重开。撤销由 ReverseState 单独追踪，补偿使用新任务。重试耗尽时载货和预留保持可追溯，故障车不得再次派出。
+
+## 11. 禁止的操作
+
+不提供管理员盘点写库存、指定车载量、修改任务状态、强制抢占认领、人工确认执行、重做整个已执行方案或删除历史的接口。系统自动派车与管理员主动发起均通过统一任务池；手动上报不等于主动发车。后台唯一库存写入来源为模拟生成器与调度执行。浏览器不能冒充定时器或提交系统身份。
+
+## 12. 对 PRD / ARCHITECTURE 的回写建议
+
+- PRD F05、F07 明确积压上报、手动巡检和主动发起之间的权限边界。F06 说明区域偏好与跨区取送，F08 说明失败批次重试和按送达份额补偿。
+- PRD F02 区分停止、暂停、单步和调整倍速。架构第 10、11、14 节补充受理结果查询、配置版本、去重记录、单步时钟和同一重试额度。
+- 上游文档引用 A1–A5 的已确认规则。实现时用 OpenAPI 和真实 MySQL 接口测试核对字段、状态、业务错误与请求重放。
