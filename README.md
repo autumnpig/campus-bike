@@ -14,7 +14,8 @@
 | [API](docs/API.md) | 路径、会话、请求示例和错误码 |
 | [ACCEPTANCE](docs/ACCEPTANCE.md) | 逐项验收条件与验证方法 |
 | [AGENTS](AGENTS.md) | 编码代理工作规范和合并要求 |
-| DESIGN · `docs/DESIGN.md` | 本地界面规范，当前未纳入版本控制，远程检出时可能缺失 |
+| [DESIGN](docs/DESIGN.md) | 离线地图、调度页面与交互状态 |
+| [SCENARIO](docs/SCENARIO.md) | 南京信息工程大学校园道路、模拟骑行、事件目标和复现方法 |
 
 ## 2. 环境要求
 
@@ -63,16 +64,16 @@ campus:
     truck-count: 3
     truck-capacity: 20
     max-truck-capacity: 30
-    max-plan-quantity: 120
+    max-cycle-quantity: 120
     urgent-pct: 10
     trigger-pct: 20
     clear-pct: 40
     cooldown-minutes: 10
 ```
 
-- 连接串格式为 `jdbc:mysql://<本机主机>:<实际端口>/<独立演示库名>`。数据库凭据由本机环境提供。预设管理员登录凭据另行初始化。禁止把密码提交到仓库。
+- 连接串格式为 `jdbc:mysql://<本机主机>:<实际端口>/<独立演示库名>`。空库首次启动从环境变量 CAMPUS_ADMIN_PASSWORD 读取非空密码并创建 admin。缺少密码终止初始化，后续启动保留已有凭据。禁止提交密码。
 - 每 60 个仿真秒处理一次骑行和巡检。初始倍速假设为 1；改为 60 时，每个真实秒约推进一个仿真分钟。改变倍速不能跳过巡检。
-- 默认 3 辆调度车，每趟 20 辆单车，单趟上限 30 辆，一次调度累计上限 120 辆。
+- 默认 3 辆调度车，每趟 20 辆单车，单趟上限 30 辆。同一仿真分钟内全部触发共享 120 辆上限，未认领需求留在任务池。
 - 站点库存低于容量 20% 触发实时补车，低于 10% 为高紧急，达到 40% 解除。任务结束后冷却 10 个仿真分钟。
 - AUTO 自动生成并执行。MANUAL 暂停自动生成和自动发车，已出发趟次继续；管理员可以主动发起。暂停仿真会冻结业务时间和运输进度。
 
@@ -113,20 +114,21 @@ CREATE DATABASE `<独立演示库名>` CHARACTER SET utf8mb4 COLLATE utf8mb4_090
 
 ### 第 4 步 · 运行应用（5–8 分钟）
 
-将 APP_JAR 设置为实际交付文件的完整路径。以下启动命令要求在当前终端已配置数据库和管理员所需环境变量。
+进入交付目录，确认当前终端已配置数据库和管理员所需环境变量。
 
 ```bash
-java -jar "${APP_JAR:?设置实际可执行 JAR 路径}"
+java -jar campus-bike.jar
 ```
 
 保持进程运行。首次启动应完成 Flyway 迁移和空库场景初始化，已有轮次应恢复原进度。确认日志中没有迁移、路网加载或库存守恒错误。
 
 ### 第 5 步 · 验证健康、登录与生成器（8–10 分钟）
 
-从实际启动日志获取本机访问地址，将不带末尾斜杠的地址设为 APP_ORIGIN。在另一个终端检查健康状态。
+在另一个终端检查本机服务。
 
 ```bash
-curl --fail --show-error "${APP_ORIGIN:?设置日志中的应用地址}/api/v1/health"
+APP_ORIGIN=http://127.0.0.1:8080
+curl --fail --show-error "$APP_ORIGIN/api/v1/health"
 ```
 
 响应应包含 `data.ready=true`。浏览器打开该地址并使用预设账号登录。检查 24 个站点和全校 720 辆单车。若仿真为 STOPPED 或 PAUSED，使用启动或恢复操作。观察至少两个分钟边界，确认仿真时间推进，并选择有骑行的时段核对站点借还曲线。无骑行的分钟允许库存保持不变。
@@ -135,12 +137,14 @@ curl --fail --show-error "${APP_ORIGIN:?设置日志中的应用地址}/api/v1/h
 
 ## 6. 快速验证
 
-登录后通过管理页面操作，并用浏览器网络面板核对下表中的请求与结果。路径省略 `/api/v1`。写操作遵守 [API 通用契约](docs/API.md)，使用有效会话、CSRF 凭据与幂等键，配置更新还要提供最新 If-Match 版本。
+通过管理页面操作，用浏览器网络面板核对下表。路径省略 `/api/v1`。先 GET /auth/csrf，保留会话 Cookie，用 X-CSRF-TOKEN 提交 POST /auth/login，登录后重新获取令牌。全部写请求校验令牌，退出后会话失效。普通配置使用 If-Match，高风险操作使用 Idempotency-Key，具体组合见 [API 通用契约](docs/API.md)。
+
+标准场景 nuist-pukou-v1 使用种子 20261219。重建前通过 GET /dashboard 检查在途摘要，携带 configVersion 对应的 If-Match、幂等键、当前 roundId、transportVersion、scenarioVersion 和 confirmed=true 提交 POST /simulation/rounds。可指定作息起点 startAt。新轮次暂停，旧轮次只读。对应 SIM-08。
 
 | 步骤 | 如何操作 | 观察结果 | 验收编号 |
 |---|---|---|---|
 | 1. 查看仿真 | GET /simulation，暂停后使用 POST /simulation/step，最后恢复运行 | 单步只推进 60 个仿真秒，结束仍为 PAUSED；恢复后为 RUNNING | SIM-01、SIM-03 |
-| 2. 触发巡检 | 确认 AUTO，选择无活动事件的站点，调用 POST /inspections。用返回的编号查询 GET /operations/{requestId} | 受理返回 202；无缺口时允许没有新任务 | RT-06 |
+| 2. 触发巡检 | 确认 AUTO，选择无活动事件的站点，调用 POST /inspections | 同步返回 200 和检查结果，按分钟归并，无缺口时允许没有新任务 | RT-06 |
 | 3. 查看任务池 | 使用 GET /tasks，选择有净缺口的事件或等待模拟库存跌破阈值 | 可核对来源、数量、优先级和认领车辆；重复上报不重复派车 | PRE-01、RT-01、QUE-01 |
 | 4. 跟踪方案 | 从 GET /plans 选择实际方案，查询 GET /plans/{id}/progress | PENDING → EXECUTING，最终按实际送达量记录 SUCCESS、PARTIAL_SUCCESS 或 FAILED；已受理不等于已送达 | EXE-02 |
 | 5. 切换开关 | GET /dispatch-mode 获取 configVersion，再用 PATCH /dispatch-mode 切换到 MANUAL。主动巡检后重新读取版本并恢复 AUTO | 手动模式只登记此次巡检，已出发趟次继续；恢复时按最新缺口判断 | SAFE-02、SAFE-03 |
@@ -149,6 +153,8 @@ curl --fail --show-error "${APP_ORIGIN:?设置日志中的应用地址}/api/v1/h
 若无可执行方案，先核对场景时间、启用事件、净缺口、冷却、可用来源和时间窗。可以选择已有缺口的场景进行验收，禁止通过直接修改库存制造结果。
 
 ## 7. 测试与 CI
+
+规范文档 PR 由项目负责人审阅后合并，免除本次 CI 检查。迭代 0 必须实际验证构建、启动、健康检查和测试，合并后执行 CI-03、CI-04。
 
 下表为工程初始化后的命令约定。先核对脚本定义和工具版本。集成测试与浏览器测试使用独立 MySQL 8 验收库，浏览器连接真实验收服务。
 

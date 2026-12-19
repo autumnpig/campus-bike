@@ -62,7 +62,7 @@ M 包含 R。R+S 表示同时引入两组。每张表均有 id 主键。下文�
 | ReverseState | REQUESTED 已登记，CANCELLED 已停止后续趟次，COMPENSATING 补偿中，COMPENSATED 已补足，PARTIAL 部分补偿，FAILED 无法补偿 |
 | OpState | ACCEPTED 已受理，SUCCEEDED 成功，REJECTED 拒绝，FAILED 失败 |
 | Priority | 1 临近截止预调度，2 高紧急实时，3 普通预调度，4 低紧急实时 |
-| Phase | READY 等待推进，TRANSPORT 运输，RIDE 骑行，EVENT 事件，DEMAND 需求归并，DISPATCH 派车 |
+| Phase | READY 等待推进，CLOCK 推进，TRANSPORT 运输，RETRY 到期重试，RIDE 骑行，EVENT 事件与巡检上报，DISPATCH 需求与派车，AUDIT 审计进度 |
 
 来源记录首次触发者，类型决定调度规则，原因记录具体动作。EVENT 对应 EVENT_WINDOW；PATROL 对应 THRESHOLD；REPORT 对应两种上报；MANUAL 对应 MANUAL_TASK、MANUAL_INSPECTION、EVENT_RERUN；COMPENSATION 对应 REVERSAL。归并请求不覆盖原始来源，追加操作日志。积压上报本身不产生任务。实时任务无硬截止，补偿沿用仍生效的事件期限，否则按实时紧急度排序。
 
@@ -92,7 +92,7 @@ M 包含 R。R+S 表示同时引入两组。每张表均有 id 主键。下文�
 | role | E(Role) | 固定角色 | ADMIN | 管理与调度共用 |
 | enabled | B | 非空 | 1 | 允许登录 |
 
-UQ(username)。初始化建立一个账号，应用不提供注册。
+UQ(username)。空库首次启动创建 admin，从 CAMPUS_ADMIN_PASSWORD 读取非空密码，仅保存密码摘要。缺失时终止初始化，后续启动保留原摘要。应用不提供注册。
 
 ### 4.2 station · 站点（M）
 
@@ -117,7 +117,7 @@ UQ(code)，UQ(node_code)，IX(area,name)。容量变更锁定库存与目标配�
 | clear_pct | N | 至多 100 | 40 | 达到即解除 |
 | cooldown_minutes | N | 大于 0 | 10 | 仿真分钟 |
 
-UQ(station_id)。校验 0 < urgent_pct < trigger_pct < clear_pct ≤ 100。配置与事件目标交叉校验。
+UQ(station_id)。校验 0 < urgent_pct < trigger_pct < clear_pct ≤ 100。百分比乘容量向上取整后，另须 0＜触发辆数＜解除辆数≤base_target≤capacity，修改容量时同查，违规 400/1001。日常保护基础目标。活动事件允许低于解除辆数，必须有方向、原因和合法容量。
 
 ### 4.4 campus_event · 校园作息（M）
 
@@ -139,6 +139,8 @@ IX(enabled,local_time)。假设作息按周重复，API 使用 1–7 的星期�
 | station_id | ID | FK station | 必填 | 受影响站点 |
 | target_mode | E(TargetMode) | 非空 | 必填 | 绝对或相对 |
 | target_value | INT | 可为负调整量 | 必填 | 求值后在 0 至容量内 |
+| direction | V(12) | SUPPLY 或 DEMAND | 必填 | 可供给或需要保有 |
+| rationale | V(256) | 非空白 | 必填 | 事件流向与目标依据 |
 
 UQ(event_id,station_id)，IX(station_id,event_id)。随父事件版本整体更新。串行检查同站同星期同截止时间的启用冲突，重叠窗口取最早截止。
 
@@ -155,6 +157,8 @@ UQ(event_id,station_id)，IX(station_id,event_id)。随父事件版本整体更�
 | tick_seconds | N | 固定 60 | 60 | 骑行与巡检的业务间隔 |
 | seed | BIGINT | 不可变 | 必填 | 随机种子 |
 | scene_version | V(64) | 不可变 | 必填 | 本地场景和路网版本 |
+| start_at | T | 不可变 | 必填 | 仿真起点 |
+| scene_snapshot | JSON | 非空 | 必填 | 版本、初始站点、路网引用与参数；归档时附最后配置 |
 | cursor_no | ID | 单调递增 | 0 | 最后提交的有序输入 |
 | phase | E(Phase) | 非空 | READY | 同秒恢复点，见第 6 节 |
 | config_version | ID | 单调递增 | 0 | 配置修改版本，与时钟进度分离 |
@@ -197,6 +201,8 @@ UQ(run_id,code)，IX(run_id,enabled,state,available_at)。默认初始化 3 辆�
 | 字段名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | demand_key | V(160) | 轮次内唯一 | 必填 | 事件实例、告警周期或补偿分配键 |
+| event_instance_id | V(96) | 可空，预调度必填 | NULL | 当地日期、事件 ID、窗口起止，跨午夜使用完整日期 |
+| demand_round | N | ≥1 | 1 | 同一实例同站的新缺口序号 |
 | source | E(Source) | 非空 | 必填 | 首次触发来源 |
 | task_type | E(TaskType) | 非空 | 必填 | 需求类型 |
 | reason | E(Reason) | 非空 | 必填 | 原因 |
@@ -209,13 +215,14 @@ UQ(run_id,code)，IX(run_id,enabled,state,available_at)。默认初始化 3 辆�
 | state | E(TaskState) | 非空 | WAITING | 当前状态 |
 | quantity | N | 正整数 | 必填 | 核定需求总量，含已送达 |
 | delivered | N | ≤ quantity | 0 | 累计已卸车 |
+| claimed_pending | N | 与 delivered 之和≤quantity | 0 | 已认领未完成，含冻结承诺 |
 | truck_id | ID | 可空 FK dispatch_truck | NULL | 唯一当前认领者 |
 | cancel_requested | B | 非空 | 0 | 当前趟后停止 |
 | sim_at | T | 非空 | 必填 | 首次需求时刻 |
 | result_code | N | 第 3.1 节 | 0 | 最近结果或未满足原因 |
 | snapshot | JSON | 非空 | 必填 | 目标、配置版本与到期核算依据 |
 
-UQ(run_id,demand_key)，IX(run_id,state,priority,deadline)，IX(run_id,station_id,state)，IX(truck_id,state)。剩余量为 quantity − delivered。归并只更新等待任务，未认领时重新计算未承诺缺口。在途任务保持数量，趟末复核剩余需求。
+UQ(run_id,demand_key)，UQ(run_id,station_id,event_instance_id,demand_round)，IX(run_id,state,priority,deadline)，IX(run_id,station_id,state)，IX(truck_id,state)。站点和仿真轮次提供隔离范围，事件需求键为 (eventInstanceId,demandRound)。非事件类实例留空，补偿按原分配和请求去重。终态可认领量为 0；其他任务为 quantity − claimed_pending − delivered。未完成分配持有期间仍须遵守唯一认领，禁止并发再领。归并时只更新自由余额，不重复减预留。snapshot 保存生成时刻、相关站点实物基线、目标和流水位置。
 
 ### 4.10 dispatch_plan · 方案（M+S）
 
@@ -226,15 +233,15 @@ UQ(run_id,demand_key)，IX(run_id,state,priority,deadline)，IX(run_id,station_i
 | mode_epoch | ID | 非空 | 必填 | 授权版本 |
 | source | E(Source) | 非空 | 必填 | 启动来源 |
 | state | E(PlanState) | 非空 | PENDING | 方案结果 |
-| planned | N | 1 至 120 | 必填 | 本次接纳量 |
-| delivered | N | ≤ planned | 0 | 已卸车总量 |
+| claimed | N | 1 至 120 | 必填 | 本周期实际认领总量，取消不退额度 |
+| delivered | N | ≤ claimed | 0 | 已卸车总量 |
 | sim_at | T | 非空 | 必填 | 方案生成时间 |
 | finish_at | T | 可空 | NULL | 结算时刻 |
 | cancel_requested | B | 非空 | 0 | 关闭未发车授权 |
 | result_code | N | 第 3.1 节 | 0 | 执行结果 |
-| snapshot | JSON | 非空 | 必填 | 输入版本、任务份额、授权及未排原因 |
+| snapshot | JSON | 非空 | 必填 | 仅已认领分配的版本、授权、基线与全部趟次终态时的站点快照 |
 
-UQ(run_id,execution_key)，UQ(run_id,cycle_no)，IX(run_id,state,created_at)。同周期合并需求，禁止拆单突破 120 辆。任务跨方案的实际份额查分配明细。
+UQ(run_id,execution_key)，UQ(run_id,cycle_no)，IX(run_id,state,created_at)。cycle_no 为仿真 UTC 秒数整除 60，按分钟边界统一认领。无认领不建方案。同周期不可拆单突破 120 辆。任务跨方案的实际份额查分配明细。全部趟次完成、取消或冻结并登记异常即按 delivered 与 claimed 结算，不等待任务余额。
 
 ### 4.11 dispatch_trip · 趟次（M）
 
@@ -251,6 +258,7 @@ UQ(run_id,execution_key)，UQ(run_id,cycle_no)，IX(run_id,state,created_at)。�
 | eta | T | 非空 | 必填 | 最后一次卸车预计完成 |
 | finish_at | T | 可空 | NULL | 实际结束 |
 | distance_m | N | 非空 | 必填 | 含空驶和载货 |
+| traveled_m | N | ≤ distance_m | 0 | 已行驶路段米数，按经过的边序号去重 |
 | route | JSON | 非空 | 必填 | 节点、停靠顺序、路网版本和站名快照 |
 
 UQ(plan_id,trip_no)，UQ(active_truck_id)，IX(truck_id,depart_at)。RESERVED、DEPARTED、BLOCKED 必须持有活动车号，其余状态置空。
@@ -388,9 +396,9 @@ erDiagram
 ## 6. 库存、任务与并发
 
 1. **唯一写入方**为模拟生成器（INIT、RIDE）和调度执行（LOAD、UNLOAD），共用库存服务。管理员上报、调整目标、暂停、补跑均不得直接写实物数量。AT_STATION 为 on_hand 合计，IN_TRANSIT 为 cargo 合计，两者恒为 720。预留永不重复计数。
-2. **时钟**按仿真秒依次处理 TRANSPORT、RIDE、EVENT、DEMAND、DISPATCH，再回 READY。仅分钟边界产生骑行和巡检。同秒到达先卸车再核算截止。simulation_run 的 phase、cursor_no 与该阶段变动一起持久化。输入按种子、轮次、时刻和站序复现，零流动也推进游标。
+2. **时钟**按仿真秒依次处理 CLOCK、TRANSPORT、RETRY、RIDE、EVENT、DISPATCH、AUDIT，再回 READY。骑行、事件巡检上报归并及新认领仅在分钟边界。输入按场景版本、种子、时刻和站序生成，禁止把新轮次 ID 混入随机数。游标随提交推进，暂停保留真实时间退避，恢复立即处理到期重试。
 3. **短写锁**按当前轮次、任务、方案、车辆、趟次与批次、站点编号升序获取，相关写入比较 version 与原状态。读快照后在事务外运行 Dijkstra 路径查询和贪心排程。落库时复核时钟、模式授权、预计时间、可取实物和空位，条件不符返回 2001 或 2004 并重新读取。配置修改同样锁运行记录，避免改变承诺中的约束。
-4. **去重**按事件、站点与当地截止日期生成事件键；按站点与告警周期生成实时键。上报与巡检汇合时更新同一未结需求。冷却到期后仍有缺口才开启下个周期。已撤销触发实例不得由同一输入重建。净缺口为目标减去 on_hand − reserved_out + reserved_in 后取非负。已装车时来源预留转实扣，目的预留直到卸车才释放。
+4. **去重**按 4.9 的事件需求键或站点和告警周期归并。终态后同窗再次出现新缺口才递增 demand_round，幂等键必须含需求轮次。取消记录带冷却及实例抑制标记，相同需求禁止自动重建。净缺口为目标减去 (on_hand − reserved_out + reserved_in) 后取非负。已装车时来源预留转实扣，目的预留直到卸车才释放。
 5. **认领**在同一事务条件更新 WAITING 且无认领车的任务、IDLE 空车，写入唯一活动车号与活动任务号，预留取送资源。合趟须同源、同路、各站时间可行、装载合法且不延误优先任务；任一任务冲突则整次认领不生效。不同车辆只在趟次间调整顺序。车辆故障保持占用。
 6. **任务迁移**：WAITING → CLAIMED → EXECUTING。趟末足量进入 COMPLETED，尚有有效缺口返回 WAITING。未出发释放认领后可重排、CANCELLED 或 EXPIRED；在途撤销只设置 cancel_requested，当前趟完成后停止余量。全部实际送达仍记 COMPLETED。不可恢复失败记 FAILED。终态不复用，补偿另建任务。
 
@@ -411,6 +419,10 @@ erDiagram
 | 审计追踪 | operation_log(plan_id,created_at) 和 (request_id,id) 连接受理及最终结果；日期按左闭右开查询。 |
 | 重试与恢复 | execution_batch(state,retry_at) 仅取到期失败项，batch_failure(batch_id,attempt_no) 展开原因。 |
 
-## 9. 对 PRD / ARCHITECTURE 的回写建议
+## 9. 轮次隔离与查询边界
 
-将已确认的积压上报来源语义、区域优先条件、共享重试次数及在途冻结行为写入 PRD 的 F05–F08。架构文档补入活动分配唯一约束、仿真阶段游标和配置版本，区分真实时间重试与业务时间推进。两份上游文档同步明确停止、暂停和单步推进的差异。
+simulation_run.id 对外为 roundId；run_id 为内部外键，scene_version 对外为 scenarioVersion。重建前检查管理员、确认标记、旧轮次和在途摘要，锁定运行记录后再次核对，原子归档旧轮次并初始化新轮次。只按当前轮次核算 720 辆。禁止修改归档数据。历史路线以 scene_snapshot 引用的版本和趟次节点序列回放。
+
+候选车依次按完成时间升序、总距离升序、本区域优先、车辆编号升序、来源站编号升序。效果统计按架构 11.8，用分配关联的 LOAD、UNLOAD 与 traveled_m 归因，RIDE 和其他方案分别列示。
+
+operation_log 的 dedup_key 只承担高风险写入去重；认领另有唯一活动分配与车辆约束。审计按 action、主体、真实与仿真时间查询；上报按站点、reason、处理结果查询；异步进度仅按 request_id 追踪运输执行及重试。配置更新检查资源 version；模式和仿真控制用 config_version；mode_epoch 仅用于发车授权。表间关系保持完整，不增加独立缓存或阶段恢复表。
