@@ -1,0 +1,20 @@
+# 本机配置和运行文件
+.DS_Store
+.idea/
+.vscode/
+*.iml
+.work/
+*.log
+logs/
+.env
+.env.*
+!.env.example
+application-local.*
+
+# 构建与测试产物
+target/
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
