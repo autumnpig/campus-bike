@@ -25,6 +25,7 @@ export default defineConfig({
       DB_URL: requireEnvironment("DB_E2E_URL"),
       DB_USER: requireEnvironment("DB_E2E_USER"),
       DB_PASSWORD: requireEnvironment("DB_E2E_PASSWORD"),
+      CAMPUS_ADMIN_PASSWORD: requireEnvironment("CAMPUS_E2E_ADMIN_PASSWORD"),
     },
     gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
     timeout: 30_000,

@@ -3,6 +3,172 @@ info:
   title: 校骑潮汐 API
   version: 0.1.0
 paths:
+  /api/v1/auth/csrf:
+    get:
+      operationId: getCsrf
+      summary: 获取当前会话的写入凭据
+      security: []
+      responses:
+        "200":
+          description: 写入凭据
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AuthSuccess"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [header, token]
+                        properties:
+                          header:
+                            type: string
+                            enum: [X-CSRF-TOKEN]
+                          token:
+                            type: string
+                            minLength: 1
+        "503":
+          $ref: "#/components/responses/AuthUnavailable"
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: 登录并建立管理员会话
+      security:
+        - session: []
+          csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  pattern: '\S'
+                password:
+                  type: string
+                  format: password
+                  pattern: '\S'
+      responses:
+        "200":
+          description: 登录成功，需要刷新写入凭据
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AuthSuccess"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [id, role]
+                        properties:
+                          id:
+                            $ref: "#/components/schemas/AdminId"
+                          role:
+                            $ref: "#/components/schemas/AdminRole"
+        "400":
+          $ref: "#/components/responses/InvalidAuthInput"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AuthDenied"
+        "429":
+          description: 登录频率超限
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "503":
+          $ref: "#/components/responses/AuthUnavailable"
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentAdmin
+      summary: 读取当前管理员身份
+      security:
+        - session: []
+      responses:
+        "200":
+          description: 当前管理员身份
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AuthSuccess"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [id, username, role]
+                        properties:
+                          id:
+                            $ref: "#/components/schemas/AdminId"
+                          username:
+                            type: string
+                            enum: [admin]
+                          role:
+                            $ref: "#/components/schemas/AdminRole"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AuthDenied"
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: 退出并撤销当前会话
+      security:
+        - session: []
+          csrf: []
+      responses:
+        "200":
+          description: 会话已撤销
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AuthSuccess"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: false
+                        required: [loggedOut]
+                        properties:
+                          loggedOut:
+                            type: boolean
+                            enum: [true]
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/AuthDenied"
+        "503":
+          $ref: "#/components/responses/AuthUnavailable"
   /api/v1/health:
     get:
       operationId: getHealth
@@ -28,6 +194,53 @@ paths:
               schema:
                 $ref: "#/components/schemas/UnavailableResponse"
 components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: JSESSIONID
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-TOKEN
+      description: 凭据与当前浏览器会话绑定，由 GET /api/v1/auth/csrf 返回
+  responses:
+    InvalidAuthInput:
+      description: 参数无效
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AuthError"
+    Unauthenticated:
+      description: 未登录或登录失败
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AuthError"
+    AuthDenied:
+      description: 权限不足或写入凭据无效
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AuthError"
+    AuthUnavailable:
+      description: 认证服务暂不可用
+      headers:
+        X-Request-Id:
+          $ref: "#/components/headers/RequestId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AuthError"
   headers:
     RequestId:
       description: 与响应正文中的 requestId 一致
@@ -35,6 +248,41 @@ components:
       schema:
         $ref: "#/components/schemas/RequestId"
   schemas:
+    AdminId:
+      type: string
+      pattern: '^[1-9][0-9]*$'
+    AdminRole:
+      type: string
+      enum: [ADMIN]
+    AuthSuccess:
+      type: object
+      additionalProperties: false
+      required: [code, message, requestId, data]
+      properties:
+        code:
+          type: integer
+          enum: [0]
+        message:
+          $ref: "#/components/schemas/Message"
+        requestId:
+          $ref: "#/components/schemas/RequestId"
+        data:
+          type: object
+    AuthError:
+      type: object
+      additionalProperties: false
+      required: [code, message, requestId, data]
+      properties:
+        code:
+          type: integer
+          enum: [1001, 1002, 1003, 1005, 5001]
+        message:
+          $ref: "#/components/schemas/Message"
+        requestId:
+          $ref: "#/components/schemas/RequestId"
+        data:
+          type: object
+          nullable: true
     RequestId:
       type: string
       format: uuid

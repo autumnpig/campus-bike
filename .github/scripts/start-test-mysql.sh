@@ -7,7 +7,10 @@ MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
 export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
 integration_password=$(openssl rand -hex 24)
 browser_password=$(openssl rand -hex 24)
-printf '::add-mask::%s\n' "$MYSQL_ROOT_PASSWORD" "$integration_password" "$browser_password"
+test_admin_password=$(openssl rand -hex 24)
+e2e_admin_password=$(openssl rand -hex 24)
+printf '::add-mask::%s\n' "$MYSQL_ROOT_PASSWORD" "$integration_password" "$browser_password" \
+  "$test_admin_password" "$e2e_admin_password"
 
 docker run --detach --rm --name "$mysql_container" --publish 127.0.0.1::3306 \
   --env MYSQL_ROOT_PASSWORD mysql:8.0.45
@@ -44,4 +47,6 @@ mysql_endpoint=$(docker port "$mysql_container" 3306/tcp)
   printf 'DB_E2E_URL=jdbc:mysql://%s/campus_bike_browser\n' "$mysql_endpoint"
   printf 'DB_E2E_USER=campus_browser\n'
   printf 'DB_E2E_PASSWORD=%s\n' "$browser_password"
+  printf 'CAMPUS_TEST_ADMIN_PASSWORD=%s\n' "$test_admin_password"
+  printf 'CAMPUS_E2E_ADMIN_PASSWORD=%s\n' "$e2e_admin_password"
 } >> "${GITHUB_ENV:?}"

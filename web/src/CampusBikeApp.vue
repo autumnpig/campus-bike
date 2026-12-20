@@ -1,51 +1,207 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
+import {
+  ApiError,
+  type Administrator,
+  login,
+  logout,
+  readAdministrator,
+  readHealth,
+} from "./api";
+import AdminLayout from "./AdminLayout.vue";
 import ServiceStatus from "./ServiceStatus.vue";
 
+const administrator = ref<Administrator | null>(null);
+const path = ref(window.location.pathname);
 const status = ref<"checking" | "ready" | "unavailable">("checking");
+const sessionChecked = ref(false);
+const syncing = ref(false);
+const busy = ref(false);
+const username = ref("");
+const password = ref("");
+const issue = ref<{ message: string; requestId?: string } | null>(null);
+let sessionChannel: BroadcastChannel;
 
-async function readReadiness(): Promise<boolean> {
-  const response = await fetch("/api/v1/health", { cache: "no-store" });
-  if (!response.ok) {
-    return false;
-  }
-
-  const payload: unknown = await response.json();
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    "code" in payload &&
-    payload.code === 0 &&
-    "data" in payload &&
-    typeof payload.data === "object" &&
-    payload.data !== null &&
-    "ready" in payload.data &&
-    payload.data.ready === true
-  );
+function report(error: unknown, message: string) {
+  issue.value =
+    error instanceof ApiError
+      ? { message: error.message, requestId: error.requestId }
+      : { message };
 }
 
-onMounted(() =>
-  readReadiness().then(
-    (ready) => {
-      status.value = ready ? "ready" : "unavailable";
-    },
-    () => {
-      status.value = "unavailable";
-    },
-  ),
-);
+async function checkHealth() {
+  status.value = "checking";
+  try {
+    const result = await readHealth();
+    status.value = result.ready ? "ready" : "unavailable";
+  } catch {
+    status.value = "unavailable";
+  }
+}
+
+async function checkSession() {
+  if (syncing.value || busy.value) {
+    return;
+  }
+  syncing.value = true;
+  try {
+    administrator.value = await readAdministrator();
+    sessionChecked.value = true;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      administrator.value = null;
+      sessionChecked.value = true;
+    } else {
+      report(error, "无法检查登录状态，请重试");
+    }
+  } finally {
+    syncing.value = false;
+  }
+}
+
+function checkVisibleSession() {
+  if (document.visibilityState === "visible") {
+    void checkSession();
+  }
+}
+
+async function checkAvailability() {
+  issue.value = null;
+  await Promise.all([checkHealth(), checkSession()]);
+}
+
+function showHome() {
+  window.history.replaceState(null, "", "/");
+  path.value = "/";
+}
+
+async function submitLogin() {
+  if (
+    busy.value ||
+    syncing.value ||
+    !sessionChecked.value ||
+    status.value !== "ready"
+  ) {
+    return;
+  }
+  if (!username.value.trim() || !password.value.trim()) {
+    issue.value = { message: "请输入账号和密码" };
+    return;
+  }
+  issue.value = null;
+  busy.value = true;
+  try {
+    const currentAdministrator = await login(username.value, password.value);
+    showHome();
+    administrator.value = currentAdministrator;
+  } catch (error) {
+    report(error, "无法确认登录结果，请重新检查");
+  } finally {
+    password.value = "";
+    busy.value = false;
+  }
+}
+
+async function submitLogout() {
+  if (busy.value || syncing.value) {
+    return;
+  }
+  issue.value = null;
+  busy.value = true;
+  try {
+    await logout();
+    administrator.value = null;
+    showHome();
+    sessionChannel.postMessage("logout");
+  } catch (error) {
+    report(error, "无法确认退出结果，请重试");
+  } finally {
+    busy.value = false;
+    if (issue.value) {
+      await checkSession();
+    }
+  }
+}
+
+onMounted(() => {
+  sessionChannel = new BroadcastChannel("campus-bike-session");
+  sessionChannel.addEventListener("message", checkVisibleSession);
+  document.addEventListener("visibilitychange", checkVisibleSession);
+  window.addEventListener("focus", checkVisibleSession);
+  window.addEventListener("pageshow", checkVisibleSession);
+  void checkAvailability();
+});
+
+onUnmounted(() => {
+  sessionChannel.close();
+  document.removeEventListener("visibilitychange", checkVisibleSession);
+  window.removeEventListener("focus", checkVisibleSession);
+  window.removeEventListener("pageshow", checkVisibleSession);
+});
 </script>
 
 <template>
-  <main>
-    <h1>校骑潮汐</h1>
-    <ServiceStatus :state="status" />
+  <AdminLayout
+    v-if="administrator"
+    :username="administrator.username"
+    :path="path"
+    :busy="busy || syncing"
+    @logout="submitLogout"
+  >
+    <p v-if="issue" class="issue" role="alert">
+      {{ issue.message }}
+      <span v-if="issue.requestId">（请求编号 {{ issue.requestId }}）</span>
+    </p>
+  </AdminLayout>
+  <main v-else class="login-page">
+    <section class="login-panel" aria-labelledby="login-title">
+      <h1 id="login-title">校骑潮汐</h1>
+      <ServiceStatus :state="status" />
+      <form class="login-form" @submit.prevent="submitLogin">
+        <label for="username">账号</label>
+        <input
+          id="username"
+          v-model="username"
+          autocomplete="username"
+          :disabled="busy"
+          aria-required="true"
+        />
+        <label for="password">密码</label>
+        <input
+          id="password"
+          v-model="password"
+          type="password"
+          autocomplete="current-password"
+          :disabled="busy"
+          aria-required="true"
+        />
+        <p v-if="issue" class="issue" role="alert">
+          {{ issue.message }}
+          <span v-if="issue.requestId">（请求编号 {{ issue.requestId }}）</span>
+        </p>
+        <button
+          class="primary"
+          :disabled="busy || syncing || !sessionChecked || status !== 'ready'"
+          type="submit"
+        >
+          {{ busy ? "正在登录" : "登录" }}
+        </button>
+        <button
+          v-if="issue || status === 'unavailable'"
+          type="button"
+          :disabled="busy || syncing || status === 'checking'"
+          @click="checkAvailability"
+        >
+          重新检查
+        </button>
+      </form>
+    </section>
   </main>
 </template>
 
 <style>
-body {
-  margin: 0;
+:root {
+  color-scheme: light;
   background: #fff;
   color: #171717;
   font:
@@ -54,16 +210,98 @@ body {
     "Noto Sans CJK SC",
     system-ui,
     sans-serif;
+  font-variant-numeric: tabular-nums;
+  --surface: #f5f5f5;
+  --muted: #525252;
+  --line: #ddd;
 }
 
-main {
-  padding: 32px;
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-weight: 600;
 }
 
 h1 {
-  margin: 0;
   font-size: 24px;
-  font-weight: 600;
   line-height: 32px;
+}
+
+h2 {
+  font-size: 18px;
+  line-height: 26px;
+}
+
+button,
+input {
+  height: 40px;
+  border: 1px solid #8a8a8a;
+  border-radius: 10px;
+  padding: 0 12px;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.primary {
+  color: #fff;
+  background: #171717;
+  border-color: #171717;
+}
+
+.login-page {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 24px;
+  background: var(--surface);
+}
+
+.login-panel {
+  width: min(100%, 400px);
+  padding: 32px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.login-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.login-form input {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.issue {
+  margin: 0;
+  color: #b42318;
+  overflow-wrap: anywhere;
 }
 </style>

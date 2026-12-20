@@ -6,8 +6,10 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
@@ -15,6 +17,10 @@ import org.springframework.test.context.ActiveProfiles;
 class DatabaseBootstrapIT {
   @Autowired private Flyway flyway;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private PasswordEncoder passwords;
+
+  @Value("${CAMPUS_TEST_ADMIN_PASSWORD}")
+  private String password;
 
   @Test
   void initializesMySqlSchemaAndReusesMigrationHistory() {
@@ -35,5 +41,11 @@ class DatabaseBootstrapIT {
         .filteredOn(migration -> MigrationVersion.fromVersion("1").equals(migration.getVersion()))
         .hasSize(1);
     assertThat(flyway.migrate().migrationsExecuted).isZero();
+    assertThat(jdbc.queryForList("SELECT username FROM admin_account", String.class))
+        .containsExactly("admin");
+    String storedHash =
+        jdbc.queryForObject("SELECT password_hash FROM admin_account", String.class);
+    assertThat(storedHash).isNotEqualTo(password);
+    assertThat(passwords.matches(password, storedHash)).isTrue();
   }
 }
