@@ -31,10 +31,12 @@ mysql_root --execute='SELECT 1' >/dev/null
 mysql_root --execute="
 CREATE DATABASE campus_bike_integration CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 CREATE DATABASE campus_bike_browser CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE campus_bike_bootstrap CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'campus_integration'@'%' IDENTIFIED BY '$integration_password';
 CREATE USER 'campus_browser'@'%' IDENTIFIED BY '$browser_password';
 GRANT ALL ON \`campus\_bike\_integration\`.* TO 'campus_integration'@'%';
 GRANT ALL ON \`campus\_bike\_browser\`.* TO 'campus_browser'@'%';
+GRANT ALL ON \`campus\_bike\_bootstrap\`.* TO 'campus_integration'@'%';
 SELECT SCHEMA_NAME, DEFAULT_COLLATION_NAME
 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'campus_bike_integration';
 "
@@ -44,6 +46,7 @@ mysql_endpoint=$(docker port "$mysql_container" 3306/tcp)
   printf 'DB_TEST_URL=jdbc:mysql://%s/campus_bike_integration\n' "$mysql_endpoint"
   printf 'DB_TEST_USER=campus_integration\n'
   printf 'DB_TEST_PASSWORD=%s\n' "$integration_password"
+  printf 'DB_BOOTSTRAP_URL=jdbc:mysql://%s/campus_bike_bootstrap\n' "$mysql_endpoint"
   printf 'DB_E2E_URL=jdbc:mysql://%s/campus_bike_browser\n' "$mysql_endpoint"
   printf 'DB_E2E_USER=campus_browser\n'
   printf 'DB_E2E_PASSWORD=%s\n' "$browser_password"

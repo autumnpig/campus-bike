@@ -57,7 +57,6 @@ test("管理员登录、访问管理页面并退出", async ({ page }) => {
   ).toBeVisible();
   await page.getByRole("button", { name: "退出登录" }).click();
   await expect(login).toBeVisible();
-  await otherTab.bringToFront();
   await expect(
     otherTab.getByRole("button", { name: "登录", exact: true }),
   ).toBeVisible();

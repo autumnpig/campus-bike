@@ -45,7 +45,7 @@ class DatabaseBootstrapIT {
         .containsExactly("admin");
     String storedHash =
         jdbc.queryForObject("SELECT password_hash FROM admin_account", String.class);
-    assertThat(storedHash).isNotEqualTo(password);
+    assertThat(password.equals(storedHash)).isFalse();
     assertThat(passwords.matches(password, storedHash)).isTrue();
   }
 }

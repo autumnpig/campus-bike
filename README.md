@@ -105,4 +105,4 @@ HTTP 200 的正文包含 `code=0` 与 `data.ready=true`，`X-Request-Id` 和正�
 
 ## GitHub Actions
 
-[工作流](.github/workflows/ci.yml)在 PR 创建、重新打开或更新，以及 `main` 更新时运行。CI 使用独立的 MySQL 8 集成测试库和浏览器验收库，保存测试报告，在完整测试通过后上传 `campus-bike.jar`。合并条件和合并后核验见 [CI-03、CI-04](docs/ACCEPTANCE.md#12-ci-与测试验收)。
+[工作流](.github/workflows/ci.yml)在 PR 创建、重新打开或更新，以及 `main` 更新时运行。CI 为集成测试、浏览器验收和管理员初始化各建独立的 MySQL 8 测试库，保存测试报告，在完整测试通过后上传 `campus-bike.jar`。管理员初始化检查使用空的 `DB_BOOTSTRAP_URL` 测试库和集成测试数据库账号。合并条件和合并后核验见 [CI-03、CI-04](docs/ACCEPTANCE.md#12-ci-与测试验收)。

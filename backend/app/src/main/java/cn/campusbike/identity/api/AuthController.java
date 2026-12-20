@@ -7,7 +7,6 @@ import cn.campusbike.identity.application.IdentityService;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -49,7 +48,7 @@ public class AuthController {
         0, "已获取写入凭据", requestId, new Csrf(token.getHeaderName(), token.getToken()));
   }
 
-  @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
+  @PostMapping("/login")
   public ApiResponse<Login> login(
       @RequestBody Credentials credentials,
       HttpServletRequest request,

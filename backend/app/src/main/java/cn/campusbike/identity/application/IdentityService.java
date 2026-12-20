@@ -1,6 +1,9 @@
 package cn.campusbike.identity.application;
 
 import cn.campusbike.identity.persistence.IdentityAuditMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -10,6 +13,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class IdentityService {
+  private static final Logger LOG = LoggerFactory.getLogger(IdentityService.class);
+
   private final AuthenticationManager authentication;
   private final IdentityAuditMapper audit;
   private final LoginRateLimit loginRate;
@@ -44,6 +49,15 @@ public class IdentityService {
   }
 
   public void logout(AdminPrincipal admin, String requestId) {
-    audit.append(admin.id(), requestId, "AUTH_LOGOUT", "SUCCEEDED", 0);
+    try {
+      audit.append(admin.id(), requestId, "AUTH_LOGOUT", "SUCCEEDED", 0);
+    } catch (DataAccessException failure) {
+      LOG.error(
+          "会话已撤销，退出审计写入失败，adminId={}，requestId={}，原因={}",
+          admin.id(),
+          requestId,
+          failure.getClass().getSimpleName());
+      throw failure;
+    }
   }
 }

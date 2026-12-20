@@ -21,6 +21,7 @@ const username = ref("");
 const password = ref("");
 const issue = ref<{ message: string; requestId?: string } | null>(null);
 let sessionChannel: BroadcastChannel;
+let sessionRevision = 0;
 
 function report(error: unknown, message: string) {
   issue.value =
@@ -44,15 +45,21 @@ async function checkSession() {
     return;
   }
   syncing.value = true;
+  const revision = sessionRevision;
   try {
-    administrator.value = await readAdministrator();
-    sessionChecked.value = true;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      administrator.value = null;
+    const currentAdministrator = await readAdministrator();
+    if (revision === sessionRevision) {
+      administrator.value = currentAdministrator;
       sessionChecked.value = true;
-    } else {
-      report(error, "无法检查登录状态，请重试");
+    }
+  } catch (error) {
+    if (revision === sessionRevision) {
+      if (error instanceof ApiError && error.status === 401) {
+        administrator.value = null;
+        sessionChecked.value = true;
+      } else {
+        report(error, "无法检查登录状态，请重试");
+      }
     }
   } finally {
     syncing.value = false;
@@ -75,6 +82,18 @@ function showHome() {
   path.value = "/";
 }
 
+function clearSession() {
+  sessionRevision += 1;
+  administrator.value = null;
+  sessionChecked.value = true;
+}
+
+function onSessionMessage(event: MessageEvent) {
+  if (event.data === "logout") {
+    clearSession();
+  }
+}
+
 async function submitLogin() {
   if (
     busy.value ||
@@ -90,15 +109,21 @@ async function submitLogin() {
   }
   issue.value = null;
   busy.value = true;
+  const revision = sessionRevision;
   try {
     const currentAdministrator = await login(username.value, password.value);
     showHome();
-    administrator.value = currentAdministrator;
+    if (revision === sessionRevision) {
+      administrator.value = currentAdministrator;
+    }
   } catch (error) {
     report(error, "无法确认登录结果，请重新检查");
   } finally {
     password.value = "";
     busy.value = false;
+    if (revision !== sessionRevision) {
+      await checkSession();
+    }
   }
 }
 
@@ -110,22 +135,32 @@ async function submitLogout() {
   busy.value = true;
   try {
     await logout();
-    administrator.value = null;
+    clearSession();
     showHome();
     sessionChannel.postMessage("logout");
   } catch (error) {
+    busy.value = false;
     report(error, "无法确认退出结果，请重试");
+    await checkSession();
+    if (!administrator.value) {
+      showHome();
+      sessionChannel.postMessage("logout");
+      issue.value =
+        error instanceof ApiError && error.status === 503
+          ? {
+              message: "会话已退出，退出审计未能写入数据库",
+              requestId: error.requestId,
+            }
+          : null;
+    }
   } finally {
     busy.value = false;
-    if (issue.value) {
-      await checkSession();
-    }
   }
 }
 
 onMounted(() => {
   sessionChannel = new BroadcastChannel("campus-bike-session");
-  sessionChannel.addEventListener("message", checkVisibleSession);
+  sessionChannel.addEventListener("message", onSessionMessage);
   document.addEventListener("visibilitychange", checkVisibleSession);
   window.addEventListener("focus", checkVisibleSession);
   window.addEventListener("pageshow", checkVisibleSession);

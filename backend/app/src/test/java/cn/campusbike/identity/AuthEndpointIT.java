@@ -7,6 +7,7 @@ import com.atlassian.oai.validator.model.Request;
 import com.atlassian.oai.validator.model.SimpleResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariDataSource;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -15,15 +16,21 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("integration")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@ExtendWith(OutputCaptureExtension.class)
 class AuthEndpointIT {
   @LocalServerPort private int port;
 
@@ -35,6 +42,7 @@ class AuthEndpointIT {
 
   @Autowired private ObjectMapper json;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private HikariDataSource dataSource;
   private final CookieManager cookies = new CookieManager();
   private final HttpClient http = HttpClient.newBuilder().cookieHandler(cookies).build();
   private final OpenApiInteractionValidator contract =
@@ -43,14 +51,15 @@ class AuthEndpointIT {
           .build();
 
   @Test
-  void protectsBusinessRequestsAndRotatesAndRevokesTheSession() throws Exception {
+  void protectsBusinessRequestsAndRotatesAndRevokesTheSession(CapturedOutput logs)
+      throws Exception {
     request("GET", "/health", null, null, 200, 0);
     request("GET", "/tasks", null, null, 401, 1002);
     String credentials = credentials("admin", password);
 
     var csrfResponse = send("GET", "/auth/csrf", null, null);
     String cookie = csrfResponse.headers().firstValue("Set-Cookie").orElseThrow();
-    assertThat(cookie).contains("HttpOnly", "SameSite=Lax");
+    assertThat(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax")).isTrue();
     var anonymousCookie = cookies.getCookieStore().getCookies().getFirst().toString();
     var csrf = body(csrfResponse, 200, 0).path("data");
     assertThat(csrf.path("header").asText()).isEqualTo("X-CSRF-TOKEN");
@@ -58,6 +67,13 @@ class AuthEndpointIT {
     assertThat(beforeLogin).isNotBlank();
     request("POST", "/auth/login", credentials, null, 403, 1003);
     body(send("POST", "/auth/login?_csrf=" + beforeLogin, credentials, null), 403, 1003);
+    var plainLogin =
+        HttpRequest.newBuilder(uri("/auth/login"))
+            .header("Content-Type", "text/plain")
+            .header("X-CSRF-TOKEN", beforeLogin)
+            .POST(HttpRequest.BodyPublishers.ofString("invalid"))
+            .build();
+    body(http.send(plainLogin, HttpResponse.BodyHandlers.ofString()), 400, 1001);
 
     request("POST", "/auth/login", credentials(" ", ""), beforeLogin, 400, 1001);
     request("POST", "/auth/login", "{", beforeLogin, 400, 1001);
@@ -80,8 +96,8 @@ class AuthEndpointIT {
     var account = login.path("data");
     assertThat(account.path("role").asText()).isEqualTo("ADMIN");
     assertThat(account.path("id").asText()).matches("[1-9][0-9]*");
-    assertThat(cookies.getCookieStore().getCookies().getFirst().toString())
-        .isNotEqualTo(anonymousCookie);
+    assertThat(cookies.getCookieStore().getCookies().getFirst().toString().equals(anonymousCookie))
+        .isFalse();
     assertThat(
             request("GET", "/auth/me", null, null, 200, 0).path("data").path("username").asText())
         .isEqualTo("admin");
@@ -126,10 +142,24 @@ class AuthEndpointIT {
 
     String newToken =
         request("GET", "/auth/csrf", null, null, 200, 0).path("data").path("token").asText();
-    for (int attempt = 3; attempt < maxAttempts; attempt++) {
-      request("POST", "/auth/login", credentials("admin", password + "!"), newToken, 401, 1002);
+    request("POST", "/auth/login", credentials, newToken, 200, 0);
+    String finalToken =
+        request("GET", "/auth/csrf", null, null, 200, 0).path("data").path("token").asText();
+    for (int attempt = 4; attempt < maxAttempts; attempt++) {
+      request("POST", "/auth/login", credentials("admin", password + "!"), finalToken, 401, 1002);
     }
-    request("POST", "/auth/login", credentials, newToken, 429, 1005);
+    request("POST", "/auth/login", credentials, finalToken, 429, 1005);
+
+    dataSource.close();
+    var logoutDuringOutage = request("POST", "/auth/logout", null, finalToken, 503, 5001);
+    request("GET", "/auth/me", null, null, 401, 1002);
+    String log = logs.getAll();
+    assertThat(log.contains(password) || log.contains(finalToken)).isFalse();
+    assertThat(log)
+        .contains(
+            "会话已撤销，退出审计写入失败",
+            "adminId=" + account.path("id").asText(),
+            "requestId=" + logoutDuringOutage.path("requestId").asText());
   }
 
   private String credentials(String username, String secret) throws Exception {
