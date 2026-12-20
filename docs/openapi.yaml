@@ -1,0 +1,83 @@
+openapi: 3.0.3
+info:
+  title: 校骑潮汐 API
+  version: 0.1.0
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: 读取服务就绪状态
+      security: []
+      responses:
+        "200":
+          description: 应用已就绪并能访问数据库
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: 依赖未就绪
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnavailableResponse"
+components:
+  headers:
+    RequestId:
+      description: 与响应正文中的 requestId 一致
+      required: true
+      schema:
+        $ref: "#/components/schemas/RequestId"
+  schemas:
+    RequestId:
+      type: string
+      format: uuid
+    Message:
+      type: string
+      minLength: 1
+    ReadyResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message, requestId, data]
+      properties:
+        code:
+          type: integer
+          enum: [0]
+        message:
+          $ref: "#/components/schemas/Message"
+        requestId:
+          $ref: "#/components/schemas/RequestId"
+        data:
+          type: object
+          additionalProperties: false
+          required: [ready]
+          properties:
+            ready:
+              type: boolean
+              enum: [true]
+    UnavailableResponse:
+      type: object
+      additionalProperties: false
+      required: [code, message, requestId, data]
+      properties:
+        code:
+          type: integer
+          enum: [5001]
+        message:
+          $ref: "#/components/schemas/Message"
+        requestId:
+          $ref: "#/components/schemas/RequestId"
+        data:
+          type: object
+          additionalProperties: false
+          required: [ready]
+          properties:
+            ready:
+              type: boolean
+              enum: [false]
