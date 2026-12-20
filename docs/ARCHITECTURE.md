@@ -329,13 +329,15 @@ stateDiagram-v2
 | HTTP 契约 | 登录退出、无权限写入、CSRF、重复操作、超时查询、失败结果及 OpenAPI 一致性。 |
 | 前端与浏览器 | 状态展示、阈值边界、模式与暂停区别、实际后端联动、外网断开后登录至追踪的完整演示。 |
 
-**CI 必跑命令**（工程初始化时提供对应构建目标，当前文档分支尚无应用构建文件）
+**CI 必跑命令**
 
 | 目录 | 命令 | 通过条件 |
 |---|---|---|
 | web | `npm ci`、`npm run lint`、`npm run typecheck`、`npm run test:unit`、`npm run build` | 锁定依赖、静态检查和单元测试通过，生成离线资源。 |
 | backend | `./mvnw -B clean verify` | Java 21 下格式检查、算法单元测试、真实 MySQL 8 集成和 HTTP 接口测试通过，JAR 包含前端产物。 |
 | web | `npm run test:e2e` | 在独立验收库上启动打包应用，浏览器运行主流程并输出报告。 |
+
+迭代 0 的测试覆盖 planner 依赖边界、真实数据库迁移、健康接口和交付页面。各业务流程在对应迭代接入上述命令，具体运行步骤见 [README](../README.md)。
 
 ### 16.1 分支与合并规则
 
