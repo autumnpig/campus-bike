@@ -161,7 +161,9 @@ case "${distributionUrl-}" in
 esac
 
 # prepare tmp dir
-if TMP_DOWNLOAD_DIR="$(mktemp -d)" && [ -d "$TMP_DOWNLOAD_DIR" ]; then
+MVNW_TMP_PARENT="$(cd "$scriptDir/.." && pwd -P)/.work/tmp"
+mkdir -p -- "$MVNW_TMP_PARENT"
+if TMP_DOWNLOAD_DIR="$(mktemp -d "$MVNW_TMP_PARENT/mvnw.XXXXXXXX")" && [ -d "$TMP_DOWNLOAD_DIR" ]; then
   clean() { rm -rf -- "$TMP_DOWNLOAD_DIR"; }
   trap clean HUP INT TERM EXIT
 else

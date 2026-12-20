@@ -26,12 +26,14 @@ done
 mysql_root --execute='SELECT 1' >/dev/null
 
 mysql_root --execute="
-CREATE DATABASE campus_bike_integration CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE campus_bike_integration CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 CREATE DATABASE campus_bike_browser CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'campus_integration'@'%' IDENTIFIED BY '$integration_password';
 CREATE USER 'campus_browser'@'%' IDENTIFIED BY '$browser_password';
 GRANT ALL ON \`campus\_bike\_integration\`.* TO 'campus_integration'@'%';
 GRANT ALL ON \`campus\_bike\_browser\`.* TO 'campus_browser'@'%';
+SELECT SCHEMA_NAME, DEFAULT_COLLATION_NAME
+FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'campus_bike_integration';
 "
 
 mysql_endpoint=$(docker port "$mysql_container" 3306/tcp)

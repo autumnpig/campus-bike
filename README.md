@@ -24,9 +24,12 @@
 
 在本机 MySQL 上为应用、集成测试和浏览器验收分别建立独立数据库。为每个数据库准备单独账号，依照实际需要授权该库的读写及迁移权限。Flyway 的首个迁移会设置当前库的默认字符集与排序规则，账号需要当前库的 `ALTER` 权限。
 
-使用 [.env.example](.env.example) 配置项目根目录的 `.env`。在根目录将配置加载到当前 shell。
+使用 [.env.example](.env.example) 配置项目根目录的 `.env`。在每个用于开发、构建或验收的终端，从根目录设置临时目录并加载配置。
 
 ```bash
+mkdir -p .work/tmp
+export TMPDIR="$PWD/.work/tmp"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.io.tmpdir=\"$TMPDIR\""
 set -a
 source ./.env
 set +a
@@ -61,11 +64,11 @@ npm run dev
 
 ## 构建与测试
 
-在项目根目录执行。前端构建产物会打入应用 JAR。
+在项目根目录执行。前端检查与构建通过后，Maven 将生成的静态资源打入应用 JAR。
 
 ```bash
-(cd web && npm ci && npm run lint && npm run typecheck && npm run test:unit && npm run build)
-(cd backend && ./mvnw -B clean verify)
+(cd web && npm ci && npm run lint && npm run typecheck && npm run test:unit && npm run build) &&
+  (cd backend && ./mvnw -B clean verify)
 ```
 
 `./mvnw -pl planner test` 可独立验证 Java 模块边界。`./mvnw compile` 和 `./mvnw test` 可分别编译并运行后端单元测试。完整的 `verify` 使用独立 MySQL 验证 Flyway 迁移、连接配置及健康接口的 200 和 503 响应。
