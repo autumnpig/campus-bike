@@ -1,0 +1,24 @@
+server:
+  address: 127.0.0.1
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: campus-bike
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      connection-timeout: 2000
+      validation-timeout: 1000
+      data-source-properties:
+        connectTimeout: 2000
+        socketTimeout: 5000
+        connectionTimeZone: "+00:00"
+        forceConnectionTimeZoneToSession: true
+  flyway:
+    clean-disabled: true
+    validate-migration-naming: true
+    placeholder-replacement: false
