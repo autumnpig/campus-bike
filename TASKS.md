@@ -236,7 +236,7 @@
 
 - [x] T-35 | 负责人: [dsh] | 建议配置: DeepSeek V4.1 Flash + 默认/低思考 | 依赖: T-25, T-33
   - **目标描述**：编写并执行 Playwright 浏览器端到端验收套件（连接打包后真实服务与独立 MySQL 8），覆盖登录退出、07:30 预调度自动派车、实时上报补车、模式切换撤销、失败追踪、场景重建及 1366×768 与 1920×1080 双分辨率回归
-  - **涉及路径**：`web/tests/dashboard-dispatch.spec.ts`, `web/tests/stations-events.spec.ts`, `web/tests/records-replay.spec.ts`, `web/tests/viewport-offline.spec.ts`
+  - **涉及路径**：`web/playwright.config.ts`, `web/tests/dashboard-dispatch.spec.ts`, `web/tests/stations-events.spec.ts`, `web/tests/records-replay.spec.ts`, `web/tests/viewport-offline.spec.ts`
   - **必读文档**：`docs/ACCEPTANCE.md`, `docs/DESIGN.md`
   - **验收标准**：`npm run test:e2e` 在真实后端与独立 MySQL 8 上全部通过无跳过用例；验证无外网请求失败、`UI-01` 地图与记录一致、`CI-02` 报告完整输出。
 

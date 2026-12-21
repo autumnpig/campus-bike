@@ -8,6 +8,14 @@ function requireEnvironment(name: string): string {
   return value;
 }
 
+function withE2eLockWaitTimeout(url: string): string {
+  if (url.includes("sessionVariables=")) {
+    return url;
+  }
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}sessionVariables=innodb_lock_wait_timeout=2`;
+}
+
 const port = process.env.E2E_PORT ?? "8080";
 const baseURL = `http://127.0.0.1:${port}`;
 
@@ -28,7 +36,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       SERVER_PORT: port,
-      DB_URL: requireEnvironment("DB_E2E_URL"),
+      DB_URL: withE2eLockWaitTimeout(requireEnvironment("DB_E2E_URL")),
       DB_USER: requireEnvironment("DB_E2E_USER"),
       DB_PASSWORD: requireEnvironment("DB_E2E_PASSWORD"),
       CAMPUS_ADMIN_PASSWORD: requireEnvironment("CAMPUS_E2E_ADMIN_PASSWORD"),

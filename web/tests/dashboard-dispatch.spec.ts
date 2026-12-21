@@ -88,12 +88,24 @@ test("调度首页在 07:30 触发事件预调度并支持上报、模式与暂�
   await rebuildToSevenTwentyNine(page);
 
   const counts = page.locator('dl[aria-label="全校车辆统计"]');
-  const countValues = (await counts.locator("dd").allInnerTexts()).map(
-    (value) => Number(value.trim()),
-  );
-  expect(countValues[0] + countValues[1]).toBe(720);
-  expect(countValues[2]).toBe(720);
   await expect(page.locator("g.station[data-station-id]")).toHaveCount(24);
+  await expect
+    .poll(async () => {
+      const texts = await counts.locator("dd").allInnerTexts();
+      if (texts.length < 3) {
+        return null;
+      }
+      const values = texts.map((value) => Number(value.trim()));
+      return values.every((value) => Number.isFinite(value))
+        ? {
+            sum: values[0] + values[1],
+            total: values[2],
+            atStation: values[0],
+            inTransit: values[1],
+          }
+        : null;
+    })
+    .toEqual({ sum: 720, total: 720, atStation: 720, inTransit: 0 });
   await expect(
     page.getByRole("button", { name: /确认执行|修改库存|盘点/ }),
   ).toHaveCount(0);

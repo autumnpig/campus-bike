@@ -5,29 +5,44 @@ import static org.assertj.core.api.Assertions.assertThat;
 import cn.campusbike.campus.domain.ScenarioCatalog;
 import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
+import cn.campusbike.dispatch.application.BatchExecutionService;
 import cn.campusbike.simulation.application.ScenarioBootstrapService;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.atlassian.oai.validator.OpenApiInteractionValidator;
 import com.atlassian.oai.validator.model.Request;
+import com.atlassian.oai.validator.model.SimpleRequest;
 import com.atlassian.oai.validator.model.SimpleResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.CookieManager;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Time;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -42,6 +57,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 后端全量端到端验收集成测试。
@@ -58,24 +75,6 @@ import org.springframework.test.context.ActiveProfiles;
 class FullAcceptanceIT {
   private static final String SCENARIO_VERSION = ScenarioCatalog.STANDARD_SCENARIO_VERSION;
   private static final String TAG = "t34-accept-" + UUID.randomUUID().toString().substring(0, 8);
-  private static final List<String> CLEANUP_TABLES =
-      List.of(
-          "operation_log",
-          "batch_failure",
-          "reversal",
-          "trip_allocation",
-          "inventory_movement",
-          "execution_batch",
-          "dispatch_trip",
-          "dispatch_plan",
-          "dispatch_task",
-          "dispatch_truck",
-          "station_inventory",
-          "simulation_run",
-          "event_target",
-          "campus_event",
-          "station_policy",
-          "station");
 
   @LocalServerPort private int port;
 
@@ -84,8 +83,11 @@ class FullAcceptanceIT {
 
   @Autowired private ObjectMapper json;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private DataSource dataSource;
+  @Autowired private PlatformTransactionManager txManager;
   @Autowired private ScenarioCatalog catalog;
   @Autowired private ScenarioBootstrapService bootstrap;
+  @Autowired private BatchExecutionService batchExecution;
   @Autowired private SimulationRunMapper runs;
   @Autowired private StationMapper stations;
 
@@ -94,21 +96,22 @@ class FullAcceptanceIT {
   private final HttpClient anonymous = HttpClient.newHttpClient();
   private final OpenApiInteractionValidator contract =
       OpenApiInteractionValidator.createFor("../../docs/openapi.yaml").build();
-  private final Map<String, Long> maxIds = new LinkedHashMap<>();
+  private final List<Long> createdRuns = new ArrayList<>();
+  private final Set<String> validatedOperations = new HashSet<>();
   private final Map<Long, String> stationCodeById = new HashMap<>();
   private String csrf;
   private Long previousActiveRunId;
+  private Long maxOperationLogIdBefore;
   private boolean seededCampus;
+  private CampusSnapshot campusSnapshot;
   private long adminId;
   private long currentRoundId;
 
   @BeforeAll
   void setUp() throws Exception {
     assertThat(jdbc.queryForObject("SELECT VERSION()", String.class)).startsWith("8.");
-    for (String table : CLEANUP_TABLES) {
-      maxIds.put(
-          table, jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM " + table, Long.class));
-    }
+    maxOperationLogIdBefore =
+        jdbc.queryForObject("SELECT COALESCE(MAX(id), 0) FROM operation_log", Long.class);
     adminId =
         jdbc.queryForObject(
             "SELECT id FROM admin_account WHERE username = 'admin' LIMIT 1", Long.class);
@@ -119,15 +122,17 @@ class FullAcceptanceIT {
     }
     if (stations.findByCode("S01") == null) {
       seededCampus = true;
-      bootstrap.bootstrapIfEmpty();
-      SimulationRunEntity seededActive = runs.findActive();
-      if (seededActive != null) {
-        jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", seededActive.id());
-      }
+      long seeded = bootstrap.bootstrapIfEmpty();
+      createdRuns.add(seeded);
+      jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", seeded);
+    } else {
+      seededCampus = false;
+      campusSnapshot = captureCampusSnapshot();
     }
     long initial =
         bootstrap.initializeStandardRound(
             bootstrap.prepareStandardRound(Instant.parse("2026-12-20T23:29:00Z")));
+    createdRuns.add(initial);
     currentRoundId = initial;
     for (ScenarioCatalog.Station spec : catalog.stations()) {
       StationEntity entity = stations.findByCode(spec.code());
@@ -138,15 +143,51 @@ class FullAcceptanceIT {
 
   @AfterAll
   void tearDown() {
-    for (String table : CLEANUP_TABLES) {
-      jdbc.update("DELETE FROM " + table + " WHERE id > ?", maxIds.get(table));
-    }
-    jdbc.update("DELETE FROM operation_log WHERE request_id LIKE ?", TAG + "%");
-    if (previousActiveRunId != null) {
-      SimulationRunEntity previous = runs.findById(previousActiveRunId);
-      if (previous != null) {
-        jdbc.update("UPDATE simulation_run SET active_slot = 1 WHERE id = ?", previousActiveRunId);
-      }
+    batchExecution.setSessionLockWaitTimeoutSeconds(0);
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            status -> {
+              List<Long> runsToDelete =
+                  jdbc.queryForList(
+                      previousActiveRunId == null
+                          ? "SELECT id FROM simulation_run"
+                          : "SELECT id FROM simulation_run WHERE id <> " + previousActiveRunId,
+                      Long.class);
+              for (Long id : createdRuns) {
+                if (!runsToDelete.contains(id)) {
+                  runsToDelete.add(id);
+                }
+              }
+              for (Long runId : runsToDelete) {
+                if (previousActiveRunId != null && previousActiveRunId.equals(runId)) {
+                  continue;
+                }
+                deleteRunCascade(runId);
+              }
+              if (maxOperationLogIdBefore != null) {
+                jdbc.update("DELETE FROM operation_log WHERE id > ?", maxOperationLogIdBefore);
+              }
+              if (seededCampus) {
+                jdbc.update("DELETE FROM event_target");
+                jdbc.update("DELETE FROM campus_event");
+                jdbc.update("DELETE FROM station_policy");
+                jdbc.update("DELETE FROM station");
+              } else if (campusSnapshot != null) {
+                restoreCampusSnapshot(campusSnapshot);
+              }
+              if (previousActiveRunId != null) {
+                SimulationRunEntity previous = runs.findById(previousActiveRunId);
+                if (previous != null) {
+                  jdbc.update(
+                      "UPDATE simulation_run SET active_slot = 1 WHERE id = ?",
+                      previousActiveRunId);
+                }
+              }
+            });
+    if (!seededCampus && campusSnapshot != null) {
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_target", Long.class))
+          .as("清理后原有 event_target 必须完整恢复")
+          .isEqualTo(campusSnapshot.eventTargets().size());
     }
   }
 
@@ -407,9 +448,11 @@ class FullAcceptanceIT {
     long stationS10 = stationId("S10");
     long stationS18 = stationId("S18");
 
-    long movementCountBefore =
+    long maxMovementIdBefore =
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ?", Long.class, currentRoundId);
+            "SELECT COALESCE(MAX(id), 0) FROM inventory_movement WHERE run_id = ?",
+            Long.class,
+            currentRoundId);
 
     JsonNode shortageReport =
         data(
@@ -427,12 +470,23 @@ class FullAcceptanceIT {
     assertThat(shortageReport.path("disposition").asText())
         .isIn("CREATED_TASK", "MERGED_TASK", "LINKED_EVENT");
     assertThat(shortageReport.path("taskId").asText()).matches("[1-9][0-9]*");
+    String reportRequestId = respondRequestId;
+    // RUNNING 状态下后台时钟可能产生正常 RIDE 流水，因此按本上报请求标识与非骑行装卸流水验证上报不写实物库存。
     assertThat(
             jdbc.queryForObject(
-                "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ?",
+                "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ? AND id > ?"
+                    + " AND kind IN ('LOAD', 'UNLOAD') AND movement_key LIKE ?",
                 Long.class,
-                currentRoundId))
-        .isEqualTo(movementCountBefore);
+                currentRoundId,
+                maxMovementIdBefore,
+                "%" + reportRequestId + "%"))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM operation_log WHERE request_id = ?",
+                Long.class,
+                reportRequestId))
+        .isGreaterThanOrEqualTo(1);
 
     // 积压上报仅登记候选来源，不创建独立任务。
     long s03TasksBefore =
@@ -996,11 +1050,291 @@ class FullAcceptanceIT {
 
   @Test
   @Order(7)
-  void logoutRevokesSession() throws Exception {
+  void batchFailureManualRetryAndSimulationStopContract() throws Exception {
+    // 重建到 07:29，产生 PENDING 装车批次，通过真实 InnoDB 行锁等待超时触发 RETRY_WAIT，
+    // 随后覆盖 GET /batches/{id}、POST /batches/{id}/retry（202 异步受理与同键重放）以及 POST /simulation/stop。
+    JsonNode dash = data(call(http, "GET", "/api/v1/dashboard", null, Map.of(), 200, 0, true));
+    JsonNode rebuilt =
+        data(
+            call(
+                http,
+                "POST",
+                "/api/v1/simulation/rounds",
+                rebuildBody(
+                    dash.path("roundId").asText(),
+                    dash.path("transportVersion").asText(),
+                    SCENARIO_VERSION,
+                    true,
+                    "2026-12-21T07:29:00+08:00"),
+                Map.of(
+                    "If-Match",
+                    "\"" + dash.path("configVersion").asText() + "\"",
+                    "Idempotency-Key",
+                    UUID.randomUUID().toString()),
+                201,
+                0,
+                true));
+    currentRoundId = rebuilt.path("roundId").asLong();
+    stepUntil("2026-12-21T07:30:00+08:00");
+
+    JsonNode plans =
+        data(call(http, "GET", "/api/v1/plans?size=20", null, Map.of(), 200, 0, true))
+            .path("items");
+    long pendingPlanId = -1;
+    for (JsonNode item : plans) {
+      if ("PENDING".equals(item.path("state").asText())) {
+        pendingPlanId = item.path("id").asLong();
+        break;
+      }
+    }
+    assertThat(pendingPlanId).isPositive();
+    JsonNode planProgress =
+        data(
+            call(
+                http,
+                "GET",
+                "/api/v1/plans/" + pendingPlanId + "/progress",
+                null,
+                Map.of(),
+                200,
+                0,
+                true));
+    JsonNode loadBatch = null;
+    for (JsonNode trip : planProgress.path("trips")) {
+      for (JsonNode batch : trip.path("batches")) {
+        if ("LOAD".equals(batch.path("stage").asText())
+            && "PENDING".equals(batch.path("state").asText())) {
+          loadBatch = batch;
+          break;
+        }
+      }
+      if (loadBatch != null) {
+        break;
+      }
+    }
+    assertThat(loadBatch).isNotNull();
+    long batchId = loadBatch.path("id").asLong();
+    long pickupStationId = loadBatch.path("stationId").asLong();
+    Instant dueAt = Instant.parse(loadBatch.path("dueAt").asText());
+
+    JsonNode sim = data(call(http, "GET", "/api/v1/simulation", null, Map.of(), 200, 0, true));
+    while (Instant.parse(sim.path("simAt").asText()).plusSeconds(60).isBefore(dueAt)) {
+      sim =
+          data(
+              call(
+                  http,
+                  "POST",
+                  "/api/v1/simulation/step",
+                  null,
+                  Map.of(
+                      "If-Match",
+                      "\"" + sim.path("configVersion").asText() + "\"",
+                      "Idempotency-Key",
+                      UUID.randomUUID().toString()),
+                  200,
+                  0,
+                  true));
+    }
+
+    batchExecution.setSessionLockWaitTimeoutSeconds(1);
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService lockPool = Executors.newSingleThreadExecutor();
+    Future<?> locker =
+        lockPool.submit(
+            () -> {
+              try (Connection conn = dataSource.getConnection();
+                  Connection observer = dataSource.getConnection()) {
+                conn.setAutoCommit(false);
+                try (PreparedStatement ps =
+                    conn.prepareStatement(
+                        "SELECT id FROM station_inventory WHERE run_id = ? AND station_id = ?"
+                            + " FOR UPDATE")) {
+                  ps.setLong(1, currentRoundId);
+                  ps.setLong(2, pickupStationId);
+                  try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).isTrue();
+                  }
+                }
+                locked.countDown();
+                // 一旦批次锁超时并落盘 batch_failure 立即回滚释放锁，避免阻塞整分钟末的 EVENT 阶段。
+                Instant waitDeadline = Instant.now().plusSeconds(6);
+                while (Instant.now().isBefore(waitDeadline) && release.getCount() > 0) {
+                  try (PreparedStatement check =
+                      observer.prepareStatement(
+                          "SELECT COUNT(*) FROM batch_failure WHERE batch_id = ?")) {
+                    check.setLong(1, batchId);
+                    try (ResultSet rs = check.executeQuery()) {
+                      if (rs.next() && rs.getLong(1) > 0) {
+                        break;
+                      }
+                    }
+                  }
+                  Thread.sleep(100);
+                }
+                conn.rollback();
+              } catch (Exception ex) {
+                throw new RuntimeException(ex);
+              }
+            });
+    try {
+      assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+      call(
+          http,
+          "POST",
+          "/api/v1/simulation/step",
+          null,
+          Map.of(
+              "If-Match",
+              "\"" + sim.path("configVersion").asText() + "\"",
+              "Idempotency-Key",
+              UUID.randomUUID().toString()),
+          200,
+          0,
+          true);
+    } finally {
+      release.countDown();
+      locker.get(10, TimeUnit.SECONDS);
+      lockPool.shutdownNow();
+      batchExecution.setSessionLockWaitTimeoutSeconds(0);
+    }
+
+    JsonNode failedBatch =
+        data(call(http, "GET", "/api/v1/batches/" + batchId, null, Map.of(), 200, 0, true));
+    assertThat(failedBatch.path("state").asText()).isEqualTo("RETRY_WAIT");
+    assertThat(failedBatch.path("retryCount").asInt()).isZero();
+    assertThat(failedBatch.path("failures")).isNotEmpty();
+    Instant retryAt = Instant.parse(failedBatch.path("retryAt").asText());
+
+    // 在退避到期前约 300ms 启动时钟（避免 onResume 立即触发自动重试），到期后立即发起人工重试。
+    long preStartMs = retryAt.toEpochMilli() - Instant.now().toEpochMilli() - 350L;
+    if (preStartMs > 0) {
+      Thread.sleep(preStartMs);
+    }
+    startClock();
+    long untilRetryMs = retryAt.toEpochMilli() - Instant.now().toEpochMilli() + 80L;
+    if (untilRetryMs > 0) {
+      Thread.sleep(untilRetryMs);
+    }
+    String retryKey = TAG + "-retry-" + UUID.randomUUID();
+    JsonNode accepted =
+        data(
+            call(
+                http,
+                "POST",
+                "/api/v1/batches/" + batchId + "/retry",
+                null,
+                Map.of("Idempotency-Key", retryKey),
+                202,
+                0,
+                true));
+    assertThat(accepted.path("state").asText()).isEqualTo("PROCESSING");
+    assertThat(accepted.path("retryCount").asInt()).isEqualTo(1);
+
+    Instant deadline = Instant.now().plusSeconds(10);
+    JsonNode afterRetry = failedBatch;
+    while (Instant.now().isBefore(deadline)) {
+      afterRetry =
+          data(call(http, "GET", "/api/v1/batches/" + batchId, null, Map.of(), 200, 0, true));
+      if ("SUCCESS".equals(afterRetry.path("state").asText())) {
+        break;
+      }
+      Thread.sleep(100);
+    }
+    assertThat(afterRetry.path("state").asText()).isEqualTo("SUCCESS");
+    assertThat(afterRetry.path("retryCount").asInt()).isEqualTo(1);
+
+    // 同键重放仍返回原受理快照（PROCESSING），不会因批次已成功而漂移。
+    JsonNode replay =
+        data(
+            call(
+                http,
+                "POST",
+                "/api/v1/batches/" + batchId + "/retry",
+                null,
+                Map.of("Idempotency-Key", retryKey),
+                202,
+                0,
+                true));
+    assertThat(replay).isEqualTo(accepted);
+
+    // 停止仿真时钟：POST /api/v1/simulation/stop -> STOPPED，随后单步被 409/2003 拒绝。
+    JsonNode beforeStop =
+        data(call(http, "GET", "/api/v1/simulation", null, Map.of(), 200, 0, true));
+    JsonNode stopped =
+        data(
+            call(
+                http,
+                "POST",
+                "/api/v1/simulation/stop",
+                null,
+                Map.of(
+                    "If-Match",
+                    "\"" + beforeStop.path("configVersion").asText() + "\"",
+                    "Idempotency-Key",
+                    UUID.randomUUID().toString()),
+                200,
+                0,
+                true));
+    assertThat(stopped.path("clock").asText()).isEqualTo("STOPPED");
+    call(
+        http,
+        "POST",
+        "/api/v1/simulation/step",
+        null,
+        Map.of(
+            "If-Match",
+            "\"" + stopped.path("configVersion").asText() + "\"",
+            "Idempotency-Key",
+            UUID.randomUUID().toString()),
+        409,
+        2003,
+        true);
+  }
+
+  @Test
+  @Order(8)
+  void logoutRevokesSessionAndContractCoverageIsComplete() throws Exception {
     JsonNode logout = data(call(http, "POST", "/api/v1/auth/logout", null, Map.of(), 200, 0, true));
     assertThat(logout.path("loggedOut").asBoolean()).isTrue();
     call(http, "GET", "/api/v1/dashboard", null, Map.of(), 401, 1002, true);
     call(http, "GET", "/api/v1/tasks", null, Map.of(), 401, 1002, true);
+
+    assertThat(validatedOperations)
+        .as("端到端契约验收必须显式覆盖全部核心 OpenAPI 操作")
+        .contains(
+            "GET /api/v1/health",
+            "GET /api/v1/auth/csrf",
+            "POST /api/v1/auth/login",
+            "GET /api/v1/auth/me",
+            "POST /api/v1/auth/logout",
+            "GET /api/v1/dashboard",
+            "GET /api/v1/map",
+            "GET /api/v1/inventory",
+            "GET /api/v1/simulation",
+            "POST /api/v1/simulation/start",
+            "POST /api/v1/simulation/pause",
+            "POST /api/v1/simulation/stop",
+            "POST /api/v1/simulation/step",
+            "GET /api/v1/simulation/rounds",
+            "POST /api/v1/simulation/rounds",
+            "PATCH /api/v1/dispatch-mode",
+            "POST /api/v1/reports",
+            "POST /api/v1/inspections",
+            "GET /api/v1/tasks",
+            "POST /api/v1/tasks",
+            "POST /api/v1/tasks/{id}/cancel",
+            "GET /api/v1/plans",
+            "GET /api/v1/plans/{id}",
+            "GET /api/v1/plans/{id}/progress",
+            "GET /api/v1/plans/{id}/effects",
+            "POST /api/v1/plans/{id}/revoke",
+            "GET /api/v1/trips/{id}/route",
+            "GET /api/v1/batches/{id}",
+            "POST /api/v1/batches/{id}/retry",
+            "GET /api/v1/reversals/{key}",
+            "GET /api/v1/operations/{id}",
+            "GET /api/v1/audit-logs");
   }
 
   private String respondRequestId;
@@ -1112,7 +1446,14 @@ class FullAcceptanceIT {
       int expectedCode,
       boolean withCsrf)
       throws Exception {
-    HttpResponse<String> response = send(client, method, path, payload, headers, withCsrf);
+    Map<String, String> sentHeaders = new LinkedHashMap<>(headers);
+    if (withCsrf && csrf != null && !"GET".equals(method)) {
+      sentHeaders.putIfAbsent("X-CSRF-TOKEN", csrf);
+    }
+    if (payload != null) {
+      sentHeaders.putIfAbsent("Content-Type", "application/json");
+    }
+    HttpResponse<String> response = send(client, method, path, payload, sentHeaders);
     assertThat(response.statusCode())
         .as("%s %s 响应状态，正文=%s", method, path, response.body())
         .isEqualTo(expectedStatus);
@@ -1122,47 +1463,87 @@ class FullAcceptanceIT {
     assertThat(body.path("requestId").asText()).isEqualTo(requestId);
     assertThat(body.path("message").asText()).isNotBlank();
     respondRequestId = requestId;
-    validateContract(method, path, response, expectedStatus, requestId);
+    validateContract(
+        client, method, path, payload, sentHeaders, response, expectedStatus, requestId);
     return body;
   }
 
   private void validateContract(
-      String method, String path, HttpResponse<String> response, int status, String requestId) {
-    String pathOnly = URI.create(path).getPath();
-    if (!pathOnly.startsWith("/api/v1/")) {
-      return;
-    }
-    var report =
-        contract.validateResponse(
-            pathOnly,
-            Request.Method.valueOf(method),
-            SimpleResponse.Builder.status(status)
-                .withContentType(
-                    response.headers().firstValue("Content-Type").orElse("application/json"))
-                .withHeader("X-Request-Id", requestId)
-                .withBody(response.body())
-                .build());
-    if (report.hasErrors()) {
-      throw new AssertionError(
-          "%s %s OpenAPI 契约校验失败（status=%d）: %s".formatted(method, path, status, report));
-    }
-  }
-
-  private HttpResponse<String> send(
       HttpClient client,
       String method,
       String path,
       String payload,
-      Map<String, String> headers,
-      boolean withCsrf)
-      throws Exception {
-    Map<String, String> allHeaders = new HashMap<>(headers);
-    if (withCsrf && csrf != null && !"GET".equals(method)) {
-      allHeaders.putIfAbsent("X-CSRF-TOKEN", csrf);
+      Map<String, String> requestHeaders,
+      HttpResponse<String> response,
+      int status,
+      String requestId) {
+    URI uri = URI.create(path);
+    String pathOnly = uri.getPath();
+    assertThat(pathOnly).as("所有受测路径必须位于 /api/v1/ 下").startsWith("/api/v1/");
+    String contentType =
+        response
+            .headers()
+            .firstValue("Content-Type")
+            .orElseThrow(() -> new AssertionError(method + " " + path + " 缺少 Content-Type 响应头"));
+    var simpleResponse =
+        SimpleResponse.Builder.status(status)
+            .withContentType(contentType)
+            .withHeader("X-Request-Id", requestId)
+            .withBody(response.body())
+            .build();
+    boolean negativeRequest = status == 400 || status == 401 || status == 403;
+    var report =
+        negativeRequest
+            ? contract.validateResponse(pathOnly, Request.Method.valueOf(method), simpleResponse)
+            : contract.validate(
+                buildSimpleRequest(client, method, uri, payload, requestHeaders), simpleResponse);
+    if (report.hasErrors()) {
+      throw new AssertionError(
+          "%s %s OpenAPI 契约校验失败（status=%d）: %s".formatted(method, path, status, report));
+    }
+    validatedOperations.add(method + " " + normalizeOperationPath(pathOnly));
+  }
+
+  private SimpleRequest buildSimpleRequest(
+      HttpClient client, String method, URI uri, String payload, Map<String, String> headers) {
+    SimpleRequest.Builder builder = new SimpleRequest.Builder(method, uri.getPath());
+    String rawQuery = uri.getRawQuery();
+    if (rawQuery != null && !rawQuery.isBlank()) {
+      for (String pair : rawQuery.split("&")) {
+        int eq = pair.indexOf('=');
+        String key =
+            URLDecoder.decode(eq >= 0 ? pair.substring(0, eq) : pair, StandardCharsets.UTF_8);
+        String val =
+            eq >= 0 ? URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8) : "";
+        builder.withQueryParam(key, val);
+      }
+    }
+    headers.forEach(builder::withHeader);
+    if (client == http) {
+      String cookieHeader =
+          cookies.getCookieStore().getCookies().stream()
+              .map(cookie -> cookie.getName() + "=" + cookie.getValue())
+              .collect(Collectors.joining("; "));
+      if (!cookieHeader.isBlank()) {
+        builder.withHeader("Cookie", cookieHeader);
+      }
     }
     if (payload != null) {
-      allHeaders.putIfAbsent("Content-Type", "application/json");
+      builder.withBody(payload);
     }
+    return builder.build();
+  }
+
+  private static String normalizeOperationPath(String pathOnly) {
+    return pathOnly
+        .replaceAll("/reversals/[^/]+$", "/reversals/{key}")
+        .replaceAll("/operations/[^/]+$", "/operations/{id}")
+        .replaceAll("/[0-9]+(?=/|$)", "/{id}");
+  }
+
+  private HttpResponse<String> send(
+      HttpClient client, String method, String path, String payload, Map<String, String> allHeaders)
+      throws Exception {
     HttpRequest.Builder builder =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
     allHeaders.forEach(builder::header);
@@ -1176,4 +1557,200 @@ class FullAcceptanceIT {
             .build(),
         HttpResponse.BodyHandlers.ofString());
   }
+
+  private void deleteRunCascade(long runId) {
+    jdbc.update("DELETE FROM operation_log WHERE run_id = ?", runId);
+    jdbc.update("DELETE FROM reversal WHERE run_id = ?", runId);
+    jdbc.update(
+        "DELETE FROM batch_failure WHERE batch_id IN ("
+            + "SELECT eb.id FROM execution_batch eb"
+            + " JOIN dispatch_trip tr ON tr.id = eb.trip_id"
+            + " JOIN dispatch_plan p ON p.id = tr.plan_id WHERE p.run_id = ?)",
+        runId);
+    jdbc.update("DELETE FROM inventory_movement WHERE run_id = ?", runId);
+    jdbc.update(
+        "DELETE FROM execution_batch WHERE trip_id IN ("
+            + "SELECT tr.id FROM dispatch_trip tr"
+            + " JOIN dispatch_plan p ON p.id = tr.plan_id WHERE p.run_id = ?)",
+        runId);
+    jdbc.update(
+        "DELETE FROM trip_allocation WHERE trip_id IN ("
+            + "SELECT tr.id FROM dispatch_trip tr"
+            + " JOIN dispatch_plan p ON p.id = tr.plan_id WHERE p.run_id = ?)",
+        runId);
+    jdbc.update(
+        "DELETE FROM dispatch_trip WHERE plan_id IN"
+            + " (SELECT id FROM dispatch_plan WHERE run_id = ?)",
+        runId);
+    jdbc.update("DELETE FROM dispatch_plan WHERE run_id = ?", runId);
+    jdbc.update("DELETE FROM dispatch_task WHERE run_id = ?", runId);
+    jdbc.update("DELETE FROM dispatch_truck WHERE run_id = ?", runId);
+    jdbc.update("DELETE FROM station_inventory WHERE run_id = ?", runId);
+    jdbc.update("DELETE FROM simulation_run WHERE id = ?", runId);
+  }
+
+  private CampusSnapshot captureCampusSnapshot() {
+    List<StationSnap> st =
+        jdbc.query(
+            "SELECT id, code, name, area, node_code, capacity, version FROM station ORDER BY id",
+            (rs, row) ->
+                new StationSnap(
+                    rs.getLong("id"),
+                    rs.getString("code"),
+                    rs.getString("name"),
+                    rs.getString("area"),
+                    rs.getString("node_code"),
+                    rs.getInt("capacity"),
+                    rs.getLong("version")));
+    List<PolicySnap> pol =
+        jdbc.query(
+            "SELECT id, station_id, base_target, urgent_pct, trigger_pct, clear_pct,"
+                + " cooldown_minutes, version FROM station_policy ORDER BY id",
+            (rs, row) ->
+                new PolicySnap(
+                    rs.getLong("id"),
+                    rs.getLong("station_id"),
+                    rs.getInt("base_target"),
+                    rs.getInt("urgent_pct"),
+                    rs.getInt("trigger_pct"),
+                    rs.getInt("clear_pct"),
+                    rs.getInt("cooldown_minutes"),
+                    rs.getLong("version")));
+    List<EventSnap> ev =
+        jdbc.query(
+            "SELECT id, name, kind, local_time, weekdays, enabled, version"
+                + " FROM campus_event ORDER BY id",
+            (rs, row) ->
+                new EventSnap(
+                    rs.getLong("id"),
+                    rs.getString("name"),
+                    rs.getString("kind"),
+                    rs.getTime("local_time"),
+                    rs.getInt("weekdays"),
+                    rs.getInt("enabled"),
+                    rs.getLong("version")));
+    List<TargetSnap> tgt =
+        jdbc.query(
+            "SELECT id, event_id, station_id, target_mode, target_value, direction, rationale"
+                + " FROM event_target ORDER BY id",
+            (rs, row) ->
+                new TargetSnap(
+                    rs.getLong("id"),
+                    rs.getLong("event_id"),
+                    rs.getLong("station_id"),
+                    rs.getString("target_mode"),
+                    rs.getInt("target_value"),
+                    rs.getString("direction"),
+                    rs.getString("rationale")));
+    return new CampusSnapshot(st, pol, ev, tgt);
+  }
+
+  private void restoreCampusSnapshot(CampusSnapshot snapshot) {
+    jdbc.update("DELETE FROM event_target");
+    Set<Long> origEventIds =
+        snapshot.events().stream().map(EventSnap::id).collect(Collectors.toSet());
+    for (Long id : jdbc.queryForList("SELECT id FROM campus_event", Long.class)) {
+      if (!origEventIds.contains(id)) {
+        jdbc.update("DELETE FROM campus_event WHERE id = ?", id);
+      }
+    }
+    for (StationSnap s : snapshot.stations()) {
+      jdbc.update(
+          "UPDATE station SET code=?, name=?, area=?, node_code=?, capacity=?, version=?"
+              + " WHERE id=?",
+          s.code(),
+          s.name(),
+          s.area(),
+          s.nodeCode(),
+          s.capacity(),
+          s.version(),
+          s.id());
+    }
+    for (PolicySnap p : snapshot.policies()) {
+      jdbc.update(
+          "UPDATE station_policy SET base_target=?, urgent_pct=?, trigger_pct=?, clear_pct=?,"
+              + " cooldown_minutes=?, version=? WHERE id=?",
+          p.baseTarget(),
+          p.urgentPct(),
+          p.triggerPct(),
+          p.clearPct(),
+          p.cooldownMinutes(),
+          p.version(),
+          p.id());
+    }
+    for (EventSnap e : snapshot.events()) {
+      int updated =
+          jdbc.update(
+              "UPDATE campus_event SET name=?, kind=?, local_time=?, weekdays=?, enabled=?,"
+                  + " version=? WHERE id=?",
+              e.name(),
+              e.kind(),
+              e.localTime(),
+              e.weekdays(),
+              e.enabled(),
+              e.version(),
+              e.id());
+      if (updated == 0) {
+        jdbc.update(
+            "INSERT INTO campus_event (id, name, kind, local_time, weekdays, enabled, version)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            e.id(),
+            e.name(),
+            e.kind(),
+            e.localTime(),
+            e.weekdays(),
+            e.enabled(),
+            e.version());
+      }
+    }
+    for (TargetSnap t : snapshot.eventTargets()) {
+      jdbc.update(
+          "INSERT INTO event_target (id, event_id, station_id, target_mode, target_value,"
+              + " direction, rationale) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          t.id(),
+          t.eventId(),
+          t.stationId(),
+          t.targetMode(),
+          t.targetValue(),
+          t.direction(),
+          t.rationale());
+    }
+  }
+
+  private record StationSnap(
+      long id,
+      String code,
+      String name,
+      String area,
+      String nodeCode,
+      int capacity,
+      long version) {}
+
+  private record PolicySnap(
+      long id,
+      long stationId,
+      int baseTarget,
+      int urgentPct,
+      int triggerPct,
+      int clearPct,
+      int cooldownMinutes,
+      long version) {}
+
+  private record EventSnap(
+      long id, String name, String kind, Time localTime, int weekdays, int enabled, long version) {}
+
+  private record TargetSnap(
+      long id,
+      long eventId,
+      long stationId,
+      String targetMode,
+      int targetValue,
+      String direction,
+      String rationale) {}
+
+  private record CampusSnapshot(
+      List<StationSnap> stations,
+      List<PolicySnap> policies,
+      List<EventSnap> events,
+      List<TargetSnap> eventTargets) {}
 }

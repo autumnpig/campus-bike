@@ -117,12 +117,34 @@ async function expectLayoutAndFocus(page: Page, title: string) {
   expect(outline.style).not.toBe("none");
 }
 
-test("双分辨率布局、键盘焦点与离线无外网请求", async ({ page }) => {
+test("双分辨率布局、键盘焦点与离线无外网请求", async ({ page, baseURL }) => {
+  expect(baseURL).toBeTruthy();
+  const allowedOrigin = new URL(baseURL!).origin;
   const requests: string[] = [];
+  const blockedExternalRequests: string[] = [];
   const failures: string[] = [];
   const pageErrors: string[] = [];
-  const consoleErrors: string[] = [];
-  const unauthorizedResponses: string[] = [];
+  const preLoginConsoleErrors: string[] = [];
+  const postLoginConsoleErrors: string[] = [];
+  const preLoginUnauthorized: string[] = [];
+  const postLoginUnauthorized: string[] = [];
+  let loggedIn = false;
+
+  // 在保留本机验收服务 origin 可用的前提下主动阻断一切外部网络请求，模拟断网演示环境。
+  await page.route("**/*", async (route) => {
+    const url = route.request().url();
+    if (url.startsWith("data:") || url.startsWith("blob:")) {
+      await route.continue();
+      return;
+    }
+    if (new URL(url).origin !== allowedOrigin) {
+      blockedExternalRequests.push(url);
+      await route.abort("internetdisconnected");
+      return;
+    }
+    await route.continue();
+  });
+
   page.on("request", (request) => requests.push(request.url()));
   page.on("requestfailed", (request) =>
     failures.push(`${request.url()} ${request.failure()?.errorText ?? ""}`),
@@ -130,16 +152,26 @@ test("双分辨率布局、键盘焦点与离线无外网请求", async ({ page 
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("response", (response) => {
     if (response.status() === 401) {
-      unauthorizedResponses.push(new URL(response.url()).pathname);
+      const entry = `${response.request().method()} ${new URL(response.url()).pathname}`;
+      if (loggedIn) {
+        postLoginUnauthorized.push(entry);
+      } else {
+        preLoginUnauthorized.push(entry);
+      }
     }
   });
   page.on("console", (message) => {
     if (message.type() === "error") {
-      consoleErrors.push(message.text());
+      if (loggedIn) {
+        postLoginConsoleErrors.push(message.text());
+      } else {
+        preLoginConsoleErrors.push(message.text());
+      }
     }
   });
 
   await login(page);
+  loggedIn = true;
   await rebuildToSevenTwentyNine(page);
   await stepMinutes(page, 14);
   await expect(runtimeValue(page, "仿真时刻")).toHaveText("07:43:00");
@@ -224,24 +256,24 @@ test("双分辨率布局、键盘焦点与离线无外网请求", async ({ page 
     if (url.startsWith("data:") || url.startsWith("blob:")) {
       return false;
     }
-    const hostname = new URL(url).hostname;
-    return hostname !== "127.0.0.1" && hostname !== "localhost";
+    return new URL(url).origin !== allowedOrigin;
   });
   expect(requests.length).toBeGreaterThan(0);
+  expect(blockedExternalRequests).toEqual([]);
   expect(external).toEqual([]);
   expect(failures).toEqual([]);
   expect(pageErrors).toEqual([]);
-  // 登录页匿名会话探测按契约返回 401（AUTH-01/02），浏览器会把该响应记为资源加载 console error；
-  // 仅放行这条与 /auth/me 对应的预期 401，其余 console error 必须为 0。
-  const expected401ConsoleErrors = consoleErrors.filter((message) =>
-    message.includes("status of 401"),
-  );
+  // 登录前仅允许匿名访问首页时发出的 GET /api/v1/auth/me 401 探测及其对应的一条浏览器 401 日志；
+  // 登录后必须保证 0 条 401 响应与 0 条 console error。
+  expect(preLoginUnauthorized).toEqual(["GET /api/v1/auth/me"]);
+  expect(postLoginUnauthorized).toEqual([]);
+  expect(postLoginConsoleErrors).toEqual([]);
   expect(
-    consoleErrors.filter((message) => !message.includes("status of 401")),
+    preLoginConsoleErrors.filter(
+      (message) => !message.includes("status of 401"),
+    ),
   ).toEqual([]);
-  expect(expected401ConsoleErrors.length).toBeGreaterThan(0);
-  expect(unauthorizedResponses.length).toBeGreaterThan(0);
-  for (const path of unauthorizedResponses) {
-    expect(path).toMatch(/^\/api\/v1\/auth\//);
-  }
+  expect(preLoginConsoleErrors.length).toBeLessThanOrEqual(
+    preLoginUnauthorized.length,
+  );
 });

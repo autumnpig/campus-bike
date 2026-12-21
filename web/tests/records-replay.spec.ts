@@ -1,3 +1,7 @@
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 function adminPassword(): string {
@@ -343,4 +347,357 @@ test("调度记录筛选、归因、撤销审计与历史只读回放", async ({
   await expect(
     activeDetail.getByRole("button", { name: "撤销方案" }),
   ).toBeEnabled();
+});
+
+function findMysqlConnectorJar(): string {
+  const baseDir = path.join(
+    os.homedir(),
+    ".m2",
+    "repository",
+    "com",
+    "mysql",
+    "mysql-connector-j",
+  );
+  if (!fs.existsSync(baseDir)) {
+    throw new Error(`未找到 mysql-connector-j 本地仓库目录：${baseDir}`);
+  }
+  const versions = fs.readdirSync(baseDir).sort().reverse();
+  for (const version of versions) {
+    const candidate = path.join(
+      baseDir,
+      version,
+      `mysql-connector-j-${version}.jar`,
+    );
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  throw new Error(`未在 ${baseDir} 找到 mysql-connector-j JAR`);
+}
+
+interface RowLockHandle {
+  release: () => Promise<void>;
+}
+
+async function acquireStationInventoryRowLockUntilFailure(
+  runId: string,
+  stationId: string,
+  batchId: string,
+): Promise<RowLockHandle> {
+  const workDir = path.resolve(process.cwd(), "../.work/e2e-lock");
+  fs.mkdirSync(workDir, { recursive: true });
+  const sourcePath = path.join(workDir, "LockHolder.java");
+  fs.writeFileSync(
+    sourcePath,
+    `import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+
+public class LockHolder {
+  public static void main(String[] args) throws Exception {
+    String url = System.getenv("DB_E2E_URL");
+    String user = System.getenv("DB_E2E_USER");
+    String password = System.getenv("DB_E2E_PASSWORD");
+    long runId = Long.parseLong(args[0]);
+    long stationId = Long.parseLong(args[1]);
+    long batchId = Long.parseLong(args[2]);
+    try (Connection conn = DriverManager.getConnection(url, user, password);
+        Connection observer = DriverManager.getConnection(url, user, password)) {
+      conn.setAutoCommit(false);
+      try (PreparedStatement ps = conn.prepareStatement(
+          "SELECT id FROM station_inventory WHERE run_id = ? AND station_id = ? FOR UPDATE")) {
+        ps.setLong(1, runId);
+        ps.setLong(2, stationId);
+        try (ResultSet rs = ps.executeQuery()) {
+          if (!rs.next()) {
+            throw new IllegalStateException("未找到 station_inventory 行");
+          }
+        }
+      }
+      System.out.println("LOCKED");
+      System.out.flush();
+      long deadline = System.currentTimeMillis() + 6_000L;
+      while (System.currentTimeMillis() < deadline) {
+        try (PreparedStatement check = observer.prepareStatement(
+            "SELECT COUNT(*) FROM batch_failure WHERE batch_id = ?")) {
+          check.setLong(1, batchId);
+          try (ResultSet rs = check.executeQuery()) {
+            if (rs.next() && rs.getLong(1) > 0) {
+              break;
+            }
+          }
+        }
+        Thread.sleep(100);
+      }
+      conn.rollback();
+    }
+  }
+}
+`,
+    "utf8",
+  );
+
+  const javaBin = process.env.JAVA_HOME
+    ? path.join(process.env.JAVA_HOME, "bin", "java")
+    : "java";
+  const mysqlJar = findMysqlConnectorJar();
+  const child: ChildProcessWithoutNullStreams = spawn(
+    javaBin,
+    ["-cp", mysqlJar, sourcePath, runId, stationId, batchId],
+    { env: process.env },
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(
+        new Error(`等待 MySQL 行锁超时：stdout=${stdout} stderr=${stderr}`),
+      );
+    }, 15_000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+      if (stdout.includes("LOCKED")) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      if (!stdout.includes("LOCKED")) {
+        reject(new Error(`LockHolder 提前退出 code=${code} stderr=${stderr}`));
+      }
+    });
+  });
+
+  return {
+    release: async () => {
+      await new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        child.stdin.end("\n");
+        setTimeout(() => {
+          if (!child.killed) {
+            child.kill("SIGTERM");
+          }
+          resolve();
+        }, 5_000);
+      });
+      fs.rmSync(workDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("真实锁等待超时触发批次失败追踪、操作编号核实与重试恢复", async ({
+  page,
+}) => {
+  await login(page);
+  await rebuildToSevenTwentyNine(page);
+  const roundId = (await runtimeValue(page, "轮次").innerText()).trim();
+  await stepMinutes(page, 1);
+  await expect(runtimeValue(page, "仿真时刻")).toHaveText("07:30:00");
+
+  // 通过真实后端接口查询刚刚生成的 PENDING 装车批次信息（零直接改库）。
+  const targetBatch = await page.evaluate(async () => {
+    const plansRes = await fetch("/api/v1/plans?size=20", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    const plansJson = (await plansRes.json()) as {
+      data: { items: Array<{ id: string; state: string }> };
+    };
+    const pendingPlan = plansJson.data.items.find(
+      (item) => item.state === "PENDING",
+    );
+    if (!pendingPlan) {
+      return null;
+    }
+    const progressRes = await fetch(
+      `/api/v1/plans/${pendingPlan.id}/progress`,
+      {
+        credentials: "same-origin",
+        cache: "no-store",
+      },
+    );
+    const progressJson = (await progressRes.json()) as {
+      data: {
+        planId: string;
+        trips: Array<{
+          id: string;
+          truckId: string;
+          batches: Array<{
+            id: string;
+            stage: string;
+            state: string;
+            stationId: string;
+            dueAt: string;
+          }>;
+        }>;
+      };
+    };
+    for (const trip of progressJson.data.trips) {
+      const loadBatch = trip.batches.find(
+        (batch) => batch.stage === "LOAD" && batch.state === "PENDING",
+      );
+      if (loadBatch) {
+        return {
+          planId: pendingPlan.id,
+          tripId: trip.id,
+          truckId: trip.truckId,
+          batchId: loadBatch.id,
+          stationId: loadBatch.stationId,
+          dueAt: loadBatch.dueAt,
+        };
+      }
+    }
+    return null;
+  });
+  expect(targetBatch).not.toBeNull();
+  const dueMs = Date.parse(targetBatch!.dueAt);
+
+  // 步进至装车批次到期前 1 分钟内，确保下一步会准确触发该批次首次执行。
+  for (let guard = 0; guard < 10; guard += 1) {
+    const simAtIso = await page.evaluate(async () => {
+      const res = await fetch("/api/v1/simulation", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const body = (await res.json()) as { data: { simAt: string } };
+      return body.data.simAt;
+    });
+    if (Date.parse(simAtIso) + 60_000 >= dueMs) {
+      break;
+    }
+    await stepMinutes(page, 1);
+  }
+
+  // 在独立只读事务中持有该来源站 station_inventory 行锁，一旦批次锁超时写入 batch_failure 立即回滚释放锁。
+  const lock = await acquireStationInventoryRowLockUntilFailure(
+    roundId,
+    targetBatch!.stationId,
+    targetBatch!.batchId,
+  );
+  try {
+    await stepMinutes(page, 1);
+  } finally {
+    await lock.release();
+  }
+
+  await page.getByRole("link", { name: "调度记录" }).click();
+  await expect(page).toHaveURL("/dispatch-records");
+  await expect(page.getByRole("heading", { name: "调度记录" })).toBeVisible();
+
+  const planRow = page.locator(`tr[data-plan-id="${targetBatch!.planId}"]`);
+  await expect(planRow).toBeVisible();
+  await planRow.getByRole("button", { name: "展开" }).click();
+  const planDetail = page.locator(
+    `[data-plan-detail="${targetBatch!.planId}"]`,
+  );
+  await expect(planDetail).toBeVisible();
+
+  const failedBatch = planDetail
+    .locator(".batch")
+    .filter({ hasText: `批次 ${targetBatch!.batchId} ·` })
+    .first();
+  await expect(failedBatch).toBeVisible();
+  await expect(failedBatch).toContainText("等待重试");
+  await expect(failedBatch).toContainText("重试额度 0/3");
+  await failedBatch.getByRole("button", { name: "展开批次详情" }).click();
+  await expect(failedBatch).toContainText("脱敏失败尝试历史，共 1 次。");
+  const failureRow = failedBatch.locator("table.inner-table tbody tr").first();
+  await expect(failureRow).toBeVisible();
+  await expect(failureRow.locator("td").nth(0)).toHaveText("0");
+  await expect(failureRow.locator("td").nth(1)).toHaveText("5003");
+  await expect(failureRow.locator("td").nth(2)).toHaveText("是");
+  await expect(failureRow.locator("td").nth(3)).toContainText(/锁|超时|暂时/);
+  const failedBatchRequestId = (
+    await failureRow.locator("td").nth(4).innerText()
+  ).trim();
+  expect(failedBatchRequestId).toBe(`batch-${targetBatch!.batchId}-a0`);
+
+  // 暂停状态下发起人工重试被后端明确拒绝，同时核对载货量与全校 720 守恒。
+  await failedBatch.getByRole("button", { name: "人工重试" }).click();
+  await expect(failedBatch).toContainText(/仅运行中允许人工重试|状态冲突/);
+  const inventoryDuringFailure = await page.evaluate(async () => {
+    const res = await fetch("/api/v1/inventory", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    const body = (await res.json()) as {
+      data: { total: number; atStation: number; inTransit: number };
+    };
+    return body.data;
+  });
+  expect(inventoryDuringFailure.total).toBe(720);
+  expect(
+    inventoryDuringFailure.atStation + inventoryDuringFailure.inTransit,
+  ).toBe(720);
+
+  // 通过审计表找到真实失败批次的操作编号，在“操作结果核实”中追查到失败记录（NF-03）。
+  await page.locator('input[name="auditPlanId"]').fill(targetBatch!.planId);
+  await page.getByRole("button", { name: "查询审计流水" }).click();
+  const auditTable = page.locator("table.audit-table");
+  await expect(auditTable).toBeVisible();
+  await expect(auditTable).toContainText(failedBatchRequestId);
+
+  await page
+    .locator('input[name="operationRequestId"]')
+    .fill(failedBatchRequestId);
+  await page.getByRole("button", { name: "核实结果" }).click();
+  const opResult = page.locator('dl[aria-label="操作核实结果"]');
+  await expect(opResult).toBeVisible();
+  await expect(opResult).toContainText(failedBatchRequestId);
+  await expect(opResult).toContainText("失败");
+
+  // 启动仿真进入 RUNNING（1 倍速），待退避到期后由自动或人工重试恢复成功且额度递增为 1/3。
+  const controls = await openControls(page);
+  await controls.getByRole("button", { name: "启动/恢复" }).click();
+  await expect(runtimeValue(page, "运行状态")).toContainText("运行中");
+  await closeControls(page);
+
+  await expect
+    .poll(
+      async () => {
+        const res = await page.evaluate(async (batchId: string) => {
+          const response = await fetch(`/api/v1/batches/${batchId}`, {
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          const body = (await response.json()) as {
+            data: { state: string; retryCount: number };
+          };
+          return {
+            state: body.data.state,
+            retryCount: body.data.retryCount,
+          };
+        }, targetBatch!.batchId);
+        return res;
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ state: "SUCCESS", retryCount: 1 });
+
+  // 暂停时钟以保持后续 spec 起点整洁，并复核 720 守恒。
+  const controlsAfter = await openControls(page);
+  await controlsAfter.getByRole("button", { name: "暂停" }).click();
+  await expect(runtimeValue(page, "运行状态")).toContainText("已暂停");
+  await closeControls(page);
+  const inventoryAfterRetry = await page.evaluate(async () => {
+    const res = await fetch("/api/v1/inventory", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    const body = (await res.json()) as {
+      data: { total: number; atStation: number; inTransit: number };
+    };
+    return body.data;
+  });
+  expect(inventoryAfterRetry.total).toBe(720);
+  expect(inventoryAfterRetry.atStation + inventoryAfterRetry.inTransit).toBe(
+    720,
+  );
 });

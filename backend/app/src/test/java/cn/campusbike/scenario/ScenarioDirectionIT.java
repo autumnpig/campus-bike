@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import cn.campusbike.campus.domain.ScenarioCatalog;
 import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
+import cn.campusbike.inventory.application.InventoryService;
+import cn.campusbike.inventory.domain.MovementResult;
 import cn.campusbike.reporting.application.PlanEffectsService;
 import cn.campusbike.simulation.application.RoundRebuildService;
 import cn.campusbike.simulation.application.RoundRebuildService.RebuildCommand;
@@ -13,10 +15,16 @@ import cn.campusbike.simulation.application.SimulationClockCoordinator;
 import cn.campusbike.simulation.application.SimulationClockCoordinator.Command;
 import cn.campusbike.simulation.application.SimulationClockCoordinator.Operator;
 import cn.campusbike.simulation.application.TransportVersionCalculator;
+import cn.campusbike.simulation.domain.InventorySource.Ride;
 import cn.campusbike.simulation.domain.SimulationState;
 import cn.campusbike.simulation.domain.SimulationState.Mode;
+import cn.campusbike.simulation.domain.StandardRideFlow;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -27,6 +35,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -37,13 +46,21 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 标准场景六个作息时段的固定方向对照验证。
+ * 标准场景六个作息时段的固定方向单因素对照测试与正式自动派车验收。
  *
- * <p>全部用例连接真实 MySQL 8，通过真实 {@link RoundRebuildService}/仿真时钟推进，不 Mock、不直接修改库存。 每个时段先在
- * MANUAL（基准组）下观察自然骑行，再在 AUTO（对照组）下观察作息预调度与实时补车， 逐分钟核对 {@code 站内 + 车载 = 720}、非负、容量与 {@code
- * docs/SCENARIO.md} 第 5 节的固定方向断言。
+ * <p>严格对齐 {@code docs/SCENARIO.md} 第 5 节：
+ *
+ * <ol>
+ *   <li>固定方向单因素对照：基准组与对照组从同一标准初值（{@code 07:29}）连续应用全日同一组 OD 骑行序列；对照组仅在 {@code 07:40} 前完成各苑 {@code
+ *       k1 → k2} 各 10 辆的真实装卸后切回 {@code MANUAL}，不再启用其他补车，按苑区与站点校验 6 个时段全部流向、下课食堂达容以及每笔实物流水的边界与 720
+ *       守恒。
+ *   <li>正式自动派车验收：独立在 {@code AUTO} 模式下验证 E1 早课预调度消缺与四项效果归因、E2 仅作用于中苑，以及 {@code 11:29} / {@code
+ *       21:29} 快捷起点重建守恒。
+ * </ol>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("integration")
@@ -54,6 +71,7 @@ class ScenarioDirectionIT {
   private static final LocalDate DEMO_DATE = LocalDate.of(2026, 12, 21);
   private static final String SCENARIO_VERSION = ScenarioCatalog.STANDARD_SCENARIO_VERSION;
   private static final String TAG = "t34-dir-" + UUID.randomUUID().toString().substring(0, 8);
+  private static final List<String> AREAS = List.of("WEST", "CENTRAL", "EAST");
 
   @Autowired private ScenarioCatalog catalog;
   @Autowired private ScenarioBootstrapService bootstrap;
@@ -62,14 +80,20 @@ class ScenarioDirectionIT {
   @Autowired private SimulationClockCoordinator clock;
   @Autowired private SimulationRunMapper runs;
   @Autowired private StationMapper stations;
+  @Autowired private InventoryService inventory;
   @Autowired private PlanEffectsService planEffects;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private ObjectMapper json;
+  @Autowired private PlatformTransactionManager txManager;
 
   private final List<Long> createdRuns = new ArrayList<>();
   private Long previousActiveRunId;
   private boolean seededCampus;
+  private CampusSnapshot campusSnapshot;
   private long adminId;
-  private Map<String, Long> stationIds;
+  private Map<String, Integer> capacityByCode;
+  private Map<String, Long> stationIdByCode;
+  private StandardRideFlow rideFlow;
 
   @BeforeAll
   void setUp() {
@@ -87,213 +111,516 @@ class ScenarioDirectionIT {
       long seeded = bootstrap.bootstrapIfEmpty();
       createdRuns.add(seeded);
       jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", seeded);
+    } else {
+      seededCampus = false;
+      campusSnapshot = captureCampusSnapshot();
     }
     long initial =
         bootstrap.initializeStandardRound(
             bootstrap.prepareStandardRound(localStart(DEMO_DATE, LocalTime.of(7, 29))));
     createdRuns.add(initial);
-    stationIds = new LinkedHashMap<>();
+    capacityByCode = new LinkedHashMap<>();
+    stationIdByCode = new LinkedHashMap<>();
     for (ScenarioCatalog.Station spec : catalog.stations()) {
       StationEntity entity = stations.findByCode(spec.code());
       assertThat(entity).as("标准场景站点 %s", spec.code()).isNotNull();
-      stationIds.put(spec.code(), entity.id());
+      capacityByCode.put(spec.code(), spec.capacity());
+      stationIdByCode.put(spec.code(), entity.id());
     }
+    rideFlow = new StandardRideFlow(catalog);
   }
 
   @AfterAll
   void tearDown() {
-    for (Long runId : createdRuns) {
-      deleteRunCascade(runId);
-    }
-    jdbc.update("DELETE FROM operation_log WHERE request_id LIKE ?", TAG + "%");
-    if (seededCampus) {
-      jdbc.update("DELETE FROM event_target");
-      jdbc.update("DELETE FROM campus_event");
-      jdbc.update("DELETE FROM station_policy");
-      jdbc.update("DELETE FROM station");
-    }
-    if (previousActiveRunId != null) {
-      jdbc.update("UPDATE simulation_run SET active_slot = 1 WHERE id = ?", previousActiveRunId);
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            status -> {
+              for (Long runId : createdRuns) {
+                deleteRunCascade(runId);
+              }
+              jdbc.update("DELETE FROM operation_log WHERE request_id LIKE ?", TAG + "%");
+              if (seededCampus) {
+                jdbc.update("DELETE FROM event_target");
+                jdbc.update("DELETE FROM campus_event");
+                jdbc.update("DELETE FROM station_policy");
+                jdbc.update("DELETE FROM station");
+              } else if (campusSnapshot != null) {
+                restoreCampusSnapshot(campusSnapshot);
+              }
+              if (previousActiveRunId != null) {
+                jdbc.update(
+                    "UPDATE simulation_run SET active_slot = 1 WHERE id = ?", previousActiveRunId);
+              }
+            });
+    if (!seededCampus && campusSnapshot != null) {
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_target", Long.class))
+          .as("清理后原有 event_target 必须完整保留")
+          .isEqualTo(campusSnapshot.eventTargets().size());
     }
   }
 
+  /**
+   * 对应 {@code docs/SCENARIO.md} 第 5 节固定方向单因素对照： 同一工作日 {@code 07:29 -> 22:10} 连续运行，对照组仅在 {@code
+   * 07:40} 前完成各苑 {@code k1 -> k2} 10 辆装卸后切回 {@code MANUAL}，不再启用其他补车。
+   */
   @Test
-  void earlyClassBaselineMissesFifteenAndPreDispatchEliminatesShortage() {
-    Window baseline = play("E1-baseline", LocalTime.of(7, 29), LocalTime.of(8, 10), Mode.MANUAL);
-    assertThat(baseline.successes()).as("基准组 90 次请求成功 75 次").isEqualTo(75);
-    assertThat(baseline.unmet()).as("基准组缺车 15 次").isEqualTo(15);
-    assertThat(baseline.origins()).isEqualTo(expected(Map.of("k1", 27L, "k2", 48L)));
-    assertThat(baseline.destinations()).isEqualTo(expected(Map.of("k3", 60L, "k4", 15L)));
-    assertThat(baseline.stationOnHand("S02")).isZero();
-    assertThat(baseline.stationOnHand("S10")).isZero();
-    assertThat(baseline.stationOnHand("S18")).isZero();
-    assertThat(baseline.planCount()).isZero();
-    assertThat(baseline.taskCount()).isZero();
+  void fixedDirectionSingleFactorComparisonMatchesAllSixWindows() throws Exception {
+    // 1. 基准组：标准初值 07:29，全程 MANUAL 不启用任何补车，连续应用全日 6 个骑行窗口的相同 OD 输入。
+    long baselineRound = rebuild(localStart(DEMO_DATE, LocalTime.of(7, 29)));
+    SimulationState baselineState = clock.state();
+    baselineState = clock.changeMode(Mode.MANUAL, baselineState.configVersion(), operator());
+    assertThat(baselineState.mode()).isEqualTo(Mode.MANUAL);
 
-    Window control = play("E1-control", LocalTime.of(7, 29), LocalTime.of(8, 10), Mode.AUTO);
-    assertThat(control.successes()).as("对照组 90 次请求全部成功").isEqualTo(90);
-    assertThat(control.unmet()).as("对照组缺车 0 次").isZero();
-    assertThat(control.origins()).isEqualTo(expected(Map.of("k1", 27L, "k2", 63L)));
-    assertThat(control.destinations()).isEqualTo(expected(Map.of("k3", 72L, "k4", 18L)));
-    assertThat(control.eventTasks()).hasSizeGreaterThanOrEqualTo(3);
-    assertThat(control.eventTasks().stream().map(TaskRow::stationCode).distinct().toList())
-        .containsExactlyInAnyOrder("S02", "S10", "S18");
-    assertThat(control.eventTasks())
-        .allSatisfy(
-            task -> {
-              assertThat(task.source()).isEqualTo("EVENT");
-              assertThat(task.stationCode()).isIn("S02", "S10", "S18");
-            });
-    for (String station : List.of("S02", "S10", "S18")) {
-      assertThat(control.eventTasks())
-          .as("E1 首轮预调度在 %s 自动生成并完成 10 辆", station)
-          .anyMatch(
-              task ->
-                  station.equals(task.stationCode())
-                      && task.quantity() == 10
-                      && task.delivered() == 10
-                      && "COMPLETED".equals(task.state()));
+    Map<String, WindowSnapshot> baselineWindows = new LinkedHashMap<>();
+    runSixWindowsDirectly(baselineRound, "base", baselineWindows);
+    assertThat(countDispatchMovements(baselineRound)).as("基准组全程禁止任何装卸调度").isZero();
+    assertEveryMovementBoundsAndConservation(baselineRound);
+
+    // 2. 对照组：标准初值 07:29，全程 MANUAL 不启用其他自动补车，
+    // 仅在 07:40 前通过真实 InventoryService 预留与装卸完成各苑 k1 -> k2 各 10 辆（S01->S02、S09->S10、S17->S18）。
+    long controlRound = rebuild(localStart(DEMO_DATE, LocalTime.of(7, 29)));
+    SimulationState controlState = clock.state();
+    controlState = clock.changeMode(Mode.MANUAL, controlState.configVersion(), operator());
+    assertThat(controlState.mode()).isEqualTo(Mode.MANUAL);
+
+    executeSingleFactorPreEarlyTransfers(controlRound);
+    assertExactPreEarlyTransfer(controlRound);
+
+    Map<String, WindowSnapshot> controlWindows = new LinkedHashMap<>();
+    runSixWindowsDirectly(controlRound, "ctrl", controlWindows);
+    assertThat(countDispatchMovements(controlRound))
+        .as("对照组在 07:40 前 6 笔装卸后不再产生任何其他调度装卸")
+        .isEqualTo(6);
+    assertEveryMovementBoundsAndConservation(controlRound);
+
+    // 3. 逐窗口、按苑区与站点精确核对 SCENARIO.md §5 全部 6 项断言：
+
+    // 窗口 0：早课 (07:40–08:10)
+    WindowSnapshot baseEarly = baselineWindows.get("E1");
+    WindowSnapshot ctrlEarly = controlWindows.get("E1");
+    assertThat(baseEarly.successes()).isEqualTo(75);
+    assertThat(baseEarly.unmet()).isEqualTo(15);
+    assertThat(ctrlEarly.successes()).isEqualTo(90);
+    assertThat(ctrlEarly.unmet()).isZero();
+    for (String area : AREAS) {
+      assertThat(baseEarly.originCount(area, 1)).as("%s 基准早课 k1 出发", area).isEqualTo(9);
+      assertThat(baseEarly.originCount(area, 2)).as("%s 基准早课 k2 实际出发", area).isEqualTo(16);
+      assertThat(baseEarly.unmetCount(area, 2)).as("%s 基准早课 k2 缺车", area).isEqualTo(5);
+      assertThat(baseEarly.onHand(stationCode(area, 2))).as("%s 基准早课后 k2 归零", area).isZero();
+
+      assertThat(ctrlEarly.originCount(area, 1)).as("%s 对照早课 k1 出发", area).isEqualTo(9);
+      assertThat(ctrlEarly.originCount(area, 2)).as("%s 对照早课 k2 出发", area).isEqualTo(21);
+      assertThat(ctrlEarly.destinationCount(area, 3)).as("%s 对照早课 k3 接收", area).isEqualTo(24);
+      assertThat(ctrlEarly.destinationCount(area, 4)).as("%s 对照早课 k4 接收", area).isEqualTo(6);
     }
-    assertThat(control.plans()).isNotEmpty();
-    assertThat(control.plans()).allSatisfy(plan -> assertThat(plan.state()).isEqualTo("SUCCESS"));
+
+    // 窗口 1：开馆 (08:40–08:50) — 对照组延续早课搬运后的库存，三苑各成功 10 次、0 缺车。
+    WindowSnapshot baseOpen = baselineWindows.get("E2");
+    WindowSnapshot ctrlOpen = controlWindows.get("E2");
+    assertThat(baseOpen.successes()).isEqualTo(15);
+    assertThat(baseOpen.unmet()).isEqualTo(15);
+    assertThat(ctrlOpen.successes()).isEqualTo(30);
+    assertThat(ctrlOpen.unmet()).isZero();
+    for (String area : AREAS) {
+      assertThat(baseOpen.originCount(area, 1)).as("%s 基准开馆 k1 出发", area).isEqualTo(5);
+      assertThat(baseOpen.unmetCount(area, 2)).as("%s 基准开馆 k2 缺车", area).isEqualTo(5);
+
+      assertThat(ctrlOpen.originCount(area, 1)).as("%s 对照开馆 k1 出发", area).isEqualTo(5);
+      assertThat(ctrlOpen.originCount(area, 2)).as("%s 对照开馆 k2 出发", area).isEqualTo(5);
+      assertThat(ctrlOpen.destinationCount(area, 5)).as("%s 对照开馆 k5 接收", area).isEqualTo(10);
+    }
+
+    // 窗口 2：下课 (11:40–12:10) — 每苑 k3/k4 分别流出 24/6，三苑食堂收到 30 辆且全部达到容量 60。
+    WindowSnapshot ctrlClassEnd = controlWindows.get("E3");
+    assertThat(ctrlClassEnd.successes()).isEqualTo(90);
+    assertThat(ctrlClassEnd.unmet()).isZero();
+    for (String area : AREAS) {
+      assertThat(ctrlClassEnd.originCount(area, 3)).as("%s 下课 k3 流出", area).isEqualTo(24);
+      assertThat(ctrlClassEnd.originCount(area, 4)).as("%s 下课 k4 流出", area).isEqualTo(6);
+      assertThat(ctrlClassEnd.destinationCount(area, 6)).as("%s 下课食堂收到", area).isEqualTo(30);
+      String canteen = stationCode(area, 6);
+      assertThat(ctrlClassEnd.onHand(canteen))
+          .as("%s 食堂 %s 下课后达到容量", area, canteen)
+          .isEqualTo(capacityByCode.get(canteen));
+    }
+
+    // 窗口 3：午饭结束 (12:40–13:10) — 每苑食堂流出 30，两宿舍各流入 12，自习区流入 6。
+    WindowSnapshot ctrlLunchEnd = controlWindows.get("E4");
+    assertThat(ctrlLunchEnd.successes()).isEqualTo(90);
+    assertThat(ctrlLunchEnd.unmet()).isZero();
+    for (String area : AREAS) {
+      assertThat(ctrlLunchEnd.originCount(area, 6)).as("%s 午饭结束食堂流出", area).isEqualTo(30);
+      assertThat(ctrlLunchEnd.destinationCount(area, 1)).as("%s 午饭结束 k1 流入", area).isEqualTo(12);
+      assertThat(ctrlLunchEnd.destinationCount(area, 2)).as("%s 午饭结束 k2 流入", area).isEqualTo(12);
+      assertThat(ctrlLunchEnd.destinationCount(area, 5)).as("%s 午饭结束 k5 流入", area).isEqualTo(6);
+    }
+
+    // 窗口 4：晚饭 (17:40–18:00) — 每苑教学区和场馆合计流出 20，食堂流入 20。
+    WindowSnapshot ctrlDinner = controlWindows.get("E5");
+    assertThat(ctrlDinner.successes()).isEqualTo(60);
+    assertThat(ctrlDinner.unmet()).isZero();
+    for (String area : AREAS) {
+      long teachingAndSports =
+          ctrlDinner.originCount(area, 3)
+              + ctrlDinner.originCount(area, 4)
+              + ctrlDinner.originCount(area, 7);
+      assertThat(teachingAndSports).as("%s 晚饭教学区和场馆合计流出", area).isEqualTo(20);
+      assertThat(ctrlDinner.destinationCount(area, 6)).as("%s 晚饭食堂流入", area).isEqualTo(20);
+    }
+
+    // 窗口 5：闭馆 (21:40–22:10) — 每苑 k5/k6 流出 24/6，两宿舍各收到 15。
+    WindowSnapshot ctrlClosing = controlWindows.get("E6");
+    assertThat(ctrlClosing.successes()).isEqualTo(90);
+    assertThat(ctrlClosing.unmet()).isZero();
+    for (String area : AREAS) {
+      assertThat(ctrlClosing.originCount(area, 5)).as("%s 闭馆 k5 流出", area).isEqualTo(24);
+      assertThat(ctrlClosing.originCount(area, 6)).as("%s 闭馆 k6 流出", area).isEqualTo(6);
+      assertThat(ctrlClosing.destinationCount(area, 1)).as("%s 闭馆 k1 收到", area).isEqualTo(15);
+      assertThat(ctrlClosing.destinationCount(area, 2)).as("%s 闭馆 k2 收到", area).isEqualTo(15);
+    }
+  }
+
+  /**
+   * 独立于固定方向单因素对照的正式自动派车验收： 验证 AUTO 模式下 E1 早课预调度消缺与四项效果归因、E2 仅作用于中苑（不波及东西苑），以及 11:29 / 21:29 快捷重建。
+   */
+  @Test
+  void formalAutoDispatchAcceptanceCoversE1EffectsCentralOnlyE2AndDemoRebuilds() throws Exception {
+    long autoRound = rebuild(localStart(DEMO_DATE, LocalTime.of(7, 29)));
+    SimulationState state = clock.state();
+    assertThat(state.mode()).isEqualTo(Mode.AUTO);
+
+    state = stepTo(autoRound, state, LocalTime.of(8, 10), "auto-e1");
+    WindowSnapshot early = collectWindow(autoRound, LocalTime.of(7, 40), LocalTime.of(8, 10));
+    assertThat(early.successes()).isEqualTo(90);
+    assertThat(early.unmet()).isZero();
+    for (String area : AREAS) {
+      assertThat(early.originCount(area, 2)).isEqualTo(21);
+      assertThat(early.destinationCount(area, 3)).isEqualTo(24);
+      assertThat(early.destinationCount(area, 4)).isEqualTo(6);
+    }
+
+    List<TaskRow> e1Tasks = queryEventTasks(autoRound, LocalTime.of(7, 29), LocalTime.of(8, 10));
+    assertThat(e1Tasks.stream().map(TaskRow::stationCode).distinct().toList())
+        .containsExactlyInAnyOrder("S02", "S10", "S18");
+    List<PlanRow> e1Plans = queryPlans(autoRound, LocalTime.of(7, 29), LocalTime.of(8, 10));
+    assertThat(e1Plans).isNotEmpty();
+    assertThat(e1Plans).allSatisfy(plan -> assertThat(plan.state()).isEqualTo("SUCCESS"));
     List<PlanEffectsService.PlanEffectsView> effects =
-        control.plans().stream().map(plan -> planEffects.effects(plan.id())).toList();
+        e1Plans.stream().map(plan -> planEffects.effects(plan.id())).toList();
     assertThat(effects).allSatisfy(effect -> assertThat(effect.completionRate()).isEqualTo(1.0d));
     assertThat(effects)
-        .as("至少一个 E1 方案的四项归因显示目标站缺口被消除")
         .anyMatch(
             effect ->
                 effect.attributableShortageStations() == 0
                     && effect.attributableTotalGap() == 0
                     && effect.baselineTotalGap() > 0);
-  }
 
-  @Test
-  void libraryOpeningFlowsToLibraryAndE2OnlyTargetsCentralArea() {
-    Window baseline = play("E2-baseline", LocalTime.of(8, 39), LocalTime.of(8, 50), Mode.MANUAL);
-    assertThat(baseline.successes()).as("基准组 k2 已在前序回放中耗尽的自然结果").isEqualTo(15);
-    assertThat(baseline.unmet()).isEqualTo(15);
-    assertThat(baseline.origins()).isEqualTo(expected(Map.of("k1", 15L)));
-    assertThat(baseline.destinations()).isEqualTo(expected(Map.of("k5", 15L)));
-
-    Window control = play("E2-control", LocalTime.of(8, 39), LocalTime.of(8, 50), Mode.AUTO);
-
-    assertThat(control.successes()).as("自动模式下 E2 事件预调度与实时补车提升成功骑行数").isEqualTo(23);
-    assertThat(control.unmet()).isEqualTo(7);
-    assertThat(control.origins()).isEqualTo(expected(Map.of("k1", 15L, "k2", 8L)));
-    assertThat(control.destinations()).isEqualTo(expected(Map.of("k5", 23L)));
-    assertThat(control.successes()).isGreaterThan(baseline.successes());
-    assertThat(control.unmet()).isLessThan(baseline.unmet());
+    // 继续运行到 08:50：校验 E2 图书馆开馆仅作用于中苑，且开馆窗口 30/30 零缺车。
+    state = stepTo(autoRound, state, LocalTime.of(8, 50), "auto-e2");
+    WindowSnapshot opening = collectWindow(autoRound, LocalTime.of(8, 40), LocalTime.of(8, 50));
+    assertThat(opening.successes()).isEqualTo(30);
+    assertThat(opening.unmet()).isZero();
     List<TaskRow> e2Tasks =
-        control.eventTasks().stream().filter(task -> "E2".equals(task.eventCode())).toList();
-    assertThat(e2Tasks).as("E2 在截止前自动生成预调度需求").isNotEmpty();
+        queryEventTasks(autoRound, LocalTime.of(8, 29), LocalTime.of(8, 50)).stream()
+            .filter(task -> "E2".equals(task.eventCode()))
+            .toList();
+    assertThat(e2Tasks).as("E2 自动生成预调度任务").isNotEmpty();
     assertThat(e2Tasks.stream().map(TaskRow::stationCode).toList())
-        .as("E2 只对中苑沁园东需求站生效，不波及东西苑")
+        .as("E2 仅针对中苑站点，不波及东西苑")
         .contains("S10")
-        .allMatch(code -> java.util.Set.of("S10", "S13").contains(code));
-    assertThat(control.stationOnHand("S13")).isGreaterThanOrEqualTo(20);
-  }
+        .allMatch(code -> Set.of("S10", "S13").contains(code));
+    assertEveryMovementBoundsAndConservation(autoRound);
 
-  @Test
-  void classEndFlowsFromTeachingToCanteenInBothGroups() {
-    assertWindow(
-        "E3",
-        LocalTime.of(11, 39),
-        LocalTime.of(12, 10),
-        Map.of("k3", 72L, "k4", 18L),
-        Map.of("k6", 90L),
-        90);
-  }
-
-  @Test
-  void lunchEndFlowsFromCanteenToDormitoriesAndStudyArea() {
-    assertWindow(
-        "E4",
-        LocalTime.of(12, 39),
-        LocalTime.of(13, 10),
-        Map.of("k6", 90L),
-        Map.of("k1", 36L, "k2", 36L, "k5", 18L),
-        90);
-  }
-
-  @Test
-  void dinnerFlowsFromTeachingAndSportsToCanteen() {
-    assertWindow(
-        "E5",
-        LocalTime.of(17, 39),
-        LocalTime.of(18, 0),
-        Map.of("k3", 24L, "k4", 24L, "k7", 12L),
-        Map.of("k6", 60L),
-        60);
-  }
-
-  @Test
-  void libraryClosingReturnsBikesToDormitoriesAtNight() {
-    assertWindow(
-        "E6",
-        LocalTime.of(21, 39),
-        LocalTime.of(22, 10),
-        Map.of("k5", 72L, "k6", 18L),
-        Map.of("k1", 45L, "k2", 45L),
-        90);
-  }
-
-  private void assertWindow(
-      String code,
-      LocalTime start,
-      LocalTime end,
-      Map<String, Long> expectedOrigins,
-      Map<String, Long> expectedDestinations,
-      int expectedSuccesses) {
-    Window baseline = play(code + "-baseline", start, end, Mode.MANUAL);
-    assertThat(baseline.successes()).as("%s 基准组骑行次数", code).isEqualTo(expectedSuccesses);
-    assertThat(baseline.unmet()).as("%s 基准组缺车", code).isZero();
-    assertThat(baseline.origins()).as("%s 基准组借出方向", code).isEqualTo(expectedOrigins);
-    assertThat(baseline.destinations()).as("%s 基准组归还方向", code).isEqualTo(expectedDestinations);
-
-    Window control = play(code + "-control", start, end, Mode.AUTO);
-    assertThat(control.successes()).as("%s 对照组骑行次数", code).isEqualTo(expectedSuccesses);
-    assertThat(control.unmet()).as("%s 对照组缺车", code).isZero();
-    assertThat(control.origins()).as("%s 对照组借出方向", code).isEqualTo(expectedOrigins);
-    assertThat(control.destinations()).as("%s 对照组归还方向", code).isEqualTo(expectedDestinations);
-  }
-
-  private Window play(String name, LocalTime start, LocalTime end, Mode mode) {
-    Instant startAt = localStart(DEMO_DATE, start);
-    Instant windowStart = localStart(DEMO_DATE, start.plusMinutes(1));
-    Instant windowEnd = localStart(DEMO_DATE, end);
-    long roundId = rebuild(startAt);
-    SimulationState state = clock.state();
-    assertThat(state.roundId()).isEqualTo(roundId);
-    if (mode == Mode.MANUAL) {
-      state = clock.changeMode(Mode.MANUAL, state.configVersion(), operator());
-    }
-    assertThat(state.mode()).isEqualTo(mode);
-
-    while (state.simAt().isBefore(windowEnd)) {
-      state =
+    // 演示快捷起点 11:29 与 21:29 重建后均满足 720 守恒与有效快照。
+    for (LocalTime demoStart : List.of(LocalTime.of(11, 29), LocalTime.of(21, 29))) {
+      long demoRound = rebuild(localStart(DEMO_DATE, demoStart));
+      assertConservation(demoRound);
+      SimulationState demoState = clock.state();
+      demoState =
           clock.step(
-              state.configVersion(),
-              new Command(operator(), TAG + "-" + name + "-" + UUID.randomUUID()));
+              demoState.configVersion(),
+              new Command(
+                  operator(), TAG + "-demo-" + demoStart.getHour() + "-" + UUID.randomUUID()));
+      assertConservation(demoRound);
+      assertThat(demoState.simAt()).isEqualTo(localStart(DEMO_DATE, demoStart.plusMinutes(1)));
+    }
+  }
+
+  /**
+   * 仅在 6 个有骑行需求的时段逐分钟通过真实 {@link StandardRideFlow} 与 {@link InventoryService#applyRide}
+   * 写入实物转移，每笔转移后立即校验非负、容量与 720 总量守恒（空骑行时段按规范为 0 请求且处于 MANUAL 模式）。
+   */
+  private void runSixWindowsDirectly(long roundId, String prefix, Map<String, WindowSnapshot> out) {
+    List<WindowSpec> specs =
+        List.of(
+            new WindowSpec("E1", LocalTime.of(7, 40), LocalTime.of(8, 10)),
+            new WindowSpec("E2", LocalTime.of(8, 40), LocalTime.of(8, 50)),
+            new WindowSpec("E3", LocalTime.of(11, 40), LocalTime.of(12, 10)),
+            new WindowSpec("E4", LocalTime.of(12, 40), LocalTime.of(13, 10)),
+            new WindowSpec("E5", LocalTime.of(17, 40), LocalTime.of(18, 0)),
+            new WindowSpec("E6", LocalTime.of(21, 40), LocalTime.of(22, 10)));
+    long cursor = 1;
+    for (WindowSpec spec : specs) {
+      Map<String, Long> originsByCode = new LinkedHashMap<>();
+      Map<String, Long> destinationsByCode = new LinkedHashMap<>();
+      Map<String, Long> unmetByCode = new LinkedHashMap<>();
+      Instant start = localStart(DEMO_DATE, spec.start());
+      Instant end = localStart(DEMO_DATE, spec.end());
+      for (Instant t = start; t.isBefore(end); t = t.plusSeconds(60)) {
+        List<Ride> rides = rideFlow.minute(catalog.seed(), t, cursor).rides();
+        assertThat(rides).as("%s %s 应有 3 笔骑行请求", spec.code(), t).hasSize(3);
+        int ordinal = 0;
+        for (Ride ride : rides) {
+          String key = "RIDE:" + prefix + ":" + spec.code() + ":" + cursor + ":" + ordinal++;
+          MovementResult result =
+              inventory.applyRide(
+                  roundId,
+                  key,
+                  cursor,
+                  stationIdByCode.get(ride.fromStationCode()),
+                  stationIdByCode.get(ride.toStationCode()),
+                  1,
+                  utc(t));
+          // 每笔变动后立即核对非负、容量、预留和总量 720。
+          assertConservation(roundId);
+          if (result == MovementResult.APPLIED) {
+            originsByCode.merge(ride.fromStationCode(), 1L, Long::sum);
+            destinationsByCode.merge(ride.toStationCode(), 1L, Long::sum);
+          } else {
+            assertThat(result).isEqualTo(MovementResult.INSUFFICIENT_RESOURCES);
+            unmetByCode.merge(ride.fromStationCode(), 1L, Long::sum);
+          }
+        }
+        cursor++;
+      }
+      long successes = originsByCode.values().stream().mapToLong(Long::longValue).sum();
+      long unmet = unmetByCode.values().stream().mapToLong(Long::longValue).sum();
+      out.put(
+          spec.code(),
+          new WindowSnapshot(
+              successes,
+              unmet,
+              originsByCode,
+              destinationsByCode,
+              unmetByCode,
+              queryOnHand(roundId)));
+    }
+  }
+
+  private SimulationState stepTo(
+      long roundId, SimulationState state, LocalTime endLocal, String label) {
+    Instant end = localStart(DEMO_DATE, endLocal);
+    SimulationState current = state;
+    while (current.simAt().isBefore(end)) {
+      current =
+          clock.step(
+              current.configVersion(),
+              new Command(operator(), TAG + "-" + label + "-" + UUID.randomUUID()));
       assertConservation(roundId);
     }
-    assertThat(state.simAt()).isEqualTo(windowEnd);
-    LocalDateTime from = utc(windowStart);
-    LocalDateTime to = utc(windowEnd);
-    Window window = collect(roundId, from, to, name);
-    System.out.printf(
-        "[T-34] %s mode=%s round=%d successes=%d unmet=%d origins=%s destinations=%s atStation=%d inTransit=%d total=%d%n",
-        name,
-        mode,
+    return current;
+  }
+
+  /**
+   * 按 {@code docs/SCENARIO.md} 第 5 节单因素对照组定义：在 07:40 前通过真实 {@link InventoryService} 预留、装车、卸车将各苑
+   * {@code k1} 搬运 10 辆至 {@code k2}，每笔变动后立即校验非负、容量与 720 守恒。
+   */
+  private void executeSingleFactorPreEarlyTransfers(long roundId) {
+    LocalDateTime loadAt = utc(localStart(DEMO_DATE, LocalTime.of(7, 32)));
+    LocalDateTime unloadAt = utc(localStart(DEMO_DATE, LocalTime.of(7, 36)));
+    List<Long> truckIds =
+        jdbc.queryForList(
+            "SELECT id FROM dispatch_truck WHERE run_id = ? ORDER BY code", Long.class, roundId);
+    assertThat(truckIds).hasSize(3);
+
+    jdbc.update(
+        """
+        INSERT INTO dispatch_plan
+          (run_id, execution_key, cycle_no, mode_epoch, source, state, claimed, delivered, sim_at,
+           finish_at, cancel_requested, result_code, snapshot, version)
+        VALUES (?, ?, 1, 0, 'MANUAL', 'EXECUTING', 30, 0, ?, NULL, 0, 0, '{}', 0)
+        """,
         roundId,
-        window.successes(),
-        window.unmet(),
-        window.origins(),
-        window.destinations(),
-        window.atStation(),
-        window.inTransit(),
-        window.total());
-    return window;
+        TAG + "-single-factor-" + roundId,
+        loadAt);
+    long planId =
+        jdbc.queryForObject(
+            "SELECT id FROM dispatch_plan WHERE run_id = ? AND cycle_no = 1", Long.class, roundId);
+
+    for (int i = 0; i < AREAS.size(); i++) {
+      String area = AREAS.get(i);
+      long pickupId = stationIdByCode.get(stationCode(area, 1));
+      long dropoffId = stationIdByCode.get(stationCode(area, 2));
+      long truckId = truckIds.get(i);
+
+      jdbc.update(
+          """
+          INSERT INTO dispatch_trip
+            (plan_id, trip_no, truck_id, active_truck_id, pickup_id, state, quantity,
+             depart_at, eta, finish_at, distance_m, traveled_m, route, version)
+          VALUES (?, ?, ?, NULL, ?, 'COMPLETED', 10, ?, ?, ?, 100, 100, '{}', 0)
+          """,
+          planId,
+          i + 1,
+          truckId,
+          pickupId,
+          loadAt,
+          unloadAt,
+          unloadAt);
+      long tripId =
+          jdbc.queryForObject(
+              "SELECT id FROM dispatch_trip WHERE plan_id = ? AND trip_no = ?",
+              Long.class,
+              planId,
+              i + 1);
+
+      jdbc.update(
+          """
+          INSERT INTO execution_batch
+            (trip_id, stage, stop_no, station_id, quantity, due_at, state, retry_count,
+             retry_at, result_code, finish_at, version)
+          VALUES (?, 'LOAD', 0, ?, 10, ?, 'PROCESSING', 0, NULL, 0, NULL, 0)
+          """,
+          tripId,
+          pickupId,
+          loadAt);
+      long loadBatchId =
+          jdbc.queryForObject(
+              "SELECT id FROM execution_batch WHERE trip_id = ? AND stage = 'LOAD' AND stop_no = 0",
+              Long.class,
+              tripId);
+
+      jdbc.update(
+          """
+          INSERT INTO execution_batch
+            (trip_id, stage, stop_no, station_id, quantity, due_at, state, retry_count,
+             retry_at, result_code, finish_at, version)
+          VALUES (?, 'UNLOAD', 1, ?, 10, ?, 'PROCESSING', 0, NULL, 0, NULL, 0)
+          """,
+          tripId,
+          dropoffId,
+          unloadAt);
+      long unloadBatchId =
+          jdbc.queryForObject(
+              "SELECT id FROM execution_batch WHERE trip_id = ? AND stage = 'UNLOAD'"
+                  + " AND stop_no = 1",
+              Long.class,
+              tripId);
+
+      inventory.reservePickupAndDropoff(roundId, pickupId, 10, Map.of(dropoffId, 10), loadAt);
+      assertConservation(roundId);
+      assertThat(inventory.commitLoad(roundId, loadBatchId, pickupId, truckId, 10, loadAt))
+          .isEqualTo(MovementResult.APPLIED);
+      jdbc.update(
+          "UPDATE execution_batch SET state = 'SUCCESS', finish_at = ? WHERE id = ?",
+          loadAt,
+          loadBatchId);
+      assertConservation(roundId);
+      assertThat(inventory.commitUnload(roundId, unloadBatchId, dropoffId, truckId, 10, unloadAt))
+          .isEqualTo(MovementResult.APPLIED);
+      jdbc.update(
+          "UPDATE execution_batch SET state = 'SUCCESS', finish_at = ? WHERE id = ?",
+          unloadAt,
+          unloadBatchId);
+      assertConservation(roundId);
+    }
+    jdbc.update(
+        "UPDATE dispatch_plan SET state = 'SUCCESS', delivered = 30, finish_at = ? WHERE id = ?",
+        unloadAt,
+        planId);
+  }
+
+  private void assertExactPreEarlyTransfer(long roundId) {
+    List<Map<String, Object>> dispatchRows =
+        jdbc.queryForList(
+            """
+            SELECT m.kind, fs.code AS from_code, ts.code AS to_code, m.quantity, m.sim_at
+            FROM inventory_movement m
+            LEFT JOIN station fs ON fs.id = m.from_station_id
+            LEFT JOIN station ts ON ts.id = m.to_station_id
+            WHERE m.run_id = ? AND m.kind IN ('LOAD', 'UNLOAD')
+            ORDER BY m.id
+            """,
+            roundId);
+    assertThat(dispatchRows).as("07:40 前应恰好完成 3 笔装车和 3 笔卸车").hasSize(6);
+    LocalDateTime cutoffUtc = utc(localStart(DEMO_DATE, LocalTime.of(7, 40)));
+    List<String> loadedFrom = new ArrayList<>();
+    List<String> unloadedTo = new ArrayList<>();
+    for (Map<String, Object> row : dispatchRows) {
+      Object rawSimAt = row.get("sim_at");
+      LocalDateTime simAt =
+          rawSimAt instanceof Timestamp ts ? ts.toLocalDateTime() : (LocalDateTime) rawSimAt;
+      assertThat(simAt).as("搬运提交时刻严格早于 07:40").isBefore(cutoffUtc);
+      assertThat(((Number) row.get("quantity")).intValue()).isEqualTo(10);
+      if ("LOAD".equals(row.get("kind"))) {
+        loadedFrom.add((String) row.get("from_code"));
+      } else {
+        unloadedTo.add((String) row.get("to_code"));
+      }
+    }
+    assertThat(loadedFrom).containsExactlyInAnyOrder("S01", "S09", "S17");
+    assertThat(unloadedTo).containsExactlyInAnyOrder("S02", "S10", "S18");
+    assertThat(currentInTransit(roundId)).isZero();
+
+    Map<String, Integer> onHand = queryOnHand(roundId);
+    for (String area : AREAS) {
+      assertThat(onHand.get(stationCode(area, 1))).isEqualTo(34);
+      assertThat(onHand.get(stationCode(area, 2))).isEqualTo(26);
+    }
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ? AND kind = 'RIDE'",
+                Long.class,
+                roundId))
+        .isZero();
+  }
+
+  private void assertEveryMovementBoundsAndConservation(long roundId) throws Exception {
+    List<String> details =
+        jdbc.queryForList(
+            "SELECT balances FROM inventory_movement WHERE run_id = ? ORDER BY id",
+            String.class,
+            roundId);
+    assertThat(details).isNotEmpty();
+    for (String raw : details) {
+      JsonNode detail = json.readTree(raw);
+      for (JsonNode station : detail.path("stations")) {
+        long sid = station.path("stationId").asLong();
+        for (String side : List.of("before", "after")) {
+          JsonNode stock = station.path(side);
+          int cap = stock.path("capacity").asInt();
+          int onHand = stock.path("onHand").asInt();
+          int reservedOut = stock.path("reservedOut").asInt();
+          int reservedIn = stock.path("reservedIn").asInt();
+          assertThat(cap).as("stationId=%d %s capacity", sid, side).isPositive();
+          assertThat(onHand).as("stationId=%d %s onHand", sid, side).isBetween(0, cap);
+          assertThat(reservedOut).as("stationId=%d %s reservedOut", sid, side).isBetween(0, onHand);
+          assertThat(reservedIn)
+              .as("stationId=%d %s reservedIn", sid, side)
+              .isBetween(0, cap - onHand);
+        }
+      }
+      if (!detail.path("truck").isMissingNode() && !detail.path("truck").isNull()) {
+        JsonNode truck = detail.path("truck");
+        int before = truck.path("cargoBefore").asInt();
+        int after = truck.path("cargoAfter").asInt();
+        assertThat(before).isBetween(0, 30);
+        assertThat(after).isBetween(0, 30);
+      }
+    }
+    assertConservation(roundId);
+  }
+
+  private long countDispatchMovements(long roundId) {
+    return jdbc.queryForObject(
+        "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ? AND kind IN ('LOAD', 'UNLOAD')",
+        Long.class,
+        roundId);
+  }
+
+  private long currentInTransit(long roundId) {
+    return jdbc.queryForObject(
+        "SELECT COALESCE(SUM(cargo), 0) FROM dispatch_truck WHERE run_id = ?", Long.class, roundId);
   }
 
   private long rebuild(Instant startAt) {
@@ -315,97 +642,58 @@ class ScenarioDirectionIT {
     return rebuilt.roundId();
   }
 
-  private Window collect(long roundId, LocalDateTime from, LocalDateTime to, String name) {
-    List<MovementRow> movements =
-        jdbc.query(
-            """
-            SELECT s.area, s.code, COUNT(*) AS amount
-            FROM inventory_movement m JOIN station s ON s.id = m.from_station_id
-            WHERE m.run_id = ? AND m.kind = 'RIDE' AND m.sim_at >= ? AND m.sim_at < ?
-            GROUP BY s.area, s.code
-            """,
-            (rs, row) ->
-                new MovementRow(rs.getString("area"), rs.getString("code"), rs.getLong("amount")),
-            roundId,
-            from,
-            to);
-    List<MovementRow> destinationRows =
-        jdbc.query(
-            """
-            SELECT s.area, s.code, COUNT(*) AS amount
-            FROM inventory_movement m JOIN station s ON s.id = m.to_station_id
-            WHERE m.run_id = ? AND m.kind = 'RIDE' AND m.sim_at >= ? AND m.sim_at < ?
-            GROUP BY s.area, s.code
-            """,
-            (rs, row) ->
-                new MovementRow(rs.getString("area"), rs.getString("code"), rs.getLong("amount")),
-            roundId,
-            from,
-            to);
-    long successes =
-        jdbc.queryForObject(
-            "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ? AND kind = 'RIDE'"
-                + " AND sim_at >= ? AND sim_at < ?",
-            Long.class,
-            roundId,
-            from,
-            to);
-    long unmet =
-        jdbc.queryForObject(
-            "SELECT COUNT(*) FROM operation_log WHERE run_id = ? AND action = 'RIDE_UNFULFILLED'"
-                + " AND sim_at >= ? AND sim_at < ?",
-            Long.class,
-            roundId,
-            from,
-            to);
-    LocalDateTime taskFrom = from.minusMinutes(1);
-    Map<String, Long> origins = aggregate(movements);
-    Map<String, Long> destinations = aggregate(destinationRows);
-    List<PlanRow> plans =
-        jdbc.query(
-            "SELECT id, source, state, claimed, delivered FROM dispatch_plan"
-                + " WHERE run_id = ? AND sim_at >= ? AND sim_at < ? ORDER BY id",
-            (rs, row) ->
-                new PlanRow(
-                    rs.getLong("id"),
-                    rs.getString("source"),
-                    rs.getString("state"),
-                    rs.getInt("claimed"),
-                    rs.getInt("delivered")),
-            roundId,
-            taskFrom,
-            to);
-    List<TaskRow> eventTasks =
-        jdbc.query(
-            """
-            SELECT t.id, s.code, t.source, t.quantity, t.delivered, t.state, e.name AS event_name
-            FROM dispatch_task t JOIN station s ON s.id = t.station_id
-            JOIN campus_event e ON e.id = t.event_id
-            WHERE t.run_id = ? AND t.sim_at >= ? AND t.sim_at < ? AND t.source = 'EVENT'
-            ORDER BY t.id
-            """,
-            (rs, row) ->
-                new TaskRow(
-                    rs.getLong("id"),
-                    rs.getString("code"),
-                    rs.getString("source"),
-                    rs.getInt("quantity"),
-                    rs.getInt("delivered"),
-                    rs.getString("state"),
-                    eventCode(rs.getString("event_name"))),
-            roundId,
-            taskFrom,
-            to);
-    long atStation =
-        jdbc.queryForObject(
-            "SELECT COALESCE(SUM(on_hand), 0) FROM station_inventory WHERE run_id = ?",
-            Long.class,
-            roundId);
-    long inTransit =
-        jdbc.queryForObject(
-            "SELECT COALESCE(SUM(cargo), 0) FROM dispatch_truck WHERE run_id = ?",
-            Long.class,
-            roundId);
+  private WindowSnapshot collectWindow(long roundId, LocalTime start, LocalTime end) {
+    LocalDateTime from = utc(localStart(DEMO_DATE, start));
+    LocalDateTime to = utc(localStart(DEMO_DATE, end));
+    Map<String, Long> originsByCode = new LinkedHashMap<>();
+    jdbc.query(
+        """
+        SELECT s.code, COUNT(*) AS amount
+        FROM inventory_movement m JOIN station s ON s.id = m.from_station_id
+        WHERE m.run_id = ? AND m.kind = 'RIDE' AND m.sim_at >= ? AND m.sim_at < ?
+        GROUP BY s.code
+        """,
+        rs -> {
+          originsByCode.put(rs.getString("code"), rs.getLong("amount"));
+        },
+        roundId,
+        from,
+        to);
+    Map<String, Long> destinationsByCode = new LinkedHashMap<>();
+    jdbc.query(
+        """
+        SELECT s.code, COUNT(*) AS amount
+        FROM inventory_movement m JOIN station s ON s.id = m.to_station_id
+        WHERE m.run_id = ? AND m.kind = 'RIDE' AND m.sim_at >= ? AND m.sim_at < ?
+        GROUP BY s.code
+        """,
+        rs -> {
+          destinationsByCode.put(rs.getString("code"), rs.getLong("amount"));
+        },
+        roundId,
+        from,
+        to);
+    Map<String, Long> unmetByCode = new LinkedHashMap<>();
+    jdbc.query(
+        """
+        SELECT s.code, COUNT(*) AS amount
+        FROM operation_log l JOIN station s ON s.id = l.station_id
+        WHERE l.run_id = ? AND l.action = 'RIDE_UNFULFILLED' AND l.sim_at >= ? AND l.sim_at < ?
+        GROUP BY s.code
+        """,
+        rs -> {
+          unmetByCode.put(rs.getString("code"), rs.getLong("amount"));
+        },
+        roundId,
+        from,
+        to);
+    long successes = originsByCode.values().stream().mapToLong(Long::longValue).sum();
+    long unmet = unmetByCode.values().stream().mapToLong(Long::longValue).sum();
+    return new WindowSnapshot(
+        successes, unmet, originsByCode, destinationsByCode, unmetByCode, queryOnHand(roundId));
+  }
+
+  private Map<String, Integer> queryOnHand(long roundId) {
     Map<String, Integer> onHand = new LinkedHashMap<>();
     jdbc.query(
         """
@@ -416,18 +704,46 @@ class ScenarioDirectionIT {
           onHand.put(rs.getString("code"), rs.getInt("on_hand"));
         },
         roundId);
-    return new Window(
-        name,
+    return onHand;
+  }
+
+  private List<PlanRow> queryPlans(long roundId, LocalTime start, LocalTime end) {
+    return jdbc.query(
+        "SELECT id, source, state, claimed, delivered FROM dispatch_plan"
+            + " WHERE run_id = ? AND sim_at >= ? AND sim_at < ? ORDER BY id",
+        (rs, row) ->
+            new PlanRow(
+                rs.getLong("id"),
+                rs.getString("source"),
+                rs.getString("state"),
+                rs.getInt("claimed"),
+                rs.getInt("delivered")),
         roundId,
-        successes,
-        unmet,
-        origins,
-        destinations,
-        plans,
-        eventTasks,
-        atStation,
-        inTransit,
-        onHand);
+        utc(localStart(DEMO_DATE, start)),
+        utc(localStart(DEMO_DATE, end)));
+  }
+
+  private List<TaskRow> queryEventTasks(long roundId, LocalTime start, LocalTime end) {
+    return jdbc.query(
+        """
+        SELECT t.id, s.code, t.source, t.quantity, t.delivered, t.state, e.name AS event_name
+        FROM dispatch_task t JOIN station s ON s.id = t.station_id
+        JOIN campus_event e ON e.id = t.event_id
+        WHERE t.run_id = ? AND t.sim_at >= ? AND t.sim_at < ? AND t.source = 'EVENT'
+        ORDER BY t.id
+        """,
+        (rs, row) ->
+            new TaskRow(
+                rs.getLong("id"),
+                rs.getString("code"),
+                rs.getString("source"),
+                rs.getInt("quantity"),
+                rs.getInt("delivered"),
+                rs.getString("state"),
+                eventCode(rs.getString("event_name"))),
+        roundId,
+        utc(localStart(DEMO_DATE, start)),
+        utc(localStart(DEMO_DATE, end)));
   }
 
   private static String eventCode(String name) {
@@ -442,34 +758,15 @@ class ScenarioDirectionIT {
     };
   }
 
-  private int kOf(String code) {
-    return catalog.stations().stream()
-        .filter(spec -> spec.code().equals(code))
-        .findFirst()
-        .map(ScenarioCatalog.Station::k)
-        .orElseThrow();
-  }
-
-  private Map<String, Long> aggregate(List<MovementRow> rows) {
-    Map<String, Long> result = new LinkedHashMap<>();
-    for (int k = 1; k <= 8; k++) {
-      int position = k;
-      long sum =
-          rows.stream()
-              .filter(row -> kOf(row.code()) == position)
-              .mapToLong(MovementRow::amount)
-              .sum();
-      if (sum > 0) {
-        result.put("k" + k, sum);
-      }
-    }
-    return result;
-  }
-
-  private static Map<String, Long> expected(Map<String, Long> values) {
-    Map<String, Long> sorted = new LinkedHashMap<>();
-    values.keySet().stream().sorted().forEach(key -> sorted.put(key, values.get(key)));
-    return sorted;
+  private static String stationCode(String area, int k) {
+    int offset =
+        switch (area) {
+          case "WEST" -> 0;
+          case "CENTRAL" -> 8;
+          case "EAST" -> 16;
+          default -> throw new IllegalArgumentException(area);
+        };
+    return String.format("S%02d", offset + k);
   }
 
   private void assertConservation(long roundId) {
@@ -482,24 +779,154 @@ class ScenarioDirectionIT {
             Long.class,
             roundId,
             roundId);
-    assertThat(total).as("每笔变动后 站内 + 车载 = 720").isEqualTo(720);
-    long invalid =
+    assertThat(total).as("每步推进后 站内 + 车载 = 720").isEqualTo(720);
+    long invalidStations =
         jdbc.queryForObject(
             """
-            SELECT COUNT(*) FROM station_inventory
-            WHERE run_id = ? AND (on_hand > 60 OR reserved_out > on_hand)
-               OR (run_id = ? AND reserved_in > 60 - on_hand)
+            SELECT COUNT(*)
+            FROM station_inventory i JOIN station s ON s.id = i.station_id
+            WHERE i.run_id = ?
+              AND (i.on_hand < 0 OR i.on_hand > s.capacity
+                   OR i.reserved_out < 0 OR i.reserved_out > i.on_hand
+                   OR i.reserved_in < 0 OR i.reserved_in > s.capacity - i.on_hand)
             """,
             Long.class,
-            roundId,
             roundId);
-    assertThat(invalid).as("负库存 / 超容量 / 超额预留").isZero();
-    long truckInvalid =
+    assertThat(invalidStations).as("站点非负、容量与预留边界").isZero();
+    long invalidTrucks =
         jdbc.queryForObject(
-            "SELECT COUNT(*) FROM dispatch_truck WHERE run_id = ? AND cargo > capacity",
+            "SELECT COUNT(*) FROM dispatch_truck WHERE run_id = ? AND (cargo < 0 OR cargo > capacity)",
             Long.class,
             roundId);
-    assertThat(truckInvalid).as("调度车载货超过容量").isZero();
+    assertThat(invalidTrucks).as("调度车载货非负且不超过容量").isZero();
+  }
+
+  private CampusSnapshot captureCampusSnapshot() {
+    List<StationSnap> st =
+        jdbc.query(
+            "SELECT id, code, name, area, node_code, capacity, version FROM station ORDER BY id",
+            (rs, row) ->
+                new StationSnap(
+                    rs.getLong("id"),
+                    rs.getString("code"),
+                    rs.getString("name"),
+                    rs.getString("area"),
+                    rs.getString("node_code"),
+                    rs.getInt("capacity"),
+                    rs.getLong("version")));
+    List<PolicySnap> pol =
+        jdbc.query(
+            "SELECT id, station_id, base_target, urgent_pct, trigger_pct, clear_pct,"
+                + " cooldown_minutes, version FROM station_policy ORDER BY id",
+            (rs, row) ->
+                new PolicySnap(
+                    rs.getLong("id"),
+                    rs.getLong("station_id"),
+                    rs.getInt("base_target"),
+                    rs.getInt("urgent_pct"),
+                    rs.getInt("trigger_pct"),
+                    rs.getInt("clear_pct"),
+                    rs.getInt("cooldown_minutes"),
+                    rs.getLong("version")));
+    List<EventSnap> ev =
+        jdbc.query(
+            "SELECT id, name, kind, local_time, weekdays, enabled, version"
+                + " FROM campus_event ORDER BY id",
+            (rs, row) ->
+                new EventSnap(
+                    rs.getLong("id"),
+                    rs.getString("name"),
+                    rs.getString("kind"),
+                    rs.getTime("local_time"),
+                    rs.getInt("weekdays"),
+                    rs.getInt("enabled"),
+                    rs.getLong("version")));
+    List<TargetSnap> tgt =
+        jdbc.query(
+            "SELECT id, event_id, station_id, target_mode, target_value, direction, rationale"
+                + " FROM event_target ORDER BY id",
+            (rs, row) ->
+                new TargetSnap(
+                    rs.getLong("id"),
+                    rs.getLong("event_id"),
+                    rs.getLong("station_id"),
+                    rs.getString("target_mode"),
+                    rs.getInt("target_value"),
+                    rs.getString("direction"),
+                    rs.getString("rationale")));
+    return new CampusSnapshot(st, pol, ev, tgt);
+  }
+
+  private void restoreCampusSnapshot(CampusSnapshot snapshot) {
+    jdbc.update("DELETE FROM event_target");
+    Set<Long> origEventIds =
+        snapshot.events().stream().map(EventSnap::id).collect(java.util.stream.Collectors.toSet());
+    for (Long id : jdbc.queryForList("SELECT id FROM campus_event", Long.class)) {
+      if (!origEventIds.contains(id)) {
+        jdbc.update("DELETE FROM campus_event WHERE id = ?", id);
+      }
+    }
+    for (StationSnap s : snapshot.stations()) {
+      jdbc.update(
+          "UPDATE station SET code=?, name=?, area=?, node_code=?, capacity=?, version=?"
+              + " WHERE id=?",
+          s.code(),
+          s.name(),
+          s.area(),
+          s.nodeCode(),
+          s.capacity(),
+          s.version(),
+          s.id());
+    }
+    for (PolicySnap p : snapshot.policies()) {
+      jdbc.update(
+          "UPDATE station_policy SET base_target=?, urgent_pct=?, trigger_pct=?, clear_pct=?,"
+              + " cooldown_minutes=?, version=? WHERE id=?",
+          p.baseTarget(),
+          p.urgentPct(),
+          p.triggerPct(),
+          p.clearPct(),
+          p.cooldownMinutes(),
+          p.version(),
+          p.id());
+    }
+    for (EventSnap e : snapshot.events()) {
+      int updated =
+          jdbc.update(
+              "UPDATE campus_event SET name=?, kind=?, local_time=?, weekdays=?, enabled=?,"
+                  + " version=? WHERE id=?",
+              e.name(),
+              e.kind(),
+              e.localTime(),
+              e.weekdays(),
+              e.enabled(),
+              e.version(),
+              e.id());
+      if (updated == 0) {
+        jdbc.update(
+            "INSERT INTO campus_event (id, name, kind, local_time, weekdays, enabled, version)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            e.id(),
+            e.name(),
+            e.kind(),
+            e.localTime(),
+            e.weekdays(),
+            e.enabled(),
+            e.version());
+      }
+    }
+    for (TargetSnap t : snapshot.eventTargets()) {
+      jdbc.update(
+          "INSERT INTO event_target (id, event_id, station_id, target_mode, target_value,"
+              + " direction, rationale) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          t.id(),
+          t.eventId(),
+          t.stationId(),
+          t.targetMode(),
+          t.targetValue(),
+          t.direction(),
+          t.rationale());
+    }
   }
 
   private Operator operator() {
@@ -545,7 +972,31 @@ class ScenarioDirectionIT {
     jdbc.update("DELETE FROM simulation_run WHERE id = ?", runId);
   }
 
-  private record MovementRow(String area, String code, long amount) {}
+  private record WindowSpec(String code, LocalTime start, LocalTime end) {}
+
+  private record WindowSnapshot(
+      long successes,
+      long unmet,
+      Map<String, Long> originsByCode,
+      Map<String, Long> destinationsByCode,
+      Map<String, Long> unmetByCode,
+      Map<String, Integer> onHandByCode) {
+    long originCount(String area, int k) {
+      return originsByCode.getOrDefault(stationCode(area, k), 0L);
+    }
+
+    long destinationCount(String area, int k) {
+      return destinationsByCode.getOrDefault(stationCode(area, k), 0L);
+    }
+
+    long unmetCount(String area, int k) {
+      return unmetByCode.getOrDefault(stationCode(area, k), 0L);
+    }
+
+    int onHand(String code) {
+      return onHandByCode.getOrDefault(code, -1);
+    }
+  }
 
   private record PlanRow(long id, String source, String state, int claimed, int delivered) {}
 
@@ -558,32 +1009,40 @@ class ScenarioDirectionIT {
       String state,
       String eventCode) {}
 
-  private record Window(
+  private record StationSnap(
+      long id,
+      String code,
       String name,
-      long roundId,
-      long successes,
-      long unmet,
-      Map<String, Long> origins,
-      Map<String, Long> destinations,
-      List<PlanRow> plans,
-      List<TaskRow> eventTasks,
-      long atStation,
-      long inTransit,
-      Map<String, Integer> onHand) {
-    long total() {
-      return atStation + inTransit;
-    }
+      String area,
+      String nodeCode,
+      int capacity,
+      long version) {}
 
-    int stationOnHand(String code) {
-      return onHand.getOrDefault(code, -1);
-    }
+  private record PolicySnap(
+      long id,
+      long stationId,
+      int baseTarget,
+      int urgentPct,
+      int triggerPct,
+      int clearPct,
+      int cooldownMinutes,
+      long version) {}
 
-    int planCount() {
-      return plans.size();
-    }
+  private record EventSnap(
+      long id, String name, String kind, Time localTime, int weekdays, int enabled, long version) {}
 
-    int taskCount() {
-      return eventTasks.size();
-    }
-  }
+  private record TargetSnap(
+      long id,
+      long eventId,
+      long stationId,
+      String targetMode,
+      int targetValue,
+      String direction,
+      String rationale) {}
+
+  private record CampusSnapshot(
+      List<StationSnap> stations,
+      List<PolicySnap> policies,
+      List<EventSnap> events,
+      List<TargetSnap> eventTargets) {}
 }
