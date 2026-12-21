@@ -240,13 +240,13 @@
   - **必读文档**：`docs/ACCEPTANCE.md`, `docs/DESIGN.md`
   - **验收标准**：`npm run test:e2e` 在真实后端与独立 MySQL 8 上全部通过无跳过用例；验证无外网请求失败、`UI-01` 地图与记录一致、`CI-02` 报告完整输出。
 
-- [ ] T-36 | 负责人: [Antigravity] | 建议配置: Gemini 4 Neon + Medium（或 Orchestrator 模式） | 依赖: T-34, T-35
+- [x] T-36 | 负责人: [Antigravity] | 建议配置: Gemini 4 Neon + Medium（或 Orchestrator 模式） | 依赖: T-34, T-35
   - **目标描述**：执行最终前后端联调、单包 `campus-bike.jar` 离线启动验证、3 分钟断网演示全流程彩排、连续 10 次页面/模式切换响应实测，并逐项核验 `ACCEPTANCE.md` 全部 62+ 条用例签收
   - **涉及路径**：验收记录与证据归档至 `.work/acceptance-report.md`（不提交密钥与日志敏感信息），联调修复按需定位具体缺陷任务
   - **必读文档**：`docs/ACCEPTANCE.md`, `docs/PRD.md`
   - **验收标准**：断网启动 10 分钟内可登录、3 分钟内完成 PRD 演示主流程；连续 10 次首页/详情 <2 秒、模式切换 <3 秒；全校 720 辆全程守恒；对应验收 `NF-03`、`NF-04`、`NF-05`。
 
-- [ ] T-37 | 负责人: [dsh] | 建议配置: DeepSeek V4 Pro + 开启深度思考 | 依赖: T-36
+- [x] T-37 | 负责人: [dsh] | 建议配置: DeepSeek V4 Pro + 开启深度思考 | 依赖: T-36
   - **目标描述**：收尾整理最终系统架构说明、全量 API 接口清单、核对并更新 `README.md` 实际交付构建/启动/验收命令，撰写完整的课程设计报告 Markdown 终稿
   - **涉及路径**：`README.md`, `docs/REPORT.md`（或指定课设报告路径）
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/openapi.yaml`
