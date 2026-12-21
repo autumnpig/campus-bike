@@ -1,3 +1,5 @@
+CAMPUS_ADMIN_PASSWORD: ${CAMPUS_TEST_ADMIN_PASSWORD}
+
 spring:
   datasource:
     url: ${DB_TEST_URL}

@@ -56,9 +56,11 @@
 
 ## 3. 认证、会话与健康
 
-健康接口的机器可读契约见 [OpenAPI](openapi.yaml)。
+健康与认证接口的机器可读契约见 [OpenAPI](openapi.yaml)。
 
 首次空库启动创建 admin，从 CAMPUS_ADMIN_PASSWORD 读取非空密码，缺失时终止初始化。后续启动保留原密码摘要。禁止通过 HTTP 初始化账号。
+
+登录成功后更换会话编号并作废登录前的 CSRF 凭据。默认同一请求来源每 60 秒最多提交 10 次登录校验，可通过 `campus.identity.login-window-seconds` 与 `campus.identity.login-max-attempts` 配置。
 
 | 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
 |---|---|---|---|---|---|---|---|

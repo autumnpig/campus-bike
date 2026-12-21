@@ -13,7 +13,11 @@ export default typescript.config(
   ...typescript.configs.recommended,
   ...vue.configs["flat/recommended"],
   {
-    rules: { "vue/singleline-html-element-content-newline": "off" },
+    rules: {
+      "vue/singleline-html-element-content-newline": "off",
+      "vue/max-attributes-per-line": ["warn", { singleline: 3 }],
+      "vue/html-self-closing": ["warn", { html: { void: "always" } }],
+    },
     files: ["**/*.vue"],
     languageOptions: {
       parserOptions: { parser: typescript.parser },

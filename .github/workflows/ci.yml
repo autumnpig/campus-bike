@@ -46,6 +46,8 @@ jobs:
       - name: Verify backend and package executable JAR
         working-directory: backend
         run: ./mvnw -B clean verify
+      - name: Verify administrator initialization and restart
+        run: bash .github/scripts/check-admin-bootstrap.sh
       - name: Install Chromium
         working-directory: web
         run: npm exec -- playwright install --with-deps chromium

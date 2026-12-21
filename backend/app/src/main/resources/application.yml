@@ -2,10 +2,24 @@ server:
   address: 127.0.0.1
   port: 8080
   shutdown: graceful
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        same-site: lax
+
+campus:
+  identity:
+    login-max-attempts: 10
+    login-window-seconds: 60
 
 spring:
   application:
     name: campus-bike
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
   datasource:
     url: ${DB_URL}
     username: ${DB_USER}
