@@ -43,11 +43,15 @@ public interface ReportingQueryMapper {
       @Param("simFrom") LocalDateTime simFrom,
       @Param("simTo") LocalDateTime simTo);
 
+  /** 查询当前轮次已提交的最大库存流水编号，无记录时返回 0。 */
+  @Select("SELECT COALESCE(MAX(id), 0) FROM inventory_movement WHERE run_id = #{runId}")
+  long findMaxMovementIdByRunId(@Param("runId") long runId);
+
   /**
-   * 汇总方案在 {@code [baselineAt, finalAt)} 窗口内各站的移动归因。
+   * 汇总方案在流水位置 {@code (afterMovementId, throughMovementId]} 区间内各站的移动归因。
    *
-   * <p>本方案 LOAD/UNLOAD 经 {@code execution_batch → dispatch_trip.plan_id} 关联；其他方案 的 LOAD/UNLOAD 与
-   * RIDE 分别汇总。RIDE 的两端分别生成一行，因此一个站点的骑行净变化 同时包含到达与出发。
+   * <p>以两端快照对应的库存流水位置界定区间，确保同一仿真时刻内结算前最后一次卸车计入归因， 而结算后同刻发生的其他流动不混入。本方案 LOAD/UNLOAD 经 {@code
+   * execution_batch → dispatch_trip.plan_id} 关联；其他方案的 LOAD/UNLOAD 与 RIDE 分别汇总。
    */
   @Select(
       """
@@ -79,8 +83,8 @@ public interface ReportingQueryMapper {
         JOIN dispatch_plan p ON p.id = tr.plan_id
         WHERE m.run_id = #{runId}
           AND m.kind = 'LOAD'
-          AND m.sim_at >= #{baselineAt}
-          AND m.sim_at < #{finalAt}
+          AND m.id > #{afterMovementId}
+          AND m.id <= #{throughMovementId}
         UNION ALL
         SELECT m.to_station_id,
                CAST(m.quantity AS SIGNED),
@@ -92,8 +96,8 @@ public interface ReportingQueryMapper {
         JOIN dispatch_plan p ON p.id = tr.plan_id
         WHERE m.run_id = #{runId}
           AND m.kind = 'UNLOAD'
-          AND m.sim_at >= #{baselineAt}
-          AND m.sim_at < #{finalAt}
+          AND m.id > #{afterMovementId}
+          AND m.id <= #{throughMovementId}
         UNION ALL
         SELECT m.from_station_id,
                -CAST(m.quantity AS SIGNED),
@@ -102,8 +106,8 @@ public interface ReportingQueryMapper {
         FROM inventory_movement m
         WHERE m.run_id = #{runId}
           AND m.kind = 'RIDE'
-          AND m.sim_at >= #{baselineAt}
-          AND m.sim_at < #{finalAt}
+          AND m.id > #{afterMovementId}
+          AND m.id <= #{throughMovementId}
         UNION ALL
         SELECT m.to_station_id,
                CAST(m.quantity AS SIGNED),
@@ -112,8 +116,8 @@ public interface ReportingQueryMapper {
         FROM inventory_movement m
         WHERE m.run_id = #{runId}
           AND m.kind = 'RIDE'
-          AND m.sim_at >= #{baselineAt}
-          AND m.sim_at < #{finalAt}
+          AND m.id > #{afterMovementId}
+          AND m.id <= #{throughMovementId}
       ) t
       GROUP BY t.station_id
       ORDER BY t.station_id ASC
@@ -121,8 +125,8 @@ public interface ReportingQueryMapper {
   List<PlanMovementSummary> summarizePlanStationMovements(
       @Param("runId") long runId,
       @Param("planId") long planId,
-      @Param("baselineAt") LocalDateTime baselineAt,
-      @Param("finalAt") LocalDateTime finalAt);
+      @Param("afterMovementId") long afterMovementId,
+      @Param("throughMovementId") long throughMovementId);
 
   /** 当前轮次仍处于 PENDING 或 EXECUTING 的方案编号，按编号升序。 */
   @Select(

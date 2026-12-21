@@ -9,6 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.function.Supplier;
+import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,12 +51,14 @@ public class DatabaseIdempotencyStore implements IdempotencyStore {
       return replay(existing);
     }
 
-    String placeholder = claimRequestId(dedupKey);
+    String httpRequestId = currentHttpRequestId();
+    String initialRequestId = httpRequestId != null ? httpRequestId : claimRequestId(dedupKey);
+    Long adminId = parseAdminId(dedupKey);
     OperationLogEntity claim =
         new OperationLogEntity(
             0L,
-            null,
-            placeholder,
+            adminId,
+            initialRequestId,
             CLAIM_ACTION,
             "ACCEPTED",
             0,
@@ -87,8 +90,9 @@ public class DatabaseIdempotencyStore implements IdempotencyStore {
         || responseReference.length() > MAX_REFERENCE_LENGTH) {
       throw new IllegalArgumentException("幂等响应引用必须为 1 到 " + MAX_REFERENCE_LENGTH + " 个字符");
     }
+    String storedRequestId = httpRequestId != null ? httpRequestId : responseReference;
     int updated =
-        operationLogs.attachResponseReference(dedupKey, responseReference, responseReference);
+        operationLogs.attachResponseReference(dedupKey, storedRequestId, responseReference);
     if (updated != 1) {
       throw new IllegalStateException("幂等认领行回填失败：dedupKey=" + dedupKey);
     }
@@ -112,6 +116,27 @@ public class DatabaseIdempotencyStore implements IdempotencyStore {
       return reference.asText();
     } catch (JsonProcessingException failure) {
       throw new IllegalStateException("幂等记录 detail 不是合法 JSON", failure);
+    }
+  }
+
+  private static String currentHttpRequestId() {
+    String requestId = MDC.get(RequestIdFilter.REQUEST_ID);
+    if (requestId == null || requestId.isBlank() || requestId.length() > MAX_REFERENCE_LENGTH) {
+      return null;
+    }
+    return requestId;
+  }
+
+  private static Long parseAdminId(String dedupKey) {
+    int sep = dedupKey.indexOf(':');
+    if (sep <= 0) {
+      return null;
+    }
+    try {
+      long id = Long.parseLong(dedupKey.substring(0, sep));
+      return id > 0 ? id : null;
+    } catch (NumberFormatException ignored) {
+      return null;
     }
   }
 

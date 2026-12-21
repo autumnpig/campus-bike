@@ -7,6 +7,8 @@ import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
 import cn.campusbike.campus.persistence.StationPolicyEntity;
 import cn.campusbike.campus.persistence.StationPolicyMapper;
+import cn.campusbike.http.OperationLogEntity;
+import cn.campusbike.http.OperationLogMapper;
 import cn.campusbike.inventory.persistence.DispatchTruckEntity;
 import cn.campusbike.inventory.persistence.DispatchTruckMapper;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
@@ -29,6 +31,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
@@ -65,6 +72,7 @@ class CampusEventAndTruckEndpointIT {
   @Autowired private StationPolicyMapper policyMapper;
   @Autowired private SimulationRunMapper simulationRunMapper;
   @Autowired private DispatchTruckMapper truckMapper;
+  @Autowired private OperationLogMapper operationLogMapper;
 
   private final CookieManager cookies = new CookieManager();
   private final HttpClient http = HttpClient.newBuilder().cookieHandler(cookies).build();
@@ -124,6 +132,7 @@ class CampusEventAndTruckEndpointIT {
       jdbc.update("DELETE FROM campus_event WHERE id = ?", id);
     }
     for (Long run : createdRuns) {
+      jdbc.update("DELETE FROM operation_log WHERE run_id = ?", run);
       jdbc.update("DELETE FROM dispatch_truck WHERE run_id = ?", run);
     }
     for (Long run : createdRuns) {
@@ -744,6 +753,231 @@ class CampusEventAndTruckEndpointIT {
         Map.of("If-Match", "\"0\""),
         409,
         2003);
+  }
+
+  @Test
+  @Order(5)
+  void enforcesNullTargetNonAsciiAreaAuditTrailAndConcurrencySafety() throws Exception {
+    // 1. targets 含 null 元素应返回 400/1001，而非 500
+    call(
+        "POST",
+        "/api/v1/events",
+        """
+        {"name":"空目标%s","kind":"CLASS_START","localTime":"10:00:00",
+         "weekdays":[1],"enabled":true,"targets":[null]}
+        """
+            .formatted(TAG),
+        Map.of("Idempotency-Key", UUID.randomUUID().toString()),
+        400,
+        1001);
+
+    // 2. 车辆 area 含非 ASCII 字符应返回 400/1001
+    call(
+        "POST",
+        "/api/v1/trucks",
+        """
+        {"code":"A%s","nodeCode":"%s","area":"西苑","capacity":20}
+        """
+            .formatted(TAG, nodeCode),
+        Map.of("Idempotency-Key", UUID.randomUUID().toString()),
+        400,
+        1001);
+    call(
+        "PATCH",
+        "/api/v1/trucks/" + firstTruckId,
+        "{\"area\":\"西苑\"}",
+        Map.of("If-Match", "\"1\""),
+        400,
+        1001);
+
+    // 3. POST/PATCH 配置审计可通过 HTTP requestId 追溯且带 adminId
+    JsonNode auditedEvent =
+        call(
+            "POST",
+            "/api/v1/events",
+            """
+            {"name":"审计事件%s","kind":"MEAL","localTime":"12:00:00",
+             "weekdays":[6],"enabled":true,
+             "targets":[{"stationId":"%d","targetMode":"ABSOLUTE","targetValue":15,
+               "direction":"SUPPLY","rationale":"午饭备车"}]}
+            """
+                .formatted(TAG, stationA),
+            Map.of("Idempotency-Key", UUID.randomUUID().toString()),
+            201,
+            0);
+    long auditedEventId = Long.parseLong(auditedEvent.path("data").path("id").asText());
+    createdEvents.add(auditedEventId);
+    String createEventReqId = auditedEvent.path("requestId").asText();
+    List<OperationLogEntity> createEventLogs =
+        operationLogMapper.findAllByRequestId(createEventReqId);
+    assertThat(createEventLogs)
+        .extracting(OperationLogEntity::action)
+        .contains("IDEMPOTENCY_CLAIM", "EVENT_CREATE");
+    assertThat(createEventLogs).allSatisfy(entry -> assertThat(entry.adminId()).isNotNull());
+
+    JsonNode updatedEvent =
+        call(
+            "PATCH",
+            "/api/v1/events/" + auditedEventId,
+            "{\"name\":\"审计事件已改\"}",
+            Map.of("If-Match", "\"0\""),
+            200,
+            0);
+    String updateEventReqId = updatedEvent.path("requestId").asText();
+    assertThat(operationLogMapper.findLatestByRequestId(updateEventReqId))
+        .satisfies(
+            entry -> {
+              assertThat(entry.action()).isEqualTo("EVENT_UPDATE");
+              assertThat(entry.adminId()).isNotNull();
+            });
+
+    JsonNode patchedTruck =
+        call(
+            "PATCH",
+            "/api/v1/trucks/" + firstTruckId,
+            "{\"capacity\":17}",
+            Map.of("If-Match", "\"1\""),
+            200,
+            0);
+    assertThat(operationLogMapper.findLatestByRequestId(patchedTruck.path("requestId").asText()))
+        .satisfies(
+            entry -> {
+              assertThat(entry.action()).isEqualTo("TRUCK_UPDATE");
+              assertThat(entry.adminId()).isNotNull();
+              assertThat(entry.runId()).isEqualTo(runId);
+            });
+
+    // 4. 并发同幂等键创建事件：两侧均返回 201 且为同一编号，不得出现 404/1004
+    String sameKey = UUID.randomUUID().toString();
+    String sameKeyBody =
+        """
+        {"name":"并发同键%s","kind":"MEAL","localTime":"13:00:00",
+         "weekdays":[6],"enabled":true,
+         "targets":[{"stationId":"%d","targetMode":"ABSOLUTE","targetValue":15,
+           "direction":"SUPPLY","rationale":"同键并发测试"}]}
+        """
+            .formatted(TAG, stationA);
+    List<HttpResponse<String>> sameKeyResponses =
+        runConcurrently(
+            () -> send("POST", "/api/v1/events", sameKeyBody, Map.of("Idempotency-Key", sameKey)),
+            () -> send("POST", "/api/v1/events", sameKeyBody, Map.of("Idempotency-Key", sameKey)));
+    assertThat(sameKeyResponses)
+        .extracting(HttpResponse::statusCode)
+        .containsExactlyInAnyOrder(201, 201);
+    String firstSameId =
+        json.readTree(sameKeyResponses.get(0).body()).path("data").path("id").asText();
+    String secondSameId =
+        json.readTree(sameKeyResponses.get(1).body()).path("data").path("id").asText();
+    assertThat(firstSameId).isEqualTo(secondSameId);
+    createdEvents.add(Long.parseLong(firstSameId));
+
+    // 5. 并发创建同站同星期同截止冲突事件：仅一个成功，另一个返回 409/2004
+    String conflictBodyA =
+        """
+        {"name":"并发冲突A%s","kind":"LIBRARY_OPEN","localTime":"14:00:00",
+         "weekdays":[7],"enabled":true,
+         "targets":[{"stationId":"%d","targetMode":"ABSOLUTE","targetValue":12,
+           "direction":"DEMAND","rationale":"并发冲突甲"}]}
+        """
+            .formatted(TAG, stationA);
+    String conflictBodyB =
+        """
+        {"name":"并发冲突B%s","kind":"LIBRARY_OPEN","localTime":"14:00:00",
+         "weekdays":[7],"enabled":true,
+         "targets":[{"stationId":"%d","targetMode":"ABSOLUTE","targetValue":14,
+           "direction":"DEMAND","rationale":"并发冲突乙"}]}
+        """
+            .formatted(TAG, stationA);
+    List<HttpResponse<String>> conflictResponses =
+        runConcurrently(
+            () ->
+                send(
+                    "POST",
+                    "/api/v1/events",
+                    conflictBodyA,
+                    Map.of("Idempotency-Key", UUID.randomUUID().toString())),
+            () ->
+                send(
+                    "POST",
+                    "/api/v1/events",
+                    conflictBodyB,
+                    Map.of("Idempotency-Key", UUID.randomUUID().toString())));
+    assertThat(conflictResponses)
+        .extracting(HttpResponse::statusCode)
+        .containsExactlyInAnyOrder(201, 409);
+    for (HttpResponse<String> response : conflictResponses) {
+      JsonNode body = json.readTree(response.body());
+      if (response.statusCode() == 201) {
+        createdEvents.add(Long.parseLong(body.path("data").path("id").asText()));
+      } else {
+        assertThat(body.path("code").intValue()).isEqualTo(2004);
+      }
+    }
+
+    // 6. 并发停用最后两辆已启用调度车：仅一辆停用成功，另一辆返回 409/2003，轮次仍剩 1 辆启用车
+    JsonNode reenabledSecond =
+        call(
+            "PATCH",
+            "/api/v1/trucks/" + secondTruckId,
+            "{\"enabled\":true}",
+            Map.of("If-Match", "\"1\""),
+            200,
+            0);
+    long secondVersion = reenabledSecond.path("data").path("version").asLong();
+    long firstVersion = patchedTruck.path("data").path("version").asLong();
+    List<HttpResponse<String>> disableResponses =
+        runConcurrently(
+            () ->
+                send(
+                    "PATCH",
+                    "/api/v1/trucks/" + firstTruckId,
+                    "{\"enabled\":false}",
+                    Map.of("If-Match", "\"" + firstVersion + "\"")),
+            () ->
+                send(
+                    "PATCH",
+                    "/api/v1/trucks/" + secondTruckId,
+                    "{\"enabled\":false}",
+                    Map.of("If-Match", "\"" + secondVersion + "\"")));
+    assertThat(disableResponses)
+        .extracting(HttpResponse::statusCode)
+        .containsExactlyInAnyOrder(200, 409);
+    for (HttpResponse<String> response : disableResponses) {
+      if (response.statusCode() == 409) {
+        assertThat(json.readTree(response.body()).path("code").intValue()).isEqualTo(2003);
+      }
+    }
+    assertThat(truckMapper.countEnabledByRunId(runId)).isEqualTo(1L);
+  }
+
+  private List<HttpResponse<String>> runConcurrently(
+      java.util.concurrent.Callable<HttpResponse<String>> first,
+      java.util.concurrent.Callable<HttpResponse<String>> second)
+      throws Exception {
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<HttpResponse<String>> left =
+          pool.submit(
+              () -> {
+                ready.countDown();
+                start.await();
+                return first.call();
+              });
+      Future<HttpResponse<String>> right =
+          pool.submit(
+              () -> {
+                ready.countDown();
+                start.await();
+                return second.call();
+              });
+      assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+      start.countDown();
+      return List.of(left.get(30, TimeUnit.SECONDS), right.get(30, TimeUnit.SECONDS));
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   private long createStation(String prefix, String name, int capacity, int baseTarget) {

@@ -87,12 +87,14 @@ public class TruckController {
         requestId,
         trucks.create(
             admin.id(),
+            requestId,
             idempotencyKey,
             new CreateCommand(body.code(), body.nodeCode(), body.area(), body.capacity())));
   }
 
   @PatchMapping("/{id}")
   public ApiResponse<TruckView> update(
+      @AuthenticationPrincipal AdminPrincipal admin,
       @PathVariable("id") String id,
       @RequestHeader(name = "If-Match", required = false) String ifMatch,
       @RequestBody JsonNode body,
@@ -100,7 +102,10 @@ public class TruckController {
     long truckId = parseId(id, "id");
     long version = IfMatchHeader.parse(ifMatch);
     return new ApiResponse<>(
-        0, "已更新调度车", requestId, trucks.update(truckId, version, updateCommand(body)));
+        0,
+        "已更新调度车",
+        requestId,
+        trucks.update(admin.id(), requestId, truckId, version, updateCommand(body)));
   }
 
   private static UpdateCommand updateCommand(JsonNode body) {

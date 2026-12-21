@@ -7,6 +7,8 @@ import cn.campusbike.http.IdempotencyGuard;
 import cn.campusbike.http.IdempotencyRecord;
 import cn.campusbike.http.IdempotencyStore;
 import cn.campusbike.http.IfMatchHeader;
+import cn.campusbike.http.OperationLogEntity;
+import cn.campusbike.http.OperationLogMapper;
 import cn.campusbike.http.PageRequest;
 import cn.campusbike.http.PageResult;
 import cn.campusbike.inventory.persistence.DispatchTruckEntity;
@@ -15,6 +17,7 @@ import cn.campusbike.inventory.persistence.DispatchTruckQuery;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
@@ -23,6 +26,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,6 +56,7 @@ public class TruckConfigService {
 
   private final DispatchTruckMapper trucks;
   private final SimulationRunMapper runs;
+  private final OperationLogMapper operationLogs;
   private final IdempotencyGuard idempotency;
   private final ObjectMapper json;
   private final Set<String> nodeCodes;
@@ -59,11 +64,13 @@ public class TruckConfigService {
   public TruckConfigService(
       DispatchTruckMapper trucks,
       SimulationRunMapper runs,
+      OperationLogMapper operationLogs,
       ScenarioCatalog catalog,
       ObjectProvider<IdempotencyGuard> idempotencyProvider,
       ObjectMapper json) {
     this.trucks = trucks;
     this.runs = runs;
+    this.operationLogs = operationLogs;
     this.json = json;
     this.nodeCodes = collectNodeCodes(catalog);
     IdempotencyGuard provided = idempotencyProvider.getIfAvailable();
@@ -75,8 +82,13 @@ public class TruckConfigService {
     if (filter.state() != null && !TRUCK_STATES.contains(filter.state())) {
       throw new ApiException(ErrorCode.INVALID_ARGUMENT, "state 不是合法的 TruckState");
     }
-    if (filter.area() != null && filter.area().length() > MAX_AREA_LENGTH) {
-      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "area 长度不能超过 32");
+    if (filter.area() != null) {
+      if (filter.area().length() > MAX_AREA_LENGTH) {
+        throw new ApiException(ErrorCode.INVALID_ARGUMENT, "area 长度不能超过 32");
+      }
+      if (!isPrintableAscii(filter.area())) {
+        return PageResult.of(page, 0, List.of());
+      }
     }
     Long runId = filter.roundId();
     if (runId == null) {
@@ -123,7 +135,8 @@ public class TruckConfigService {
   }
 
   @Transactional
-  public TruckView create(long adminId, String idempotencyKey, CreateCommand command) {
+  public TruckView create(
+      long adminId, String requestId, String idempotencyKey, CreateCommand command) {
     NormalizedTruck normalized = validateCreate(command);
     JsonNode body = json.valueToTree(command);
     IdempotencyRecord record =
@@ -134,24 +147,21 @@ public class TruckConfigService {
             CREATE_PATH,
             null,
             body,
-            () -> Long.toString(insert(normalized)));
-    return get(parseReference(record.responseReference()));
+            () -> Long.toString(insert(adminId, requestId, normalized)));
+    return getForShare(parseReference(record.responseReference()));
   }
 
   @Transactional
-  public TruckView update(long id, long expectedVersion, UpdateCommand command) {
+  public TruckView update(
+      long adminId, String requestId, long id, long expectedVersion, UpdateCommand command) {
     validateUpdate(command);
-    DispatchTruckEntity existing = trucks.findById(id);
-    if (existing == null) {
-      throw new ApiException(ErrorCode.NOT_FOUND, "调度车不存在");
-    }
     SimulationRunEntity active = runs.findActiveForUpdate();
-    if (active == null || active.id() != existing.runId()) {
-      throw new ApiException(ErrorCode.STATE_CONFLICT, "归档轮次的调度车只读，禁止修改配置");
-    }
     DispatchTruckEntity locked = trucks.findByIdForUpdate(id);
     if (locked == null) {
       throw new ApiException(ErrorCode.NOT_FOUND, "调度车不存在");
+    }
+    if (active == null || active.id() != locked.runId()) {
+      throw new ApiException(ErrorCode.STATE_CONFLICT, "归档轮次的调度车只读，禁止修改配置");
     }
     IfMatchHeader.requireCurrent(expectedVersion, locked.version());
     if (!"IDLE".equals(locked.state()) || locked.cargo() != 0) {
@@ -161,60 +171,106 @@ public class TruckConfigService {
     int capacity = command.capacitySpecified() ? command.capacity() : locked.capacity();
     String area = command.areaSpecified() ? command.area() : locked.area();
     boolean enabled = command.enabledSpecified() ? command.enabled() : locked.enabled();
-    if (locked.enabled() && !enabled && trucks.countEnabledByRunId(locked.runId()) <= 1) {
+    if (locked.enabled() && !enabled && trucks.countEnabledByRunIdForShare(locked.runId()) <= 1) {
       throw new ApiException(ErrorCode.STATE_CONFLICT, "不能停用最后一辆已启用的调度车");
     }
 
     int updated = trucks.updateConfig(id, area, capacity, enabled, expectedVersion);
     if (updated == 0) {
-      DispatchTruckEntity current = trucks.findById(id);
+      DispatchTruckEntity current = trucks.findByIdForShare(id);
       throw new ApiException(
           ErrorCode.VERSION_CONFLICT,
           ErrorCode.VERSION_CONFLICT.message(),
           Map.of("currentVersion", current != null ? current.version() : locked.version()));
     }
-    return get(id);
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("actorType", "ADMIN");
+    detail.put("truckId", Long.toString(id));
+    detail.put("code", locked.code());
+    detail.put("area", area);
+    detail.put("capacity", capacity);
+    detail.put("enabled", enabled);
+    detail.put("version", expectedVersion + 1);
+    appendAuditLog(adminId, requestId, locked.runId(), "TRUCK_UPDATE", detail);
+    return getForShare(id);
   }
 
-  private TruckView get(long id) {
-    DispatchTruckEntity truck = trucks.findById(id);
+  private TruckView getForShare(long id) {
+    DispatchTruckEntity truck = trucks.findByIdForShare(id);
     if (truck == null) {
       throw new ApiException(ErrorCode.NOT_FOUND, "调度车不存在");
     }
     return view(truck);
   }
 
-  private long insert(NormalizedTruck truck) {
-    SimulationRunEntity active = runs.findActive();
+  private long insert(long adminId, String requestId, NormalizedTruck truck) {
+    SimulationRunEntity active = runs.findActiveForUpdate();
     if (active == null) {
       throw new ApiException(ErrorCode.STATE_CONFLICT, "当前没有活动的仿真轮次");
     }
-    List<DispatchTruckEntity> existing =
-        trucks.findPage(
-            new DispatchTruckQuery(active.id(), null, null, null, 0, Integer.MAX_VALUE));
-    for (DispatchTruckEntity item : existing) {
-      if (item.code().equals(truck.code())) {
-        throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "当前轮次已存在相同车号");
-      }
+    if (trucks.countByRunIdAndCodeForShare(active.id(), truck.code()) > 0) {
+      throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "当前轮次已存在相同车号");
     }
+    long truckId;
     try {
-      return trucks.insert(
-          new DispatchTruckEntity(
-              0L,
-              active.id(),
-              truck.code(),
-              truck.area(),
-              truck.capacity(),
-              true,
-              "IDLE",
-              truck.nodeCode(),
-              0,
-              active.simAt(),
-              null,
-              null,
-              0L));
+      truckId =
+          trucks.insert(
+              new DispatchTruckEntity(
+                  0L,
+                  active.id(),
+                  truck.code(),
+                  truck.area(),
+                  truck.capacity(),
+                  true,
+                  "IDLE",
+                  truck.nodeCode(),
+                  0,
+                  active.simAt(),
+                  null,
+                  null,
+                  0L));
     } catch (DuplicateKeyException failure) {
       throw new ApiException(ErrorCode.RESOURCE_CONFLICT, "当前轮次已存在相同车号");
+    }
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("actorType", "ADMIN");
+    detail.put("truckId", Long.toString(truckId));
+    detail.put("code", truck.code());
+    detail.put("area", truck.area());
+    detail.put("capacity", truck.capacity());
+    detail.put("nodeCode", truck.nodeCode());
+    appendAuditLog(adminId, requestId, active.id(), "TRUCK_CREATE", detail);
+    return truckId;
+  }
+
+  private void appendAuditLog(
+      long adminId, String requestId, long runId, String action, Map<String, Object> detail) {
+    if (requestId == null || requestId.isBlank()) {
+      return;
+    }
+    try {
+      operationLogs.insert(
+          new OperationLogEntity(
+              0L,
+              adminId,
+              requestId,
+              action,
+              "SUCCEEDED",
+              0,
+              null,
+              json.writeValueAsString(detail),
+              null,
+              runId,
+              null,
+              null,
+              "MANUAL",
+              null,
+              null,
+              null,
+              null,
+              null));
+    } catch (JsonProcessingException failure) {
+      throw new IllegalStateException("无法序列化调度车配置审计明细", failure);
     }
   }
 
@@ -272,9 +328,13 @@ public class TruckConfigService {
   }
 
   private static void validateArea(String area) {
-    if (area.isBlank() || area.length() > MAX_AREA_LENGTH) {
-      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "area 必须为非空白且不超过 32 个字符");
+    if (area.isBlank() || area.length() > MAX_AREA_LENGTH || !isPrintableAscii(area)) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "area 必须为 1 到 32 位可见 ASCII 字符");
     }
+  }
+
+  private static boolean isPrintableAscii(String value) {
+    return value.chars().allMatch(c -> c >= 33 && c <= 126);
   }
 
   private static TruckView view(DispatchTruckEntity truck) {

@@ -39,6 +39,12 @@ public interface CampusEventMapper {
   @Select("SELECT " + COLUMNS + " FROM campus_event WHERE id = #{id}")
   CampusEventEntity findById(@Param("id") long id);
 
+  @Select("SELECT " + COLUMNS + " FROM campus_event WHERE id = #{id} FOR SHARE")
+  CampusEventEntity findByIdForShare(@Param("id") long id);
+
+  @Select("SELECT " + COLUMNS + " FROM campus_event WHERE id = #{id} FOR UPDATE")
+  CampusEventEntity findByIdForUpdate(@Param("id") long id);
+
   @Select(
       """
       <script>
@@ -107,6 +113,7 @@ public interface CampusEventMapper {
         <if test="excludeEventId != null">
           AND e.id &lt;&gt; #{excludeEventId}
         </if>
+      FOR SHARE
       </script>
       """)
   long countConflicts(

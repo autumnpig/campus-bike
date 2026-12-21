@@ -364,7 +364,63 @@ class InventoryServiceIT {
     assertThat(runs.findById(runId).lastCode()).isEqualTo(5002);
   }
 
+  @Test
+  void rejectsLoadAndUnloadForUnclaimedOrCancelledBatches() {
+    inventory.reservePickupAndDropoff(runId, pickupId, 8, Map.of(dropoffId, 8), SIM_AT);
+    long[] batches = insertExecutionBatches("PENDING");
+
+    assertThatThrownBy(
+            () ->
+                inventory.commitLoad(
+                    runId, batches[0], pickupId, truckId, 8, SIM_AT.plusMinutes(1)))
+        .isInstanceOfSatisfying(
+            ApiException.class,
+            failure -> {
+              assertThat(failure.code()).isEqualTo(2003);
+              assertThat(failure.httpStatus()).isEqualTo(409);
+            });
+
+    jdbc.update("UPDATE execution_batch SET state = 'CANCELLED' WHERE id = ?", batches[0]);
+    assertThatThrownBy(
+            () ->
+                inventory.commitLoad(
+                    runId, batches[0], pickupId, truckId, 8, SIM_AT.plusMinutes(1)))
+        .isInstanceOfSatisfying(
+            ApiException.class,
+            failure -> {
+              assertThat(failure.code()).isEqualTo(2003);
+              assertThat(failure.httpStatus()).isEqualTo(409);
+            });
+    assertThat(stationInventory.findByRunIdAndStationId(runId, pickupId).reservedOut())
+        .isEqualTo(8);
+    assertThat(trucks.findById(truckId).cargo()).isZero();
+
+    jdbc.update("UPDATE execution_batch SET state = 'PROCESSING' WHERE id = ?", batches[0]);
+    assertThat(inventory.commitLoad(runId, batches[0], pickupId, truckId, 8, SIM_AT.plusMinutes(1)))
+        .isEqualTo(MovementResult.APPLIED);
+    jdbc.update("UPDATE execution_batch SET state = 'SUCCESS' WHERE id = ?", batches[0]);
+    assertThat(inventory.commitLoad(runId, batches[0], pickupId, truckId, 8, SIM_AT.plusMinutes(2)))
+        .isEqualTo(MovementResult.ALREADY_APPLIED);
+
+    jdbc.update("UPDATE execution_batch SET state = 'CANCELLED' WHERE id = ?", batches[1]);
+    assertThatThrownBy(
+            () ->
+                inventory.commitUnload(
+                    runId, batches[1], dropoffId, truckId, 8, SIM_AT.plusMinutes(3)))
+        .isInstanceOfSatisfying(
+            ApiException.class,
+            failure -> {
+              assertThat(failure.code()).isEqualTo(2003);
+              assertThat(failure.httpStatus()).isEqualTo(409);
+            });
+    assertThat(trucks.findById(truckId).cargo()).isEqualTo(8);
+  }
+
   private long[] insertExecutionBatches() {
+    return insertExecutionBatches("PROCESSING");
+  }
+
+  private long[] insertExecutionBatches(String state) {
     return new TransactionTemplate(transactionManager)
         .execute(
             status -> {
@@ -390,21 +446,23 @@ class InventoryServiceIT {
               long tripId = lastInsertId();
               jdbc.update(
                   """
-          INSERT INTO execution_batch (trip_id, stage, stop_no, station_id, quantity, due_at)
-            VALUES (?, 'LOAD', 0, ?, 8, ?)
+          INSERT INTO execution_batch (trip_id, stage, stop_no, station_id, quantity, due_at, state)
+            VALUES (?, 'LOAD', 0, ?, 8, ?, ?)
           """,
                   tripId,
                   pickupId,
-                  SIM_AT);
+                  SIM_AT,
+                  state);
               long loadId = lastInsertId();
               jdbc.update(
                   """
-          INSERT INTO execution_batch (trip_id, stage, stop_no, station_id, quantity, due_at)
-            VALUES (?, 'UNLOAD', 1, ?, 8, ?)
+          INSERT INTO execution_batch (trip_id, stage, stop_no, station_id, quantity, due_at, state)
+            VALUES (?, 'UNLOAD', 1, ?, 8, ?, ?)
           """,
                   tripId,
                   dropoffId,
-                  SIM_AT);
+                  SIM_AT,
+                  state);
               return new long[] {loadId, lastInsertId()};
             });
   }

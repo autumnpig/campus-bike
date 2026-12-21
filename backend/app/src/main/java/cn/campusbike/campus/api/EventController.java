@@ -83,6 +83,7 @@ public class EventController {
         requestId,
         events.create(
             admin.id(),
+            requestId,
             idempotencyKey,
             new CreateCommand(
                 body.name(),
@@ -95,6 +96,7 @@ public class EventController {
 
   @PatchMapping("/{id}")
   public ApiResponse<EventDetailView> update(
+      @AuthenticationPrincipal AdminPrincipal admin,
       @PathVariable("id") String id,
       @RequestHeader(name = "If-Match", required = false) String ifMatch,
       @RequestBody EventUpdateRequest body,
@@ -106,6 +108,8 @@ public class EventController {
         "已更新作息事件",
         requestId,
         events.update(
+            admin.id(),
+            requestId,
             eventId,
             version,
             new UpdateCommand(
@@ -124,12 +128,14 @@ public class EventController {
     return targets.stream()
         .map(
             target ->
-                new TargetInput(
-                    target.stationId(),
-                    target.targetMode(),
-                    target.targetValue(),
-                    target.direction(),
-                    target.rationale()))
+                target == null
+                    ? null
+                    : new TargetInput(
+                        target.stationId(),
+                        target.targetMode(),
+                        target.targetValue(),
+                        target.direction(),
+                        target.rationale()))
         .toList();
   }
 

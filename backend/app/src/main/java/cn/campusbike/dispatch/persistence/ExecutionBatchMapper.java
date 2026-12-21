@@ -92,7 +92,7 @@ public interface ExecutionBatchMapper {
       SET state = 'PROCESSING',
           version = version + 1
       WHERE id = #{id}
-        AND state IN ('PENDING', 'RETRY_WAIT')
+        AND state = 'PENDING'
         AND version = #{expectedVersion}
       """)
   int claim(@Param("id") long id, @Param("expectedVersion") long expectedVersion);
@@ -104,7 +104,7 @@ public interface ExecutionBatchMapper {
           retry_count = retry_count + 1,
           version = version + 1
       WHERE id = #{id}
-        AND state IN ('PENDING', 'RETRY_WAIT')
+        AND state = 'RETRY_WAIT'
         AND retry_count < 3
         AND version = #{expectedVersion}
       """)

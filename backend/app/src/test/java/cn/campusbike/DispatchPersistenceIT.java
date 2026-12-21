@@ -704,19 +704,20 @@ class DispatchPersistenceIT {
     assertThat(executionBatchMapper.claimRetry(unloadFirst, 6)).isEqualTo(1);
     assertThat(executionBatchMapper.updateRetryWait(unloadFirst, 5003, REAL_AT, 7)).isEqualTo(1);
     assertThat(executionBatchMapper.claimRetry(unloadFirst, 8)).isZero();
+    assertThat(executionBatchMapper.claim(unloadFirst, 8)).isZero();
     ExecutionBatchEntity exhausted = executionBatchMapper.findById(unloadFirst);
     assertThat(exhausted.state()).isEqualTo("RETRY_WAIT");
     assertThat(exhausted.retryCount()).isEqualTo(3);
     assertThat(exhausted.version()).isEqualTo(8);
-    assertThat(executionBatchMapper.claim(unloadFirst, 8)).isEqualTo(1);
     assertThat(
             executionBatchMapper.updateState(
-                unloadFirst, "FAILED", 5003, SIM_AT.plusMinutes(20), 9))
+                unloadFirst, "FAILED", 5003, SIM_AT.plusMinutes(20), 8))
         .isEqualTo(1);
     ExecutionBatchEntity failed = executionBatchMapper.findById(unloadFirst);
     assertThat(failed.state()).isEqualTo("FAILED");
     assertThat(failed.resultCode()).isEqualTo(5003);
 
+    assertThat(executionBatchMapper.claimRetry(unloadSecond, 0)).isZero();
     assertThat(executionBatchMapper.claim(unloadSecond, 0)).isEqualTo(1);
     assertThat(executionBatchMapper.updateState(unloadSecond, "CANCELLED", 0, null, 1))
         .isEqualTo(1);

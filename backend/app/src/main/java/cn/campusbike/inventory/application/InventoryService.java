@@ -374,24 +374,25 @@ public class InventoryService {
   }
 
   private void requireMatchingBatch(InventoryMovementEntity movement, long stationId) {
-    var matching =
+    var states =
         jdbc.queryForList(
             """
-        SELECT b.id FROM execution_batch b
+        SELECT b.state FROM execution_batch b
         JOIN dispatch_trip t ON t.id = b.trip_id
         JOIN dispatch_plan p ON p.id = t.plan_id
         WHERE b.id = ? AND p.run_id = ? AND t.truck_id = ?
           AND b.stage = ? AND b.station_id = ? AND b.quantity = ?
         FOR SHARE OF b
         """,
-            Long.class,
+            String.class,
             movement.batchId(),
             movement.runId(),
             movement.truckId(),
             movement.kind(),
             stationId,
             movement.quantity());
-    require(!matching.isEmpty(), ErrorCode.RESOURCE_CONFLICT, "装卸参数与执行批次不一致");
+    require(!states.isEmpty(), ErrorCode.RESOURCE_CONFLICT, "装卸参数与执行批次不一致");
+    require("PROCESSING".equals(states.getFirst()), ErrorCode.STATE_CONFLICT, "仅处理中的执行批次允许写入实物流水");
   }
 
   private SimulationRunEntity lockActiveRun(long runId) {

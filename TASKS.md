@@ -74,7 +74,7 @@
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
   - **验收标准**：集成测试验证 `rides` 聚合仅统计 `kind='RIDE'`、审计分页按左闭右开时间窗与 `id` 稳定排序、`operation_log.dedup_key` 唯一冲突可精确捕获。
 
-- [ ] T-11 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + Medium | 依赖: T-05, T-08, T-09, T-10
+- [x] T-11 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + Medium | 依赖: T-05, T-08, T-09, T-10
   - **目标描述**：执行阶段二异构 Code Review，逐项审查 Flyway V4–V7 迁移约束与索引、标准场景数据、`operation_log` 扩展兼容性及各 Mapper 的锁定顺序和条件更新语义
   - **涉及路径**：审查 `backend/app/src/main/resources/db/migration/V4*`–`V7*`, `scenarios/`, `*/persistence/`（只读审查并输出缺陷清单）
   - **必读文档**：`docs/DATABASE.md`, `docs/ACCEPTANCE.md`

@@ -9,6 +9,7 @@ import cn.campusbike.http.IdempotencyRecord;
 import cn.campusbike.http.OperationLogEntity;
 import cn.campusbike.http.OperationLogMapper;
 import cn.campusbike.http.OperationLogMapper.OperationLogQuery;
+import cn.campusbike.http.RequestIdFilter;
 import cn.campusbike.reporting.persistence.PlanMovementSummary;
 import cn.campusbike.reporting.persistence.ReportingQueryMapper;
 import cn.campusbike.reporting.persistence.StationRideAggregate;
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
@@ -58,7 +60,7 @@ class ReportingAndOperationLogPersistenceIT {
   void cleanUp() {
     jdbc.update(
         "DELETE FROM operation_log"
-            + " WHERE dedup_key LIKE '1:it-t10%' OR request_id LIKE 'it-t10%'"
+            + " WHERE dedup_key LIKE '%:it-t10%' OR request_id LIKE 'it-t10%'"
             + " OR request_id LIKE 'req-t10%'");
     for (long runId : runIds) {
       jdbc.update("DELETE FROM inventory_movement WHERE run_id = ?", runId);
@@ -143,6 +145,10 @@ class ReportingAndOperationLogPersistenceIT {
     long destination = newStation();
     long other = newStation();
 
+    // 基线之前同仿真时刻的骑行不应计入方案归因窗口
+    ride(runId, pickup, other, 6, WINDOW_START);
+    long afterMovementId = reporting.findMaxMovementIdByRunId(runId);
+
     long plan = newPlan(runId, "PENDING");
     long trip = newTrip(plan, newTruck(runId), pickup);
     long load = newBatch(trip, "LOAD", 0, pickup, 5);
@@ -157,9 +163,6 @@ class ReportingAndOperationLogPersistenceIT {
         truckOf(trip),
         3,
         WINDOW_START.plusMinutes(2));
-    long unloadOther = newBatch(trip, "UNLOAD", 2, other, 2);
-    movement(
-        runId, "UNLOAD", unloadOther, null, other, truckOf(trip), 2, WINDOW_START.plusMinutes(3));
 
     long otherPlan = newPlan(runId, "PENDING");
     long otherTrip = newTrip(otherPlan, newTruck(runId), pickup);
@@ -179,7 +182,15 @@ class ReportingAndOperationLogPersistenceIT {
 
     ride(runId, pickup, destination, 1, WINDOW_START.plusMinutes(6));
     ride(runId, destination, other, 2, WINDOW_START.plusMinutes(7));
-    ride(runId, other, pickup, 9, WINDOW_START.plusMinutes(60));
+
+    // 最后一次卸车与结算处于同一仿真时刻，必须包含在归因区间内
+    LocalDateTime settlementSimAt = WINDOW_START.plusMinutes(10);
+    long unloadOther = newBatch(trip, "UNLOAD", 2, other, 2);
+    movement(runId, "UNLOAD", unloadOther, null, other, truckOf(trip), 2, settlementSimAt);
+    long throughMovementId = reporting.findMaxMovementIdByRunId(runId);
+
+    // 结算之后同仿真时刻的骑行不应混入方案归因窗口
+    ride(runId, other, pickup, 9, settlementSimAt);
 
     long finishedPlan = newPlan(runId, "SUCCESS");
     long waitingTask = newTask(runId, destination, "WAITING");
@@ -187,8 +198,7 @@ class ReportingAndOperationLogPersistenceIT {
     newTask(runId, destination, "COMPLETED");
 
     List<PlanMovementSummary> summary =
-        reporting.summarizePlanStationMovements(
-            runId, plan, WINDOW_START, WINDOW_START.plusMinutes(60));
+        reporting.summarizePlanStationMovements(runId, plan, afterMovementId, throughMovementId);
 
     assertThat(summary)
         .containsExactly(
@@ -291,28 +301,32 @@ class ReportingAndOperationLogPersistenceIT {
 
   @Test
   void replaysPersistedIdempotencyClaimAndRejectsChangedPayload() throws Exception {
-    long adminId = 1;
+    long adminId = id("SELECT id FROM admin_account WHERE username = 'admin'");
     String key = "it-t10-idem-" + next();
     String dedupKey = adminId + ":" + key;
     JsonNode body = json.readTree("{\"stationId\":\"7\",\"quantity\":2}");
     JsonNode canonical = json.readTree("{ \"quantity\": 2, \"stationId\": \"7\" }");
 
-    IdempotencyRecord first =
-        guard.execute(
-            adminId, key, HttpMethod.POST, "/api/v1/reports", 4L, body, () -> "req-t10-idem-1");
+    String httpRequestId = "req-t10-http-" + next();
+    IdempotencyRecord first;
+    try (MDC.MDCCloseable ignored = MDC.putCloseable(RequestIdFilter.REQUEST_ID, httpRequestId)) {
+      first =
+          guard.execute(
+              adminId, key, HttpMethod.POST, "/api/v1/reports", 4L, body, () -> "resource-42");
+    }
     assertThat(first.dedupKey()).isEqualTo(dedupKey);
     assertThat(first.payloadHash()).matches("[0-9a-f]{64}");
-    assertThat(first.responseReference()).isEqualTo("req-t10-idem-1");
+    assertThat(first.responseReference()).isEqualTo("resource-42");
 
     OperationLogEntity claim = operationLogs.findByDedupKey(dedupKey);
     assertThat(claim).isNotNull();
-    assertThat(claim.requestId()).isEqualTo("req-t10-idem-1");
+    assertThat(claim.requestId()).isEqualTo(httpRequestId);
     assertThat(claim.action()).isEqualTo("IDEMPOTENCY_CLAIM");
     assertThat(claim.state()).isEqualTo("ACCEPTED");
     assertThat(claim.resultCode()).isZero();
     assertThat(claim.payloadHash()).isEqualTo(first.payloadHash());
-    assertThat(claim.detail()).containsPattern("\"responseReference\"\\s*:\\s*\"req-t10-idem-1\"");
-    assertThat(claim.adminId()).isNull();
+    assertThat(claim.detail()).containsPattern("\"responseReference\"\\s*:\\s*\"resource-42\"");
+    assertThat(claim.adminId()).isEqualTo(adminId);
     assertThat(claim.runId()).isNull();
 
     IdempotencyRecord replay =
@@ -350,13 +364,12 @@ class ReportingAndOperationLogPersistenceIT {
               assertThat(failure.code()).isEqualTo(2002);
               assertThat(failure.httpStatus()).isEqualTo(409);
             });
-    assertThat(operationLogs.findLatestByRequestId("req-t10-idem-1").dedupKey())
-        .isEqualTo(dedupKey);
+    assertThat(operationLogs.findLatestByRequestId(httpRequestId).dedupKey()).isEqualTo(dedupKey);
   }
 
   @Test
   void claimsOneConcurrentWinnerAndReplaysItForTheLoser() throws Exception {
-    long adminId = 1;
+    long adminId = id("SELECT id FROM admin_account WHERE username = 'admin'");
     String key = "it-t10-concurrent-" + next();
     String dedupKey = adminId + ":" + key;
     JsonNode body = json.readTree("{\"quantity\":5}");
