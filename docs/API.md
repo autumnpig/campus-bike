@@ -4,7 +4,9 @@
 
 | 版本 | 日期 | 状态 | 基础路径 | 配套文档 |
 |---|---|---|---|---|
-| 1.0 | 2026-12-19 | 待审阅 | /api/v1 | [数据库设计](DATABASE.md)、[PRD](PRD.md)、[架构](ARCHITECTURE.md) |
+| 1.0 | 2026-12-19 | 契约以 openapi.yaml 为唯一真相源 | /api/v1 | [OpenAPI](openapi.yaml)、[数据库设计](DATABASE.md)、[PRD](PRD.md)、[架构](ARCHITECTURE.md) |
+
+> **契约权威说明**：全量 HTTP 路径、请求头、字段结构与状态码以 [docs/openapi.yaml](openapi.yaml) 为**唯一真相源**；本文档仅作鉴权、幂等时序、业务状态流转与全局错误码补充说明。
 
 沿用 DATABASE.md 第 1 节五项已确认规则。A1 保留管理员手动发起，禁止逐单确认和直接改库存。A2 积压上报只标记候选来源，匹配已有缺口。A3 单车按站内与在途聚合记账。A4 允许跨区，完成时间与里程相同时优先取车站所属区域。A5 人工与自动重试合计最多 3 次，耗尽后仅保留异常记录和待处置载货。
 
@@ -56,7 +58,7 @@
 
 ## 3. 认证、会话与健康
 
-健康与认证接口的机器可读契约见 [OpenAPI](openapi.yaml)。
+全量接口的机器可读契约见 [OpenAPI](openapi.yaml)。
 
 首次空库启动创建 admin，从 CAMPUS_ADMIN_PASSWORD 读取非空密码，缺失时终止初始化。后续启动保留原密码摘要。禁止通过 HTTP 初始化账号。
 
@@ -77,8 +79,8 @@
 | GET /stations | 站点筛选 | 管理 | keyword?、area?、分页 | `{"items":[{"id":"7","name":"滨江楼"}]}` | 1001 | 读 | 无 |
 | GET /stations/{id} | 查看站点和版本 | 管理 | 无 | `{"id":"7","capacity":60,"version":2}` | 1004 | 读 | 无 |
 | PATCH /stations/{id} | 修改站名、容量 | 管理 | name?、capacity?，至少一项 | `{"id":"7","version":3}` | 1001、2004 | 版 | 容量须覆盖实物、预留车位及所有目标，同时复核阈值 |
-| GET /inventory | 首页一致快照 | 管理 | stationId? | `{"atStation":712,"inTransit":8,"total":720,"items":[{"stationId":"7","onHand":14,"reservedIn":8,"reservedOut":0,"target":22,"gap":0}]}` | 5002 | 读 | 全校汇总不随站点筛选改变 |
-| GET /stations/{id}/rides | 模拟借还曲线 | 管理 | simFrom、simTo | `{"items":[{"simAt":"2026-12-21T07:40:00+08:00","out":1,"in":0}]}` | 1001 | 读 | 仅统计 RIDE，按仿真分钟升序 |
+| GET /inventory | 首页一致快照 | 管理 | stationId?、roundId? | `{"atStation":712,"inTransit":8,"total":720,"items":[{"stationId":"7","onHand":14,"reservedIn":8,"reservedOut":0,"target":22,"gap":0}]}` | 5002 | 读 | 全校汇总不随站点筛选改变 |
+| GET /stations/{id}/rides | 模拟借还曲线 | 管理 | simFrom、simTo、roundId? | `{"items":[{"simAt":"2026-12-21T07:40:00+08:00","out":1,"in":0}]}` | 1001 | 读 | 仅统计 RIDE，按仿真分钟升序 |
 | GET /stations/{id}/policy | 查询目标、阈值与冷却 | 管理 | 无 | `{"baseTarget":24,"urgentPct":10,"triggerPct":20,"clearPct":40,"cooldownMinutes":10,"version":1}` | 1004 | 读 | 无 |
 | PATCH /stations/{id}/policy | 更新站点规则 | 管理 | baseTarget?、urgentPct?、triggerPct?、clearPct?、cooldownMinutes? | `{"version":2,"triggerPct":20}` | 1001、2004 | 版 | 百分比按容量向上取整，0＜触发量＜解除量≤基础目标≤容量；违规 400/1001 |
 
@@ -102,7 +104,7 @@ kind 取 EventKind。targets 每项必含 stationId、targetMode（ABSOLUTE 或 
 
 | 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
 |---|---|---|---|---|---|---|---|
-| POST /reports | 上报缺口或积压 | 管理 | stationId、reason、note? | `{"taskId":null,"resultCode":0}` | 1001、3004 | 归并 | 同步登记 SHORTAGE_REPORT 或 SURPLUS_REPORT，手动模式只登记 |
+| POST /reports | 上报缺口或积压 | 管理 | stationId、reason、note? | `{"taskId":null,"disposition":"RECORDED_ONLY","resultCode":0,"detail":"手动模式已登记"}` | 1001、3004 | 归并 | 同步登记 SHORTAGE_REPORT 或 SURPLUS_REPORT，手动模式只登记 |
 | POST /inspections | 主动巡检一次 | 管理 | stationId?，省略为全校 | `{"checked":24,"shortages":2}` | 2003、3004 | 归并 | 运行期间同步检查，自动模式将结果纳入分钟归并，手动模式不派车 |
 | GET /dispatch-mode | 读取派车开关 | 管理 | 无 | `{"mode":"AUTO","modeEpoch":3,"configVersion":6}` | 5001 | 读 | 无 |
 | PATCH /dispatch-mode | 暂停或恢复自动调度 | 管理 | mode | `{"mode":"MANUAL","modeEpoch":4,"configVersion":7}` | 2001、2003 | 版 | 仅实际切换递增授权版本；在途完成，未出发旧授权失效 |
@@ -126,7 +128,7 @@ kind 取 EventKind。targets 每项必含 stationId、targetMode（ABSOLUTE 或 
 
 | 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
 |---|---|---|---|---|---|---|---|
-| GET /tasks | 查询任务池 | 管理 | state?、source?、taskType?、priority?、stationId?、truckId?、分页，sort 可选 deadline 或 createdAt | `{"items":[{"id":"31","state":"WAITING","priority":3}]}` | 1001 | 读 | 默认先按优先级 |
+| GET /tasks | 查询任务池 | 管理 | state?、source?、taskType?、priority?、stationId?、truckId?、roundId?、分页，sort 可选 deadline 或 createdAt | `{"items":[{"id":"31","state":"WAITING","priority":3}]}` | 1001 | 读 | 默认先按优先级 |
 | GET /tasks/{id} | 查询任务、认领和各次分配 | 管理 | 无 | `{"id":"31","state":"EXECUTING","truckId":"2","allocations":[{"id":"51","tripId":"41","quantity":8}]}` | 1004 | 读 | 历史可查 |
 | POST /tasks | 主动发起单站补车 | 管理 | stationId、note? | 201 `{"id":"32","source":"MANUAL","reason":"MANUAL_TASK","state":"WAITING"}` | 2003、3001、3004 | 键 | 运行中，按实时缺口核算；活动事件使用补跑，禁止自定库存或认领车辆 |
 | POST /tasks/{id}/cancel | 停止任务或补偿已送达部分 | 管理 | reasonText、compensate | `{"requestKey":"v1","state":"REQUESTED"}` | 2003、4002 | 键 | 同步记录，合趟只处理本任务 |
@@ -156,7 +158,7 @@ kind 取 EventKind。targets 每项必含 stationId、targetMode（ABSOLUTE 或 
 
 | 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
 |---|---|---|---|---|---|---|---|
-| GET /plans | 查询方案 | 管理 | state?、source?、from?、to?、分页 | `{"items":[{"id":"71","state":"EXECUTING","claimed":8}]}` | 1001 | 读 | 无 |
+| GET /plans | 查询方案 | 管理 | state?、source?、from?、to?、roundId?、分页 | `{"items":[{"id":"71","state":"EXECUTING","claimed":8}]}` | 1001 | 读 | 无 |
 | GET /plans/{id} | 查询方案与路线 | 管理 | 无 | `{"id":"71","trips":[{"id":"41","truckId":"2","pickupId":"1","distanceM":1500,"allocations":[{"taskId":"31","stopNo":1,"stationId":"7","quantity":8}]}]}` | 1004 | 读 | 使用建单时路线和站名 |
 | GET /plans/{id}/progress | 查询送达与异常 | 管理 | 无 | `{"id":"71","state":"EXECUTING","claimed":8,"delivered":0,"inTransit":8}` | 1004 | 读 | 以已提交阶段为准 |
 | POST /plans/pre-dispatch | 主动发起或补跑事件 | 管理 | eventId、localDate | `{"items":[{"stationId":"2","demandRound":1,"taskId":"31"}]}` | 2003、2004、3003、3005 | 键 | 同步登记，按站点返回需求引用，运行中、事件启用、窗口内并校验供给，进入统一分钟调度 |
@@ -184,7 +186,7 @@ claimed 是当分钟实际认领量，合计上限 120 辆，不含未来估算�
 
 | 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
 |---|---|---|---|---|---|---|---|
-| GET /audit-logs | 查询脱敏审计 | 管理 | planId?、taskId?、requestId?、action?、from?、to?、分页 | `{"items":[{"id":"91","planId":"71","action":"LOAD","state":"SUCCEEDED","resultCode":0}]}` | 1001 | 读 | 无删除入口 |
+| GET /audit-logs | 查询脱敏审计 | 管理 | planId?、taskId?、requestId?、action?、from?、to?、roundId?、分页 | `{"items":[{"id":"91","planId":"71","action":"LOAD","state":"SUCCEEDED","resultCode":0}]}` | 1001 | 读 | 无删除入口 |
 | GET /operations/{requestId} | 核实异步或超时结果 | 管理 | 无 | `{"requestId":"r93","state":"SUCCEEDED","planId":"71","resultCode":0}` | 1004 | 读 | 查询最近操作结果，运输进度另查方案 |
 | GET /simulation | 查询生成器配置与状态 | 管理 | 无 | `{"roundId":"1","clock":"RUNNING","simAt":"2026-12-21T07:30:00+08:00","speed":1,"tickSeconds":60,"configVersion":4}` | 5001 | 读 | 故障时仍可查最近提交点 |
 | PATCH /simulation/config | 调整实际更新频率 | 管理 | speed，正数，最多两位小数 | `{"speed":60,"tickSeconds":60,"configVersion":5}` | 1001、2003 | 版 | 非故障；下次推进生效 |
@@ -268,10 +270,11 @@ stateDiagram-v2
 
 | 方法与路径 | 用途 | 鉴权 | 请求 | 响应示例 | 主要错误 | 幂等 | 状态限制 |
 |---|---|---|---|---|---|---|---|
-| GET /dashboard | 同一快照聚合时钟、模式、站点库存、车辆、任务与在途摘要 | 管理 | 无 | `{"roundId":"1","total":720,"inTransit":8,"configVersion":6,"transportVersion":"a3"}` | 5002 | 读 | 冻结时可查最后提交点 |
+| GET /dashboard | 同一快照聚合时钟、模式、站点库存、车辆、任务与在途摘要 | 管理 | roundId? | `{"roundId":"1","total":720,"inTransit":8,"configVersion":6,"transportVersion":"a3"}` | 5002 | 读 | 冻结时可查最后提交点，历史轮次只读 |
 | GET /map | 离线地图 | 管理 | roundId? | `{"nodes":[{"id":"S01","x":100,"y":600}],"edges":[{"from":"S01","to":"B01","lengthM":10}]}` | 1004 | 读 | 可回看归档轮次 |
 | GET /trips/{id}/route | 回放趟次 | 管理 | 无 | `{"nodeIds":["S01","B01"],"edgeLengthsM":[10],"distanceM":10}` | 1004 | 读 | 使用趟次原版本，支持未完路线 |
-| GET /plans/{id}/effects | 读取四项指标 | 管理 | 无 | `{"planId":"71","shortageStations":0,"totalGap":0,"completionRate":1,"traveledM":1500}` | 2003 | 读 | 仅结算后提供最终对比 |
+| GET /plans/{id}/effects | 读取四项指标 | 管理 | 无 | `{"planId":"71","baselineShortageStations":1,"finalShortageStations":1,"attributableShortageStations":0,"baselineTotalGap":8,"finalTotalGap":3,"attributableTotalGap":0,"completionRate":1,"traveledM":900,"stations":[]}` | 2003 | 读 | 仅结算后提供最终对比 |
+| GET /simulation/rounds | 查询当前与归档轮次列表 | 管理 | 分页 | `{"items":[{"roundId":"1","active":true,"scenarioVersion":"nuist-pukou-v1","clock":"PAUSED"}]}` | 1001 | 读 | 用于只读回放与轮次切换 |
 | POST /simulation/rounds | 确认并开启新一轮 | 管理 | roundId、transportVersion、scenarioVersion、startAt?、confirmed | 201 `{"roundId":"2","clock":"PAUSED"}` | 1001、2001、2003、2004 | 键版 | 必须先核对首页在途摘要，明确 confirmed=true，再次校验一致才生效 |
 
 地图返回 scenarioVersion、nodes（稳定字符串编号、类型、x、y）、edges（端点、通行方向、米数）、stations（站号、节点及绑定）、buildings、areas。路线返回相同版本、依次经过的节点、边长及总米数，地图对象编号按 [SCENARIO](SCENARIO.md)。效果返回每站需求生成与方案终态的仿真时刻、固定目标、前后数量、本站本方案装卸净变化、其他方案及 RIDE 净变化，完成率取 0 至 1。
