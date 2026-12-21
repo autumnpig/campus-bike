@@ -69,21 +69,36 @@ export class ApiError extends Error {
 
 /**
  * 写请求 5 秒未返回。
- * requestId 为客户端生成的关联编号；请先 GET /operations/{requestId} 核实，
- * 禁止自动重发同一写入。
+ * - 若响应头已到达并携带服务端 X-Request-Id，则可直接查询 GET /api/v1/operations/{requestId} 核实。
+ * - 若响应头尚未到达，不编造假的 requestId；携带 idempotencyKey 时引导按原幂等键或审计日志核实，禁止用新键重发。
  */
 export class ApiTimeoutError extends Error {
   constructor(
     readonly method: HttpMethod,
     readonly path: string,
-    readonly requestId: string,
-    readonly timeoutMs = WRITE_TIMEOUT_MS,
+    readonly options: {
+      readonly requestId?: string | null;
+      readonly idempotencyKey?: string;
+      readonly timeoutMs?: number;
+    } = {},
   ) {
-    super(
-      `写请求超过 ${timeoutMs / 1000} 秒未返回，结果待核实：请先查询 GET ${API_PREFIX}/operations/${requestId}，禁止自动重发。`,
-    );
+    const timeoutMs = options.timeoutMs ?? WRITE_TIMEOUT_MS;
+    const seconds = timeoutMs / 1000;
+    const detail = options.requestId
+      ? `请先查询 GET ${API_PREFIX}/operations/${options.requestId} 核实结果，禁止自动重发。`
+      : options.idempotencyKey
+        ? `请使用原 Idempotency-Key（${options.idempotencyKey}）重发或查看审计日志核实，禁止更换新键重复提交。`
+        : "请先查看审计日志核实原操作状态，禁止自动重发。";
+    super(`写请求超过 ${seconds} 秒未返回，结果待核实：${detail}`);
     this.name = "ApiTimeoutError";
+    this.requestId = options.requestId ?? null;
+    this.idempotencyKey = options.idempotencyKey;
+    this.timeoutMs = timeoutMs;
   }
+
+  readonly requestId: string | null;
+  readonly idempotencyKey: string | undefined;
+  readonly timeoutMs: number;
 }
 
 let sessionExpiredHandler: (() => void) | null = null;
@@ -99,14 +114,6 @@ function notifySessionExpired() {
 
 function isAuthPath(path: string) {
   return path.startsWith("/auth/");
-}
-
-function createRequestId(): string {
-  const cryptoApi = globalThis.crypto;
-  if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
-    return cryptoApi.randomUUID();
-  }
-  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** 将版本号转换为 If-Match 要求的带双引号形式。 */
@@ -206,17 +213,27 @@ async function send<T>(
     return parseEnvelope<T>(await responsePromise, path);
   }
 
-  const requestId = createRequestId();
+  let serverRequestId: string | null = null;
+  const completedPromise = responsePromise.then((response) => {
+    serverRequestId = response.headers.get("X-Request-Id");
+    return parseEnvelope<T>(response, path);
+  });
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new ApiTimeoutError(method, path, requestId));
+      reject(
+        new ApiTimeoutError(method, path, {
+          requestId: serverRequestId,
+          idempotencyKey: options.idempotencyKey,
+          timeoutMs: WRITE_TIMEOUT_MS,
+        }),
+      );
     }, WRITE_TIMEOUT_MS);
   });
 
   try {
-    const response = await Promise.race([responsePromise, timeoutPromise]);
-    return await parseEnvelope<T>(response, path);
+    return await Promise.race([completedPromise, timeoutPromise]);
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -277,11 +294,15 @@ function normalizeRound(roundId: GuardRoundId): string | null {
 
 /**
  * 创建“最新请求胜出”的守卫。
- * 同一守卫内先发后至的响应、或轮次切换后返回的响应都会被丢弃。
+ * 同一守卫内先发后至的响应、或轮次切换/重置后返回的响应（含失败）都会被彻底丢弃，
+ * 已过期令牌永不重新生效。
  */
 export function createLatestGuard(): LatestGuard {
   let sequence = 0;
   let roundId: string | null = null;
+
+  const isCurrent = (token: LatestGuardToken) =>
+    token.sequence === sequence && token.roundId === roundId;
 
   return {
     begin(currentRound) {
@@ -292,19 +313,23 @@ export function createLatestGuard(): LatestGuard {
       return { sequence, roundId };
     },
     setRound(nextRound) {
+      sequence += 1;
       roundId = normalizeRound(nextRound);
     },
-    isCurrent(token) {
-      return token.sequence === sequence && token.roundId === roundId;
-    },
+    isCurrent,
     async guard(token, pending) {
-      const value = await pending;
-      return token.sequence === sequence && token.roundId === roundId
-        ? value
-        : undefined;
+      try {
+        const value = await pending;
+        return isCurrent(token) ? value : undefined;
+      } catch (error) {
+        if (!isCurrent(token)) {
+          return undefined;
+        }
+        throw error;
+      }
     },
     reset() {
-      sequence = 0;
+      sequence += 1;
       roundId = null;
     },
   };

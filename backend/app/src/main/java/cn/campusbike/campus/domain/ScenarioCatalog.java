@@ -6,11 +6,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 
 /**
@@ -143,7 +146,8 @@ public record ScenarioCatalog(
     validateBuildings(stationIndex, nodeCodes);
     Set<String> depotCodes = validateDepots(junctionCodes, nodeCodes);
     validateTrucks(areaCodes, depotCodes);
-    validateEdges(nodeCodes);
+    Map<String, int[]> coordinates = collectCoordinates();
+    validateEdges(nodeCodes, coordinates, stationIndex);
     validateEvents(stationIndex);
     validateRideProfiles();
   }
@@ -282,8 +286,30 @@ public record ScenarioCatalog(
     }
   }
 
-  private void validateEdges(Set<String> nodeCodes) {
+  private Map<String, int[]> collectCoordinates() {
+    Map<String, int[]> coordinates = new HashMap<>();
+    for (Junction junction : junctions) {
+      coordinates.put(junction.code(), new int[] {junction.x(), junction.y()});
+    }
+    for (Station station : stations) {
+      coordinates.put(station.code(), new int[] {station.x(), station.y()});
+    }
+    for (Building building : buildings) {
+      coordinates.put(building.code(), new int[] {building.x(), building.y()});
+    }
+    for (Depot depot : depots) {
+      coordinates.put(depot.code(), new int[] {depot.x(), depot.y()});
+    }
+    return coordinates;
+  }
+
+  private void validateEdges(
+      Set<String> nodeCodes, Map<String, int[]> coordinates, Map<String, Station> stationIndex) {
+    if (edges.isEmpty()) {
+      throw invalid("路网边列表不能为空");
+    }
     Map<String, Edge> directed = new LinkedHashMap<>();
+    Map<String, List<String>> adjacency = new HashMap<>();
     for (Edge edge : edges) {
       requireText(edge.from(), "edges[].from");
       requireText(edge.to(), "edges[].to");
@@ -300,12 +326,27 @@ public record ScenarioCatalog(
       if (edge.lengthM() <= 0) {
         throw invalid("边长必须为正整数: " + edge.from() + "->" + edge.to());
       }
+      int[] fromCoord = coordinates.get(edge.from());
+      int[] toCoord = coordinates.get(edge.to());
+      int expectedLength =
+          (int) Math.round(Math.hypot(fromCoord[0] - toCoord[0], fromCoord[1] - toCoord[1]));
+      if (edge.lengthM() != expectedLength) {
+        throw invalid(
+            "边长与两点欧氏距离四舍五入值不符: "
+                + edge.from()
+                + "->"
+                + edge.to()
+                + " 期望 "
+                + expectedLength
+                + "，实际 "
+                + edge.lengthM());
+      }
       String key = edgeKey(edge.from(), edge.to());
       if (directed.putIfAbsent(key, edge) != null) {
         throw invalid("有向边重复: " + edge.from() + "->" + edge.to());
       }
+      adjacency.computeIfAbsent(edge.from(), ignored -> new ArrayList<>()).add(edge.to());
     }
-    Set<String> connectedNodes = new HashSet<>();
     for (Edge edge : edges) {
       Edge reverse = directed.get(edgeKey(edge.to(), edge.from()));
       if (reverse == null) {
@@ -314,17 +355,45 @@ public record ScenarioCatalog(
       if (reverse.lengthM() != edge.lengthM()) {
         throw invalid("正反边长不一致: " + edge.from() + "<->" + edge.to());
       }
-      connectedNodes.add(edge.from());
-      connectedNodes.add(edge.to());
     }
-    Set<String> isolated = new HashSet<>(nodeCodes);
-    isolated.removeAll(connectedNodes);
-    if (!isolated.isEmpty()) {
-      throw invalid("存在未接入任何道路的节点: " + new ArrayList<>(isolated));
+    for (Building building : buildings) {
+      Station station = stationIndex.get(building.stationCode());
+      if (!directed.containsKey(edgeKey(station.code(), building.code()))) {
+        throw invalid("缺少站点与建筑接入边: " + station.code() + "<->" + building.code());
+      }
+      if (!directed.containsKey(edgeKey(building.code(), station.junctionCode()))) {
+        throw invalid("缺少建筑与路口接入边: " + building.code() + "<->" + station.junctionCode());
+      }
+    }
+    for (Depot depot : depots) {
+      if (!directed.containsKey(edgeKey(depot.code(), depot.junctionCode()))) {
+        throw invalid("缺少车库与路口接入边: " + depot.code() + "<->" + depot.junctionCode());
+      }
+    }
+    String startNode = nodeCodes.iterator().next();
+    Set<String> visited = new HashSet<>();
+    Queue<String> queue = new ArrayDeque<>();
+    visited.add(startNode);
+    queue.add(startNode);
+    while (!queue.isEmpty()) {
+      String current = queue.poll();
+      for (String neighbor : adjacency.getOrDefault(current, List.of())) {
+        if (visited.add(neighbor)) {
+          queue.add(neighbor);
+        }
+      }
+    }
+    if (visited.size() != nodeCodes.size()) {
+      Set<String> unreachable = new HashSet<>(nodeCodes);
+      unreachable.removeAll(visited);
+      throw invalid("路网不连通，无法到达节点: " + new ArrayList<>(unreachable));
     }
   }
 
   private void validateEvents(Map<String, Station> stationIndex) {
+    if (events.isEmpty()) {
+      throw invalid("作息事件列表不能为空");
+    }
     Set<String> eventCodes = new HashSet<>();
     for (CampusEvent event : events) {
       requireText(event.code(), "events[].code");
@@ -388,6 +457,9 @@ public record ScenarioCatalog(
   }
 
   private void validateRideProfiles() {
+    if (rideProfiles.isEmpty()) {
+      throw invalid("骑行时段配置不能为空");
+    }
     Set<Integer> indexes = new HashSet<>();
     for (RideProfile profile : rideProfiles) {
       if (profile.index() < 0) {

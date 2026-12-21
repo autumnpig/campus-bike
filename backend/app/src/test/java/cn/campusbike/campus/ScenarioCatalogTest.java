@@ -279,6 +279,63 @@ class ScenarioCatalogTest {
         ScenarioCatalog.ScenarioValidationException.class, () -> ScenarioCatalog.parse(tampered));
   }
 
+  @Test
+  void rejectsMissingRideProfiles() throws JsonProcessingException {
+    String tampered = tamper(root -> root.remove("rideProfiles"));
+    ScenarioCatalog.ScenarioValidationException exception =
+        assertThrows(
+            ScenarioCatalog.ScenarioValidationException.class,
+            () -> ScenarioCatalog.parse(tampered));
+    assertTrue(exception.getMessage().contains("骑行时段"), exception.getMessage());
+  }
+
+  @Test
+  void rejectsEdgeLengthMismatchEvenWhenBothDirectionsMatch() throws JsonProcessingException {
+    String tampered =
+        tamper(
+            root -> {
+              @SuppressWarnings("unchecked")
+              List<Map<String, Object>> edges = (List<Map<String, Object>>) root.get("edges");
+              for (Map<String, Object> edge : edges) {
+                String from = String.valueOf(edge.get("from"));
+                String to = String.valueOf(edge.get("to"));
+                if (("J01".equals(from) && "J04".equals(to))
+                    || ("J04".equals(from) && "J01".equals(to))) {
+                  edge.put("lengthM", 1);
+                }
+              }
+            });
+    ScenarioCatalog.ScenarioValidationException exception =
+        assertThrows(
+            ScenarioCatalog.ScenarioValidationException.class,
+            () -> ScenarioCatalog.parse(tampered));
+    assertTrue(exception.getMessage().contains("欧氏距离"), exception.getMessage());
+  }
+
+  @Test
+  void rejectsDisconnectedRoadNetwork() throws JsonProcessingException {
+    String tampered =
+        tamper(
+            root -> {
+              @SuppressWarnings("unchecked")
+              List<Map<String, Object>> edges = (List<Map<String, Object>>) root.get("edges");
+              edges.removeIf(
+                  edge -> {
+                    String from = String.valueOf(edge.get("from"));
+                    String to = String.valueOf(edge.get("to"));
+                    return ("J05".equals(from) && "J06".equals(to))
+                        || ("J06".equals(from) && "J05".equals(to))
+                        || ("J02".equals(from) && "J05".equals(to))
+                        || ("J05".equals(from) && "J02".equals(to));
+                  });
+            });
+    ScenarioCatalog.ScenarioValidationException exception =
+        assertThrows(
+            ScenarioCatalog.ScenarioValidationException.class,
+            () -> ScenarioCatalog.parse(tampered));
+    assertTrue(exception.getMessage().contains("不连通"), exception.getMessage());
+  }
+
   private static void assertSequence(String sequence, int index, String field) {
     assertEquals(10, sequence.length(), "骑行时段 " + index + " 的" + field + "长度必须为 10");
     for (char digit : sequence.toCharArray()) {

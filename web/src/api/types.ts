@@ -497,9 +497,9 @@ export interface BatchSummary {
   dueAt: DateTime;
   state: BatchState;
   retryCount: number;
-  retryAt: DateTime | null;
+  retryAt?: DateTime | null;
   resultCode: ResultCode;
-  finishAt: DateTime | null;
+  finishAt?: DateTime | null;
 }
 
 export interface BatchDetail extends BatchSummary {
@@ -522,7 +522,7 @@ export interface PlanSummary {
   claimed: number;
   delivered: number;
   simAt: DateTime;
-  finishAt: DateTime | null;
+  finishAt?: DateTime | null;
   cancelRequested: boolean;
   resultCode: ResultCode;
   createdAt: DateTime;
@@ -550,9 +550,9 @@ export interface TripDetail {
   pickupName?: string;
   state: TripState;
   quantity: number;
-  departAt: DateTime | null;
+  departAt?: DateTime | null;
   eta: DateTime;
-  finishAt: DateTime | null;
+  finishAt?: DateTime | null;
   distanceM: number;
   traveledM: number;
   allocations: TripAllocationSummary[];

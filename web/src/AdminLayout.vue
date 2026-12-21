@@ -33,6 +33,7 @@ const activePage = computed(
           {{ page.name }}
         </a>
       </nav>
+      <SimulationBar />
       <div class="account">
         <span>{{ username }}</span>
         <button type="button" :disabled="busy" @click="$emit('logout')">
@@ -40,7 +41,6 @@ const activePage = computed(
         </button>
       </div>
     </div>
-    <SimulationBar />
   </header>
 
   <main class="admin-page">
@@ -69,8 +69,8 @@ const activePage = computed(
 .navigation-row {
   display: flex;
   align-items: center;
-  gap: var(--space-6);
-  min-height: 56px;
+  gap: var(--space-4);
+  height: 56px;
   padding: 0 var(--gutter);
 }
 
@@ -118,12 +118,15 @@ nav a[aria-current="page"] {
   }
 
   .navigation-row {
-    min-height: 64px;
+    gap: var(--space-6);
+    height: 64px;
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1024px) {
   .navigation-row {
+    height: auto;
+    min-height: 56px;
     flex-wrap: wrap;
     gap: var(--space-2);
     padding: var(--space-2) var(--gutter);

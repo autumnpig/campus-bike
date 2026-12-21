@@ -105,7 +105,7 @@ describe("HTTP 客户端", () => {
     expect(onExpired).not.toHaveBeenCalled();
   });
 
-  it("写请求超过 5 秒未返回时抛出待核实错误且不自动重发", async () => {
+  it("写请求响应头超时 5 秒未返回时不编造假 requestId，提示按原幂等键核实且不自动重发", async () => {
     vi.useFakeTimers();
     const calls = mockFetch((call) => {
       if (call.url.endsWith("/auth/csrf")) {
@@ -126,11 +126,48 @@ describe("HTTP 客户端", () => {
     await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
     await assertion;
 
-    const error = (await pending.catch((reason: unknown) => reason)) as Error;
+    const error = (await pending.catch(
+      (reason: unknown) => reason,
+    )) as ApiTimeoutError;
     expect(error).toBeInstanceOf(ApiTimeoutError);
-    expect(error.message).toContain("/operations/");
-    expect(error.message).toContain("禁止自动重发");
+    expect(error.requestId).toBeNull();
+    expect(error.idempotencyKey).toBe("idem-timeout");
+    expect(error.message).toContain("idem-timeout");
+    expect(error.message).not.toContain("/operations/");
     expect(calls.filter((call) => call.url.endsWith("/tasks"))).toHaveLength(1);
+  });
+
+  it("响应头已返回但正文读取超过 5 秒时携带真实 X-Request-Id 报告超时", async () => {
+    vi.useFakeTimers();
+    mockFetch((call) => {
+      if (call.url.endsWith("/auth/csrf")) {
+        return jsonResponse(
+          envelope({ header: "X-CSRF-TOKEN", token: "csrf-token" }),
+        );
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "X-Request-Id": "srv-req-123" }),
+        json: () => new Promise(() => {}),
+      } as unknown as Response;
+    });
+
+    const pending = post("/tasks", {
+      body: { stationId: "1" },
+      idempotencyKey: "idem-slow-body",
+    });
+    const assertion = expect(pending).rejects.toBeInstanceOf(ApiTimeoutError);
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+    await assertion;
+
+    const error = (await pending.catch(
+      (reason: unknown) => reason,
+    )) as ApiTimeoutError;
+    expect(error.requestId).toBe("srv-req-123");
+    expect(error.message).toContain("/api/v1/operations/srv-req-123");
   });
 });
 
@@ -146,20 +183,26 @@ describe("请求序号与轮次守卫", () => {
     expect(await guard.guard(second, Promise.resolve("新响应"))).toBe("新响应");
   });
 
-  it("轮次切换后丢弃旧轮次响应", async () => {
+  it("轮次切回或 reset 后已过期令牌永不重新生效，且过期失败静默丢弃", async () => {
     const guard = createLatestGuard();
     const roundOne = guard.begin("1");
 
     guard.setRound("2");
+    guard.setRound("1");
     expect(guard.isCurrent(roundOne)).toBe(false);
     expect(
-      await guard.guard(roundOne, Promise.resolve("轮次 1 响应")),
+      await guard.guard(roundOne, Promise.resolve("旧轮次响应")),
+    ).toBeUndefined();
+    expect(
+      await guard.guard(roundOne, Promise.reject(new Error("过期失败"))),
     ).toBeUndefined();
 
-    const roundTwo = guard.begin();
-    expect(roundTwo.roundId).toBe("2");
-    expect(await guard.guard(roundTwo, Promise.resolve("轮次 2 响应"))).toBe(
-      "轮次 2 响应",
-    );
+    guard.reset();
+    const afterReset = guard.begin("1");
+    expect(guard.isCurrent(roundOne)).toBe(false);
+    expect(guard.isCurrent(afterReset)).toBe(true);
+    await expect(
+      guard.guard(afterReset, Promise.reject(new Error("当前失败"))),
+    ).rejects.toThrow("当前失败");
   });
 });

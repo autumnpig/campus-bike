@@ -25,17 +25,20 @@ const runtime = [
 <style scoped>
 .runtime {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-6);
+  align-items: center;
+  gap: var(--space-4);
   margin: 0;
-  padding: var(--space-2) 20px;
-  border-top: 1px solid var(--color-divider);
-  background: var(--color-surface);
+  padding: 0 var(--space-3);
+  border-left: 1px solid var(--color-divider);
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-caption);
+  white-space: nowrap;
 }
 
 .runtime div {
   display: flex;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1);
 }
 
 dt {
@@ -46,10 +49,14 @@ dd {
   margin: 0;
 }
 
-@media (min-width: 1600px) {
+@media (max-width: 1024px) {
   .runtime {
-    gap: var(--space-1) var(--space-6);
-    padding: var(--space-2) 32px;
+    order: 2;
+    width: 100%;
+    flex-wrap: wrap;
+    border-left: 0;
+    border-top: 1px solid var(--color-divider);
+    padding: var(--space-2) 0 0;
   }
 }
 </style>
