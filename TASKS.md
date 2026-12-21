@@ -148,13 +148,13 @@
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
   - **验收标准**：接口测试通过 OpenAPI 校验与 `PRE-05`（冲突返回 `409/2004`、超容目标 `400/1001`）、`SAFE-01`（容量 31 拒绝）、禁止停用最后一辆可用车或非空闲车。
 
-- [ ] T-22 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-15, T-16, T-19
+- [x] T-22 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-15, T-16, T-19
   - **目标描述**：实现实时上报、主动巡检、自动/手动总开关与仿真控制 REST 接口（`POST /reports`、`POST /inspections`、`GET/PATCH /dispatch-mode`、`GET/PATCH /simulation*`、`POST /simulation/start|pause|stop|step`、`GET/POST /simulation/rounds`）
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/api/IntakeController.java`, `backend/app/src/main/java/cn/campusbike/dispatch/api/DispatchModeController.java`, `backend/app/src/main/java/cn/campusbike/simulation/api/SimulationController.java` 及接口集成测试
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
   - **验收标准**：接口测试通过 OpenAPI 校验与 `RT-04`、`RT-06`、`SAFE-02`、`SAFE-03`、`SIM-01`、`SIM-03`、`SIM-04`、`SIM-08`、`AUTH-03`。
 
-- [ ] T-23 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-16, T-18, T-19
+- [x] T-23 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-16, T-18, T-19
   - **目标描述**：实现统一任务池、方案执行进度、预调度补跑、失败批次重试与撤销追踪 REST 接口（`GET/POST /tasks`、`POST /tasks/{id}/cancel`、`GET /plans*`、`POST /plans/pre-dispatch`、`POST /plans/{id}/revoke`、`GET/POST /batches*`、`GET /reversals/{requestKey}`）
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/api/TaskController.java`, `backend/app/src/main/java/cn/campusbike/dispatch/api/PlanController.java`, `backend/app/src/main/java/cn/campusbike/dispatch/api/BatchController.java`, `backend/app/src/main/java/cn/campusbike/dispatch/api/ReversalController.java` 及接口集成测试
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
