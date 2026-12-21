@@ -429,7 +429,30 @@ class CampusSimulationInventoryPersistenceIT {
 
     inventoryMovementMapper.insert(
         movement(runId, "RIDE:" + TAG, "RIDE", 3L, null, stationA, stationB, null, 4, "{}"));
-    long batchId = 424242L;
+    jdbc.update(
+        "INSERT INTO dispatch_plan (run_id, execution_key, cycle_no, mode_epoch, source, claimed,"
+            + " sim_at, snapshot) VALUES (?, ?, 1, 0, 'PATROL', 2, ?, '{}')",
+        runId,
+        "exec-" + TAG,
+        SIM_AT);
+    long planId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+    jdbc.update(
+        "INSERT INTO dispatch_trip (plan_id, trip_no, truck_id, active_truck_id, pickup_id,"
+            + " state, quantity, eta, distance_m, route) VALUES (?, 1, ?, ?, ?, 'DEPARTED', 2, ?,"
+            + " 500, '{}')",
+        planId,
+        truckId,
+        truckId,
+        stationA,
+        SIM_AT.plusMinutes(5));
+    long tripId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+    jdbc.update(
+        "INSERT INTO execution_batch (trip_id, stage, stop_no, station_id, quantity, due_at)"
+            + " VALUES (?, 'LOAD', 0, ?, 2, ?)",
+        tripId,
+        stationA,
+        SIM_AT);
+    long batchId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
     inventoryMovementMapper.insert(
         movement(runId, "LOAD:" + TAG, "LOAD", null, batchId, stationA, null, truckId, 2, "{}"));
 
