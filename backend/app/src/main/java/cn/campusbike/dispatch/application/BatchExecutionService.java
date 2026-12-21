@@ -511,7 +511,7 @@ public class BatchExecutionService {
 
     List<TripAllocationEntity> stopAllocations =
         allocations.findByTripId(trip.id()).stream()
-            .filter(a -> a.stopNo() == batch.stopNo())
+            .filter(a -> a.stopNo() == batch.stopNo() && a.activeTaskId() != null)
             .sorted(Comparator.comparingLong(TripAllocationEntity::taskId))
             .toList();
     for (TripAllocationEntity allocation : stopAllocations) {

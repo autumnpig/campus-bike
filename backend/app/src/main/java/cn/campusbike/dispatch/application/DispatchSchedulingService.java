@@ -36,6 +36,8 @@ import cn.campusbike.inventory.persistence.DispatchTruckEntity;
 import cn.campusbike.inventory.persistence.DispatchTruckMapper;
 import cn.campusbike.inventory.persistence.StationInventoryEntity;
 import cn.campusbike.inventory.persistence.StationInventoryMapper;
+import cn.campusbike.planner.graph.DistanceMatrix;
+import cn.campusbike.planner.graph.ShortestPath;
 import cn.campusbike.planner.schedule.DispatchPlan;
 import cn.campusbike.planner.schedule.DispatchPlanner;
 import cn.campusbike.planner.schedule.DispatchTask;
@@ -336,19 +338,28 @@ public class DispatchSchedulingService {
             .collect(toMap(view -> view.station().id(), Function.identity()));
     Map<Long, DispatchTaskEntity> eligible = new HashMap<>();
     var candidates = new ArrayList<DispatchTask>();
+    var compensationTasks = new ArrayList<DispatchTaskEntity>();
     for (var task : snapshot.waiting()) {
       var station = stationViews.get(task.stationId());
       if (station == null
           || task.cancelRequested()
           || task.truckId() != null
           || task.claimedPending() != 0
-          || remaining(task) <= 0
-          || task.pickupId() != null
-          || !currentDemand(task, station)) {
+          || remaining(task) <= 0) {
         continue;
       }
       boolean manual = authorized(snapshot, task);
       if (!manual && !"AUTO".equals(snapshot.run().mode())) {
+        continue;
+      }
+      if ("COMPENSATE".equals(task.taskType())) {
+        if (task.pickupId() != null && stationViews.containsKey(task.pickupId())) {
+          eligible.put(task.id(), task);
+          compensationTasks.add(task);
+        }
+        continue;
+      }
+      if (task.pickupId() != null || !currentDemand(task, station)) {
         continue;
       }
       eligible.put(task.id(), task);
@@ -382,12 +393,13 @@ public class DispatchSchedulingService {
         availableGap.put(candidate.destinationStationCode(), gap - quantity);
       }
     }
+    DistanceMatrix distances = roads.distances(snapshot.run().sceneVersion());
     var plan =
         planner.plan(
             new PlanningRequest(
                 cycle.simAt().toInstant(UTC),
                 snapshot.stations().values().stream().map(StationView::plannerInput).toList(),
-                roads.distances(snapshot.run().sceneVersion()),
+                distances,
                 planningTasks,
                 snapshot.trucks().values().stream()
                     .map(
@@ -401,22 +413,198 @@ public class DispatchSchedulingService {
                     .toList(),
                 MAX_CYCLE_BIKES,
                 TRAVEL));
-    var prepared = plan.claimableTrips().stream().map(trip -> prepare(snapshot, trip)).toList();
+    var prepared =
+        new ArrayList<>(
+            plan.claimableTrips().stream().map(trip -> prepare(snapshot, trip)).toList());
     var unmetReasons = new LinkedHashMap<Long, Integer>();
     for (var outcome : plan.taskOutcomes()) {
       if (outcome.reason() != null) {
         unmetReasons.put(Long.parseLong(outcome.taskId()), outcome.reason().code());
       }
     }
+    if (!compensationTasks.isEmpty()) {
+      planCompensationTrips(
+          cycle, snapshot, stationViews, distances, compensationTasks, prepared, unmetReasons);
+    }
     int code =
         unmetReasons.values().stream().findFirst().orElse(ErrorCode.INSUFFICIENT_CAPACITY.code());
     if (prepared.isEmpty()
         && planningTasks.isEmpty()
+        && compensationTasks.isEmpty()
         && snapshot.waiting().stream()
             .anyMatch(task -> task.deadline() != null && !task.deadline().isAfter(cycle.simAt()))) {
       code = ErrorCode.INSUFFICIENT_TIME.code();
     }
-    return new Proposal(prepared, eligible, Map.copyOf(unmetReasons), code);
+    return new Proposal(List.copyOf(prepared), eligible, Map.copyOf(unmetReasons), code);
+  }
+
+  private void planCompensationTrips(
+      Cycle cycle,
+      Snapshot snapshot,
+      Map<Long, StationView> stationViews,
+      DistanceMatrix distances,
+      List<DispatchTaskEntity> compensationTasks,
+      List<PreparedTrip> prepared,
+      Map<Long, Integer> unmetReasons) {
+    Instant simNow = cycle.simAt().toInstant(UTC);
+    int remainingQuota =
+        MAX_CYCLE_BIKES - prepared.stream().mapToInt(item -> item.trip().quantity()).sum();
+    Map<String, DispatchTruckEntity> availableTrucks = new TreeMap<>(snapshot.trucks());
+    Map<Long, Integer> physicalAvailable = new HashMap<>();
+    Map<Long, Integer> freeSlots = new HashMap<>();
+    for (StationView view : stationViews.values()) {
+      physicalAvailable.put(
+          view.station().id(), Math.max(0, view.stock().onHand() - view.stock().reservedOut()));
+      freeSlots.put(
+          view.station().id(),
+          Math.max(
+              0, view.station().capacity() - view.stock().onHand() - view.stock().reservedIn()));
+    }
+    for (PreparedTrip existing : prepared) {
+      availableTrucks.remove(existing.truck().code());
+      long pickupId = existing.pickup().station().id();
+      physicalAvailable.computeIfPresent(
+          pickupId, (k, v) -> Math.max(0, v - existing.trip().quantity()));
+      for (StopView stop : existing.stops()) {
+        long destId = stop.station().station().id();
+        freeSlots.computeIfPresent(destId, (k, v) -> Math.max(0, v - stop.quantity()));
+      }
+    }
+
+    for (DispatchTaskEntity task : compensationTasks) {
+      StationView pickup = stationViews.get(task.pickupId());
+      StationView dest = stationViews.get(task.stationId());
+      if (pickup == null || dest == null || pickup.station().id() == dest.station().id()) {
+        unmetReasons.put(task.id(), ErrorCode.INVALID_ARGUMENT.code());
+        continue;
+      }
+      if (remainingQuota <= 0) {
+        unmetReasons.put(task.id(), ErrorCode.QUOTA_EXHAUSTED.code());
+        continue;
+      }
+      int supply = physicalAvailable.getOrDefault(pickup.station().id(), 0);
+      int slots = freeSlots.getOrDefault(dest.station().id(), 0);
+      int maxQty = Math.min(remaining(task), Math.min(remainingQuota, Math.min(supply, slots)));
+      if (maxQty <= 0) {
+        unmetReasons.put(task.id(), ErrorCode.INSUFFICIENT_CAPACITY.code());
+        continue;
+      }
+      ShortestPath loadedPath =
+          distances.path(pickup.station().nodeCode(), dest.station().nodeCode()).orElse(null);
+      if (loadedPath == null) {
+        unmetReasons.put(task.id(), ErrorCode.ROUTE_UNAVAILABLE.code());
+        continue;
+      }
+      if (availableTrucks.isEmpty()) {
+        unmetReasons.put(task.id(), ErrorCode.INSUFFICIENT_CAPACITY.code());
+        continue;
+      }
+
+      Instant deadline = task.deadline() == null ? null : task.deadline().toInstant(UTC);
+      CompensationCandidate best = null;
+      boolean sawTimeFailure = false;
+      boolean sawRouteFailure = false;
+      for (DispatchTruckEntity truck : availableTrucks.values()) {
+        ShortestPath deadheadPath =
+            distances.path(truck.nodeCode(), pickup.station().nodeCode()).orElse(null);
+        if (deadheadPath == null) {
+          sawRouteFailure = true;
+          continue;
+        }
+        int candidateQty = Math.min(maxQty, truck.capacity());
+        Instant truckReady = truck.availableAt().toInstant(UTC);
+        TravelTimeCalculator.Fit fit =
+            TRAVEL.fit(
+                simNow,
+                truckReady,
+                distances,
+                truck.nodeCode(),
+                pickup.station().nodeCode(),
+                dest.station().nodeCode(),
+                candidateQty,
+                deadline);
+        if (fit.quantity() <= 0) {
+          sawTimeFailure = true;
+          continue;
+        }
+        Instant departAt = simNow.isAfter(truckReady) ? simNow : truckReady;
+        Instant pickupArriveAt =
+            departAt.plusSeconds(TRAVEL.drivingSeconds(deadheadPath.distanceM()));
+        Instant loadFinishAt =
+            pickupArriveAt.plusSeconds((long) TRAVEL.loadSecondsPerBike() * fit.quantity());
+        Instant unloadArriveAt =
+            loadFinishAt.plusSeconds(TRAVEL.drivingSeconds(loadedPath.distanceM()));
+        long totalDistanceM = deadheadPath.distanceM() + loadedPath.distanceM();
+        boolean sameArea = Objects.equals(truck.area(), dest.station().area());
+        CompensationCandidate candidate =
+            new CompensationCandidate(
+                truck,
+                deadheadPath,
+                loadedPath,
+                fit.quantity(),
+                departAt,
+                unloadArriveAt,
+                fit.finishAt(),
+                totalDistanceM,
+                sameArea);
+        if (best == null || compareCompensationCandidate(candidate, best) < 0) {
+          best = candidate;
+        }
+      }
+
+      if (best == null) {
+        int reasonCode =
+            sawTimeFailure
+                ? ErrorCode.INSUFFICIENT_TIME.code()
+                : sawRouteFailure
+                    ? ErrorCode.ROUTE_UNAVAILABLE.code()
+                    : ErrorCode.INSUFFICIENT_CAPACITY.code();
+        unmetReasons.put(task.id(), reasonCode);
+        continue;
+      }
+
+      boolean manual = authorized(snapshot, task);
+      DispatchPlan.Trip trip =
+          new DispatchPlan.Trip(
+              best.truck().code(),
+              pickup.station().code(),
+              (manual ? "MANUAL:" : "AUTO:") + cycle.modeEpoch(),
+              best.departAt(),
+              best.deadheadPath(),
+              best.loadedPath(),
+              List.of(
+                  new DispatchPlan.Stop(
+                      taskKey(task.id()),
+                      dest.station().code(),
+                      best.quantity(),
+                      best.unloadArriveAt(),
+                      best.finishAt())));
+      prepared.add(prepare(snapshot, trip));
+      availableTrucks.remove(best.truck().code());
+      remainingQuota -= best.quantity();
+      physicalAvailable.put(
+          pickup.station().id(),
+          Math.max(0, physicalAvailable.get(pickup.station().id()) - best.quantity()));
+      freeSlots.put(
+          dest.station().id(), Math.max(0, freeSlots.get(dest.station().id()) - best.quantity()));
+    }
+  }
+
+  private static int compareCompensationCandidate(
+      CompensationCandidate a, CompensationCandidate b) {
+    int cmp = a.finishAt().compareTo(b.finishAt());
+    if (cmp != 0) {
+      return cmp;
+    }
+    cmp = Long.compare(a.totalDistanceM(), b.totalDistanceM());
+    if (cmp != 0) {
+      return cmp;
+    }
+    cmp = Boolean.compare(!a.sameArea(), !b.sameArea());
+    if (cmp != 0) {
+      return cmp;
+    }
+    return a.truck().code().compareTo(b.truck().code());
   }
 
   private Result claim(Cycle cycle, Snapshot snapshot, Proposal proposal) {
@@ -484,13 +672,20 @@ public class DispatchSchedulingService {
     lockResources(run, touched, activeTrucks, activeTasks);
     long afterMovementId = reporting.findMaxMovementIdByRunId(run.id());
     var baseline = baseline(cycle, snapshot.run(), touched, activeTasks, afterMovementId);
+    boolean allCompensation =
+        !activeTasks.isEmpty()
+            && activeTasks.values().stream().allMatch(t -> "COMPENSATION".equals(t.source()));
     String source =
-        proposal.trips().stream().anyMatch(trip -> isManual(trip.trip()))
-            ? "MANUAL"
-            : proposal
-                .tasks()
-                .get(Long.parseLong(proposal.trips().getFirst().trip().stops().getFirst().taskId()))
-                .source();
+        allCompensation
+            ? "COMPENSATION"
+            : proposal.trips().stream().anyMatch(trip -> isManual(trip.trip()))
+                ? "MANUAL"
+                : proposal
+                    .tasks()
+                    .get(
+                        Long.parseLong(
+                            proposal.trips().getFirst().trip().stops().getFirst().taskId()))
+                    .source();
     long planId =
         plans.insert(
             new DispatchPlanEntity(
@@ -1190,6 +1385,17 @@ public class DispatchSchedulingService {
       Instant arriveAt,
       Instant finishAt,
       List<DispatchPlan.Stop> allocations) {}
+
+  private record CompensationCandidate(
+      DispatchTruckEntity truck,
+      ShortestPath deadheadPath,
+      ShortestPath loadedPath,
+      int quantity,
+      Instant departAt,
+      Instant unloadArriveAt,
+      Instant finishAt,
+      long totalDistanceM,
+      boolean sameArea) {}
 
   private static final class StaleClaim extends RuntimeException {}
 }
