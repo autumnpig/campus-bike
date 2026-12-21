@@ -120,7 +120,7 @@
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
   - **验收标准**：多线程真实 MySQL 8 并发测试通过 `QUE-03`、`QUE-05`（双车争抢同任务仅一笔活动分配）、`EXE-01`（规划期无活动写事务）、`SAFE-01`、`SAFE-09`、`NF-02`。
 
-- [ ] T-18 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-15, T-17
+- [x] T-18 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-15, T-17
   - **目标描述**：实现 `dispatch` 分阶段批次执行与恢复服务（`LOAD` 与每站 `UNLOAD` 分别短事务提交、方案状态机结算、真实时间退避重试与耗尽冻结故障车），并通过 `SimulationPhaseHook` 将事件/巡检/排程/运输/重试阶段装配接入时钟协调器
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/application/BatchExecutionService.java`, `backend/app/src/main/java/cn/campusbike/dispatch/application/BatchRetryService.java`, `backend/app/src/main/java/cn/campusbike/dispatch/application/DispatchClockHook.java` 及 `BatchExecutionIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`

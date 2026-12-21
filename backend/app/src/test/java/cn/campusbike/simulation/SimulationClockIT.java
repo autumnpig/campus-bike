@@ -86,6 +86,29 @@ class SimulationClockIT {
     for (long round : rounds) {
       jdbc.update("DELETE FROM operation_log WHERE run_id = ?", round);
       jdbc.update("DELETE FROM inventory_movement WHERE run_id = ?", round);
+      jdbc.update(
+          "DELETE FROM batch_failure WHERE batch_id IN ("
+              + "SELECT eb.id FROM execution_batch eb"
+              + " JOIN dispatch_trip tr ON tr.id = eb.trip_id"
+              + " JOIN dispatch_plan p ON p.id = tr.plan_id WHERE p.run_id = ?)",
+          round);
+      jdbc.update(
+          "DELETE FROM execution_batch WHERE trip_id IN ("
+              + "SELECT tr.id FROM dispatch_trip tr"
+              + " JOIN dispatch_plan p ON p.id = tr.plan_id WHERE p.run_id = ?)",
+          round);
+      jdbc.update("DELETE FROM reversal WHERE run_id = ?", round);
+      jdbc.update(
+          "DELETE FROM trip_allocation WHERE trip_id IN ("
+              + "SELECT tr.id FROM dispatch_trip tr"
+              + " JOIN dispatch_plan p ON p.id = tr.plan_id WHERE p.run_id = ?)",
+          round);
+      jdbc.update(
+          "DELETE FROM dispatch_trip WHERE plan_id IN ("
+              + "SELECT id FROM dispatch_plan WHERE run_id = ?)",
+          round);
+      jdbc.update("DELETE FROM dispatch_plan WHERE run_id = ?", round);
+      jdbc.update("DELETE FROM dispatch_task WHERE run_id = ?", round);
       jdbc.update("DELETE FROM station_inventory WHERE run_id = ?", round);
       jdbc.update("DELETE FROM dispatch_truck WHERE run_id = ?", round);
       jdbc.update("DELETE FROM simulation_run WHERE id = ?", round);
