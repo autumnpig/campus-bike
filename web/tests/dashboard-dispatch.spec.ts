@@ -66,34 +66,54 @@ async function rebuildToSevenTwentyNine(page: Page) {
   await expect(confirm).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /我已核对在途/ }).check();
   await expect(confirm).toBeEnabled();
-  const rebuildResponsePromise = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/api/v1/simulation/rounds" &&
-      response.status() === 201,
-  );
-  await confirm.click();
-  const rebuildJson = (await (await rebuildResponsePromise).json()) as {
-    data: { roundId: string };
+  const observedDashboardRounds: string[] = [];
+  const onResponse = async (response: {
+    request: () => { method: () => string };
+    url: () => string;
+    status: () => number;
+    json: () => Promise<unknown>;
+  }) => {
+    if (
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === "/api/v1/dashboard" &&
+      response.status() === 200
+    ) {
+      try {
+        const body = (await response.json()) as {
+          data?: { roundId?: string };
+        };
+        if (typeof body.data?.roundId === "string") {
+          observedDashboardRounds.push(body.data.roundId);
+        }
+      } catch {
+        // 忽略非 JSON 响应。
+      }
+    }
   };
-  const rebuiltRoundId = rebuildJson.data.roundId;
-  expect(rebuiltRoundId).not.toBe(previousRoundId);
-  await expect(dialog).toBeHidden();
-  await expect(runtimeValue(page, "轮次")).toHaveText(rebuiltRoundId);
-  await expect(runtimeValue(page, "仿真时刻")).toHaveText("07:29:00");
-  await expect
-    .poll(async () => {
-      const response = await page.evaluate(async () => {
-        const res = await fetch("/api/v1/dashboard", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        const body = (await res.json()) as { data: { roundId: string } };
-        return body.data.roundId;
-      });
-      return response;
-    })
-    .toBe(rebuiltRoundId);
+  page.on("response", onResponse);
+  try {
+    const rebuildResponsePromise = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === "/api/v1/simulation/rounds" &&
+        response.status() === 201,
+    );
+    await confirm.click();
+    const rebuildJson = (await (await rebuildResponsePromise).json()) as {
+      data: { roundId: string };
+    };
+    const rebuiltRoundId = rebuildJson.data.roundId;
+    expect(rebuiltRoundId).not.toBe(previousRoundId);
+    await expect(dialog).toBeHidden();
+    await expect(runtimeValue(page, "轮次")).toHaveText(rebuiltRoundId);
+    await expect(runtimeValue(page, "仿真时刻")).toHaveText("07:29:00");
+    // 等待首页自身发出的 GET /api/v1/dashboard 拿到与重建返回值完全一致的新轮次快照。
+    await expect
+      .poll(() => observedDashboardRounds.includes(rebuiltRoundId))
+      .toBe(true);
+  } finally {
+    page.off("response", onResponse);
+  }
 }
 
 async function stepOnce(page: Page) {

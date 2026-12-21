@@ -121,11 +121,12 @@ class FullAcceptanceIT {
             "SELECT id FROM admin_account WHERE username = 'admin' LIMIT 1", Long.class);
     SimulationRunEntity active = runs.findActive();
     if (active != null) {
-      previousActiveRunId = active.id();
-      previousActiveRunUpdatedAt =
+      Timestamp activeUpdatedAt =
           jdbc.queryForObject(
               "SELECT updated_at FROM simulation_run WHERE id = ?", Timestamp.class, active.id());
       jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", active.id());
+      previousActiveRunUpdatedAt = activeUpdatedAt;
+      previousActiveRunId = active.id();
     }
     if (stations.findByCode("S01") == null) {
       seededCampus = true;
@@ -175,7 +176,7 @@ class FullAcceptanceIT {
               } else if (campusSnapshot != null) {
                 restoreCampusSnapshot(campusSnapshot);
               }
-              if (previousActiveRunId != null) {
+              if (previousActiveRunId != null && previousActiveRunUpdatedAt != null) {
                 SimulationRunEntity previous = runs.findById(previousActiveRunId);
                 if (previous != null) {
                   jdbc.update(
