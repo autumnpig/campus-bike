@@ -62,6 +62,7 @@ set +a
 
 ```bash
 cd backend
+./mvnw -pl planner -am install
 ./mvnw -pl app spring-boot:run
 ```
 

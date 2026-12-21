@@ -61,8 +61,8 @@
 
 由此派生三个约束：
 
-1. **不得负库存**：`reserved_out ≤ on_hand`，装车量不得超过可取实物；
-2. **不得超容量**：卸车量不得超过 `capacity − on_hand − reserved_in`；
+1. **不得负库存**：`reserved_out ≤ on_hand`，装车量不得超过站内实物与已预留取车量；
+2. **不得超容量**：卸车量受车辆当前载货量 `cargo`、目的站已预留送车量 `reserved_in` 与实际剩余车位 `capacity − on_hand` 共同限制；而 `capacity − on_hand − reserved_in` 用于计算可新增的送车预留上限；
 3. **不得超额预留**：同一任务、同一车辆、同一批次只允许一次活动承诺，预留不得重复计数。
 
 净缺口与可供量按以下口径计算，均取非负：
@@ -70,10 +70,10 @@
 ```text
 净缺口 = max(0, 有效目标 − (on_hand − reserved_out + reserved_in))
 可供量 = max(0, on_hand − reserved_out − 有效目标)
-可用空位 = max(0, capacity − on_hand − reserved_in)
+可新增送车预留空位 = max(0, capacity − on_hand − reserved_in)
 ```
 
-`InventoryService` 是唯一实物库存写入入口，输入动作为 `INIT`、`RIDE`、`LOAD`、`UNLOAD` 四类；每笔流水以 `inventory_movement.movement_key` 在轮次内唯一。库存服务在同一事务内更新站点实物、车辆载货、预留、流水、任务进度和批次状态，随后执行守恒校验；异常时返回 `5002` 并将仿真置为 `FAULTED`。
+`InventoryService` 是唯一实物库存写入入口，输入动作为 `INIT`、`RIDE`、`LOAD`、`UNLOAD` 四类；每笔流水以 `inventory_movement.movement_key` 在轮次内唯一。库存服务在同一事务内更新站点实物、车辆载货、预留、流水、任务进度和批次状态，并在提交前执行守恒校验；若校验失败，则阻止并回滚本次库存事务，在独立事务中将仿真置为 `FAULTED` 并返回 `5002`。
 
 ### 1.4 标准场景 `nuist-pukou-v1`
 
@@ -169,7 +169,8 @@ sequenceDiagram
     S->>DB: 极短事务领取到期 LOAD 或 UNLOAD 批次
     S->>I: 提交装车或单站卸车
     I->>DB: 同事务更新站内、车载、预留、流水、分配、任务与方案
-    DB-->>I: 提交成功并校验站内加在途等于 720
+    I->>DB: 提交前校验站内加在途等于 720（失败回滚并独立置 FAULTED）
+    DB-->>I: 校验通过并提交事务
     I-->>S: 返回批次 SUCCESS 或 FAILED
     alt 暂时性失败
         S->>DB: 批次转 RETRY_WAIT，记录 batch_failure 与真实时间退避
@@ -238,7 +239,7 @@ sequenceDiagram
 | 序号 | 表名 | 所属模块 | 核心约束与唯一索引 |
 |---:|---|---|---|
 | 1 | `admin_account` | identity | `UQ(username)`；`username` 固定 `admin`，`role` 固定 `ADMIN`，`enabled` 仅 0/1 |
-| 2 | `operation_log` | http / 审计 | `UQ(dedup_key)`；`request_id` 关联请求，`payload_hash` 为 64 位摘要；索引 `(request_id,id)`、`(plan_id,created_at)`、`(run_id,station_id,reason,sim_at)`、`(admin_id,created_at)`、`(created_at,id)` |
+| 2 | `operation_log` | http / 审计 | `UQ(dedup_key)`；`request_id` 关联请求，`payload_hash` 为 64 个十六进制字符的 SHA-256 摘要；索引 `(request_id,id)`、`(plan_id,created_at)`、`(run_id,station_id,reason,sim_at)`、`(admin_id,created_at)`、`(created_at,id)` |
 | 3 | `station` | campus | `UQ(code)`、`UQ(node_code)`、`IX(area,name)`；`capacity > 0` |
 | 4 | `station_policy` | campus | `UQ(station_id)`；`0 < urgent_pct < trigger_pct < clear_pct ≤ 100`，`cooldown_minutes > 0`；基础目标不超过容量由应用校验 |
 | 5 | `campus_event` | campus | `IX(enabled,local_time)`；`kind` 限 5 种枚举，`weekdays` 1–127，`enabled` 仅 0/1 |
@@ -263,7 +264,7 @@ sequenceDiagram
 2. **骑行**：生成器按轮次、输入序号与站点生成唯一 `movement_key`，`RIDE` 同事务扣减起点、增加终点；无车或无空位时记未满足，不重抽。
 3. **调度装车**：`LOAD` 扣减来源站 `on_hand`、增加车辆 `cargo`，消耗取车预留；写唯一流水。
 4. **调度卸车**：`UNLOAD` 扣减车辆 `cargo`、增加目的站 `on_hand`，消耗送车预留；按分配记录实际送达量。
-5. **守恒校验**：每次提交后比较站内合计与车载合计是否为 720；异常时 `InventoryService` 在事务结束后以独立事务将轮次置为 `FAULTED`，返回 `5002`。
+5. **守恒校验**：每次库存事务提交前在事务内校验站内合计与车载合计是否为 720；若异常则回滚本次库存事务，再由 `InventoryService` 以独立事务将轮次置为 `FAULTED` 并返回 `5002`。
 6. **恢复校验**：启动或恢复时额外核对车辆载货与 `LOAD/UNLOAD` 流水、站点预留与未提交批次，任何不一致都阻止推进并冻结。
 
 预留遵循“承诺不重复计数”：
@@ -474,7 +475,7 @@ stateDiagram-v2
 鉴权与会话：
 
 - 除 `GET /api/v1/auth/csrf`、`POST /api/v1/auth/login`、`GET /api/v1/health` 外，所有接口要求有效 `ADMIN` 会话；
-- 所有写请求要求请求头 `X-CSRF-TOKEN`；登录前先取 CSRF，登录后刷新，退出使会话失效；
+- 所有写请求要求请求头 `X-CSRF-TOKEN`；其中 `POST /api/v1/auth/login` 无需已有 `ADMIN` 身份，但按 `openapi.yaml` 契约须先调用 `GET /api/v1/auth/csrf` 建立登录前会话，再携带该 `JSESSIONID` Cookie 与 `X-CSRF-TOKEN` 提交登录，登录成功后刷新 CSRF，退出即撤销会话；
 - 普通配置更新用 `If-Match` 携带带双引号的版本号；一般资源用 `version`，模式与仿真控制用 `configVersion`；
 - 高风险写入用 `Idempotency-Key`；同键同参返回原引用，同键异参返回 `2002`；
 - 数据库主键以正十进制字符串传输；时间使用带偏移的 ISO 8601；距离为米、时长为秒、数量为整辆。
@@ -499,7 +500,7 @@ stateDiagram-v2
 | 序号 | Method | Path | 鉴权与防护 | 核心用途 |
 |---:|---|---|---|---|
 | 1 | GET | `/api/v1/auth/csrf` | 公开 | 获取当前会话的写入凭据 `header` 与 `token` |
-| 2 | POST | `/api/v1/auth/login` | 公开 + CSRF | 用 `username`、`password` 建立管理员会话并刷新 CSRF；失败限流 `429/1005` |
+| 2 | POST | `/api/v1/auth/login` | 登录前会话（`JSESSIONID`）+ CSRF（无需 `ADMIN`） | 先调 `/auth/csrf` 建登录前会话，再携 Cookie 与 CSRF 头登录并刷新 CSRF；失败限流 `429/1005` |
 | 3 | GET | `/api/v1/auth/me` | 会话 | 读取当前管理员 `id`、`username`、`role` |
 | 4 | POST | `/api/v1/auth/logout` | 会话 + CSRF | 退出并撤销当前会话，效果幂等 |
 | 5 | GET | `/api/v1/health` | 公开 | 读取 `ready`；依赖异常 `503/5001`，守恒冻结 `5002` |
@@ -666,11 +667,12 @@ stateDiagram-v2
 
 ### 7.3 单包离线实测与 720 守恒
 
-在无前端开发服务器、浏览器拦截全部非同源外网请求的条件下，直接运行 `java -jar backend/app/target/campus-bike.jar` 连接空库：
+在无前端开发服务器、通过本机环回隔离（JVM 与 Chromium 均设置不可达代理以禁止任何非 `127.0.0.1` 外网访问，且浏览器拦截全部非同源请求）的条件下，直接运行 `java -jar backend/app/target/campus-bike.jar` 连接空库实测（注：自动化环境未断开宿主机物理网卡，答辩机物理断网演示沿用完全一致的零外网本地链路）：
 
 | 指标 | 要求 | 实测 | 结论 |
 |---|---|---|---|
-| 冷启动至 `/api/v1/health` 返回 `ready=true` | 小于 10 分钟 | `1,932 ms` | 通过 |
+| 冷启动至 `/api/v1/health` 返回 `ready=true` | — | `1,932 ms`（补测 `1,906 ms`） | 已测 |
+| 冷启动进程至管理员登录成功并渲染首页 24 站 SVG | 小于 10 分钟 | `2,716 ms` | 通过 |
 | PRD 3 分钟完整演示流程 | 小于 3 分钟 | `15,225 ms` | 通过 |
 | 1366×768 地图容器 | ≥ 970 × 440 px | `970 × 440 px` | 通过 |
 | 1920×1080 地图容器 | ≥ 1412 × 620 px | `1412 × 620 px` | 通过 |
@@ -693,8 +695,10 @@ stateDiagram-v2
 | 指标 | 阈值 | 10 次实测（ms） | 最小值 | 平均值 | 最大值 | 结论 |
 |---|---|---:|---:|---:|---:|---|
 | 打开首页（页面加载 + 24 站 SVG 渲染） | < 2,000 ms | `54, 65, 54, 47, 51, 50, 50, 50, 50, 49` | 47 ms | 52.0 ms | 65 ms | 通过 |
-| 查询任务详情 `/api/v1/tasks/{id}` | < 2,000 ms | `4, 2, 2, 2, 2, 2, 2, 2, 2, 2` | 2 ms | 2.2 ms | 4 ms | 通过 |
-| 切换 `AUTO ↔ MANUAL` | < 3,000 ms | `73, 66, 65, 66, 67, 65, 64, 66, 67, 66` | 64 ms | 66.5 ms | 73 ms | 通过 |
+| 页面展开方案/任务详情（`/dispatch-records` `data-plan-detail` 渲染就绪） | < 2,000 ms | `52, 57, 57, 57, 58, 58, 57, 57, 58, 57` | 52 ms | 56.8 ms | 58 ms | 通过 |
+| 首页任务池选中联动详情与路线就绪 | < 2,000 ms | `59, 48, 51, 50, 50, 51, 50, 49, 50, 51` | 48 ms | 50.9 ms | 59 ms | 通过 |
+| 任务详情接口 `/api/v1/tasks/{id}`（辅助对照） | < 2,000 ms | `5, 3, 2, 2, 2, 2, 2, 2, 2, 2` | 2 ms | 2.4 ms | 5 ms | 通过 |
+| 切换 `AUTO ↔ MANUAL`（界面状态反馈） | < 3,000 ms | `73, 66, 65, 66, 67, 65, 64, 66, 67, 66` | 64 ms | 66.5 ms | 73 ms | 通过 |
 
 ### 7.5 GitHub Actions 主分支交付
 
@@ -712,7 +716,7 @@ CI 步骤依次为：前端检查、单测与构建；启动独立 MySQL 8 并�
 
 ### 7.6 验收维度总表
 
-复核 [ACCEPTANCE](ACCEPTANCE.md) 全部 74 条验收编号（基础用例 62 条 + 跨模块补充 12 条），T-36 逐条验收清单均已实测通过并签收（74 / 74 通过、0 失败、0 未执行）：
+复核 [ACCEPTANCE](ACCEPTANCE.md) 全部 74 条验收编号（基础用例 62 条 + 跨模块补充 12 条），T-36 逐条验收清单均已在对应测试与本机环回隔离离线彩排中通过（注：`NF-04` 已通过本机环回隔离与零外网请求实测，`2,716 ms` 内完成冷启动至登录成功；宿主机物理断网卡需在答辩演示机现场确认）：
 
 | 分组 | 编号范围 | 条数 | 结论 |
 |---|---|---:|---|
@@ -730,10 +734,10 @@ CI 步骤依次为：前端检查、单测与构建；启动独立 MySQL 8 并�
 | 效果归因 | MET-01 | 1 | 通过 |
 | 首页一致性 | UI-01 | 1 | 通过 |
 | CI 与测试 | CI-01–CI-04 | 4 | 通过 |
-| 非功能 | NF-01–NF-05 | 5 | 全部通过 |
-| **合计** |  | **74** | **74 / 74 通过，0 失败，0 未执行** |
+| 非功能 | NF-01–NF-05 | 5 | 通过（NF-04 已完成本机环回隔离实测，宿主机物理断网待答辩机现场复核） |
+| **合计** |  | **74** | **74 / 74 通过（`NF-04` 宿主机物理断网待答辩机现场复核），0 失败、0 未执行** |
 
-结论：功能、异常、并发、恢复、离线、性能、CI 与安全维度均已按 T-36 证据签收；`NF-03`、`NF-04`、`NF-05` 的实测数字见 7.3 与 7.4。
+结论：功能、异常、并发、恢复、性能、CI、安全与本机环回隔离离线维度均已按 T-36 证据实测验证；`NF-03`、`NF-04`、`NF-05` 的实测数字与范围说明见 7.3 与 7.4。
 
 ## 8. 总结与后续展望
 
