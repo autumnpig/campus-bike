@@ -1,8 +1,8 @@
 # 校骑潮汐 · 多 Agent 协同任务清单（TASKS.md）
 
-> **调度说明**：本清单严格遵循 [AGENTS.md](AGENTS.md) 第 10 节多 Agent 协同规范。
-> - `T-01`、`T-02` 对应已合入 `main`（`39fb4d3`）的迭代 0 与迭代 1 基线，标记为 `[x]`，其余任务按依赖顺序推进。
-> - 每完成一个子任务，必须将对应状态改为 `[x]`，并执行一次**原子化的 `git commit`**。
+> **调度说明**：本清单严格遵循 [AGENTS.md](AGENTS.md) 第 10 节多 Agent 协同与防文件冲突纪律。
+> - `T-01`、`T-02` 对应已合入 `main`（`39fb4d3`）的迭代 0 与迭代 1 基线，`T-03` 为全量契约基线，均已标记 `[x]`。
+> - **防文件冲突纪律**：并行执行无依赖任务必须使用独立 Git Worktree / 分支；开发 Agent 严禁修改当前任务 `涉及路径` 以外的任何文件（含公共配置与 `TASKS.md`）；由主分支合入方在合入 `main` 时统一将对应任务更新为 `[x]` 并原子提交（串行任务可直接随任务更新 `[x]`）。
 > - 严禁未经人工确认私自修改 `docs/openapi.yaml` 与 `docs/DATABASE.md`。
 > - 若 `[Codex]` 在异构 Review 中发现复杂逻辑缺陷，由 `[Claude]` 切换 `deepseek-v4-pro`（开启深度思考）修复，极难并发/状态机问题由 `[Codex]` 切换 `GPT-6.3 Astra`（`Medium`）接管。
 
@@ -103,8 +103,8 @@
   - **验收标准**：真实 MySQL 8 集成测试通过 `INV-01`、`INV-02`（720+0 → 712+8 → 720+0）、`INV-03`（拒绝挪用预留与负库存）、`INV-04`（唯一来源键去重），守恒异常时将时钟置 `FAULTED` 并返回 `5002`。
 
 - [ ] T-15 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-05, T-14
-  - **目标描述**：实现 `simulation` 空库标准场景初始化、单实例仿真时钟协调器（按 `CLOCK→TRANSPORT→RETRY→RIDE→EVENT→DISPATCH→AUDIT` 顺序推进）、可复现骑行生成器（`InventorySource`）、倍速/暂停/单步 60 秒与进程重启断点恢复
-  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/simulation/domain/`, `backend/app/src/main/java/cn/campusbike/simulation/application/` 及 `SimulationClockIT.java`
+  - **目标描述**：实现 `simulation` 空库标准场景初始化、单实例仿真时钟协调器（按 `CLOCK→TRANSPORT→RETRY→RIDE→EVENT→DISPATCH→AUDIT` 顺序推进并定义阶段回调 SPI `SimulationPhaseHook`）、可复现骑行生成器（`InventorySource`）、倍速/暂停/单步 60 秒与进程重启断点恢复
+  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/simulation/domain/`, `backend/app/src/main/java/cn/campusbike/simulation/application/SimulationClockCoordinator.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/SimulationPhaseHook.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/ScenarioBootstrapService.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/RideGeneratorService.java` 及 `SimulationClockIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/SCENARIO.md`
   - **验收标准**：真实 MySQL 8 集成测试通过 `SIM-01`–`SIM-07`（1x 与 60x 轨迹一致、单步后保持 `PAUSED`、无骑行分钟游标推进、中断重启不重放且不折算停机真实时长）。
 
@@ -115,14 +115,14 @@
   - **验收标准**：单测与集成测试通过 `PRE-01`、`PRE-04`、`PRE-06`、`PRE-07`、`PRE-09`、`RT-01`–`RT-05`、`RT-07`、`SUR-01`、`NF-01`。
 
 - [ ] T-17 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-13, T-14, T-16
-  - **目标描述**：实现 `dispatch` 事务外排程与短事务原子认领服务：读快照后调用 `planner`，在短事务内复核时钟、`mode_epoch`、每仿真分钟 120 辆周期限额与资源，原子锁定唯一活动车/活动任务并写入预留与方案
-  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/application/DispatchSchedulingService.java` 及 `DispatchClaimConcurrencyIT.java`
+  - **目标描述**：在 `backend/app/pom.xml` 引入 `planner` 模块依赖（本仓库唯一改动 `app/pom.xml` 的任务），并实现 `dispatch` 事务外排程与短事务原子认领服务：读快照后调用 `planner`，在短事务内复核时钟、`mode_epoch`、每仿真分钟 120 辆周期限额与资源，原子锁定唯一活动车/活动任务并写入预留与方案
+  - **涉及路径**：`backend/app/pom.xml`, `backend/app/src/main/java/cn/campusbike/dispatch/application/DispatchSchedulingService.java` 及 `DispatchClaimConcurrencyIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
   - **验收标准**：多线程真实 MySQL 8 并发测试通过 `QUE-03`、`QUE-05`（双车争抢同任务仅一笔活动分配）、`EXE-01`（规划期无活动写事务）、`SAFE-01`、`SAFE-09`、`NF-02`。
 
-- [ ] T-18 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-17
-  - **目标描述**：实现 `dispatch` 分阶段批次执行与恢复服务：`LOAD` 与每站 `UNLOAD` 分别短事务提交、方案状态机（`PENDING→EXECUTING→SUCCESS/PARTIAL_SUCCESS/FAILED`）结算、真实时间退避自动/人工互斥重试（首次外最多 3 次）及耗尽冻结故障车
-  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/application/BatchExecutionService.java`, `backend/app/src/main/java/cn/campusbike/dispatch/application/BatchRetryService.java` 及 `BatchExecutionIT.java`
+- [ ] T-18 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-15, T-17
+  - **目标描述**：实现 `dispatch` 分阶段批次执行与恢复服务（`LOAD` 与每站 `UNLOAD` 分别短事务提交、方案状态机结算、真实时间退避重试与耗尽冻结故障车），并通过 `SimulationPhaseHook` 将事件/巡检/排程/运输/重试阶段装配接入时钟协调器
+  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/application/BatchExecutionService.java`, `backend/app/src/main/java/cn/campusbike/dispatch/application/BatchRetryService.java`, `backend/app/src/main/java/cn/campusbike/dispatch/application/DispatchClockHook.java` 及 `BatchExecutionIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
   - **验收标准**：真实 MySQL 8 锁超时注入集成测试通过 `EXE-02`、`EXE-03`（仅重试第二站不重复扣来源）、`EXE-04`（0/1/2/3 耗尽后 `BLOCKED` 保留载货与预留）、`EXE-05`、`EXE-07`。
 
@@ -144,7 +144,7 @@
 
 - [ ] T-21 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-08
   - **目标描述**：实现校园作息事件与调度车队 REST 接口（`GET/POST/PATCH /events`、`GET/POST/PATCH /trucks`），包含 `weekdays` 位掩码↔数组转换、同站同日同截止启用冲突校验及仅空闲空载可改容/停用校验
-  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/campus/api/EventController.java`, `backend/app/src/main/java/cn/campusbike/campus/api/TruckController.java`, `backend/app/src/main/java/cn/campusbike/campus/application/` 及接口集成测试
+  - **涉及路径**：`backend/app/src/main/java/cn/campusbike/campus/api/EventController.java`, `backend/app/src/main/java/cn/campusbike/campus/api/TruckController.java`, `backend/app/src/main/java/cn/campusbike/campus/application/EventConfigService.java`, `backend/app/src/main/java/cn/campusbike/campus/application/TruckConfigService.java` 及对应接口集成测试
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
   - **验收标准**：接口测试通过 OpenAPI 校验与 `PRE-05`（冲突返回 `409/2004`、超容目标 `400/1001`）、`SAFE-01`（容量 31 拒绝）、禁止停用最后一辆可用车或非空闲车。
 
@@ -177,8 +177,8 @@
 ## 阶段五：前端页面与交互
 
 - [ ] T-26 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-03
-  - **目标描述**：重构并扩展前端 `web/src/api/` 全量类型化客户端（支持 `If-Match`、`Idempotency-Key`、轮次/请求序号过期丢弃、写请求超 5 秒提示先查 `/operations/{requestId}`）与 `DESIGN.md` 视觉 Token、多页面路由导航骨架
-  - **涉及路径**：`web/src/api/`, `web/src/styles/tokens.css`, `web/src/AdminLayout.vue`, `web/src/CampusBikeApp.vue` 及对应 Vitest 单测
+  - **目标描述**：扩展前端 `web/src/api/` 全量类型化客户端（支持 `If-Match`、`Idempotency-Key`、轮次/请求序号过期丢弃、写请求超 5 秒提示先查 `/operations/{requestId}`）与 `DESIGN.md` 视觉 Token，并在 `AdminLayout.vue`/`CampusBikeApp.vue` 一次性挂载顶栏插槽与三大业务页占位路由（下游 `T-27`–`T-32` 严禁再改根壳文件）
+  - **涉及路径**：`web/src/api/`, `web/src/styles/tokens.css`, `web/src/AdminLayout.vue`, `web/src/CampusBikeApp.vue`, `web/src/components/SimulationBar.vue`（空占位）, `web/src/views/DispatchDashboardView.vue`（空占位）, `web/src/views/StationManagementView.vue`（空占位）, `web/src/views/DispatchRecordsView.vue`（空占位）及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：`npm run lint`、`npm run typecheck`、`npm run test:unit` 通过；单测验证旧轮次/乱序响应被丢弃、401 自动退回登录页、严格遵循黑白主次按钮与等宽数字排版规范。
 
@@ -201,14 +201,14 @@
   - **验收标准**：1366×768 与 1920×1080 下地图区分别满足最小宽高且导航不被遮挡；任务池展示来源/截止/需求/在途/已送达/可认领/车辆；无直接修改库存或逐单确认按钮；单测与构建通过。
 
 - [ ] T-30 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
-  - **目标描述**：安装本地打包的 `echarts` 依赖并实现站点管理与阈值配置页，支持按站名/苑区筛选、只读库存展示、编辑站名/容量/基础目标/阈值与冷却、查看当天模拟借还曲线（仅 `RIDE`）
-  - **涉及路径**：`web/package.json`, `web/src/views/StationManagementView.vue`, `web/src/components/StationRidesChart.vue` 及对应 Vitest 单测
+  - **目标描述**：安装本地打包的 `echarts` 依赖（本阶段唯一改动 `web/package.json` 的任务）并实现 `/stations` 站点管理主视图，支持按站名/苑区筛选、只读库存展示、编辑站名/容量/基础目标/阈值与冷却、查看当天模拟借还曲线（仅 `RIDE`），并预留 `EventsAndTrucksSection.vue` 挂载位
+  - **涉及路径**：`web/package.json`, `web/package-lock.json`, `web/src/views/StationManagementView.vue`, `web/src/components/StationRidesChart.vue`, `web/src/components/EventsAndTrucksSection.vue`（空占位）及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：`npm run build` 将 ECharts 本地打包离线可用；非法容量/阈值即时展示后端 `400/1001` 与字段提示；库存栏位严格只读；Vitest 单测通过。
 
-- [ ] T-31 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
-  - **目标描述**：实现作息事件与调度车队配置页，支持事件列表检索、新增/编辑/启停作息事件（含方向 `SUPPLY`/`DEMAND`、依据说明、绝对/相对目标有效值实时预览与冲突错误反馈）及调度车增改与启停
-  - **涉及路径**：`web/src/views/EventsAndTrucksView.vue`, `web/src/components/EventEditorModal.vue`, `web/src/components/TruckFleetPanel.vue` 及对应 Vitest 单测
+- [ ] T-31 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-30
+  - **目标描述**：实现 `/stations` 页内的作息事件与调度车队配置区块，支持事件列表检索、新增/编辑/启停作息事件（含方向 `SUPPLY`/`DEMAND`、依据说明、绝对/相对目标有效值实时预览与冲突错误反馈）及调度车增改与启停
+  - **涉及路径**：`web/src/components/EventsAndTrucksSection.vue`, `web/src/components/EventEditorModal.vue`, `web/src/components/TruckFleetPanel.vue` 及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：Vitest 单测覆盖相对目标 `DELTA` 预览计算、`weekdays` 1–7 选择转换、冲突 `409/2004` 提示及非空闲车辆禁用停用/改容。
 
