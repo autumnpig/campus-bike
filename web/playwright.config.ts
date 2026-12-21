@@ -13,7 +13,7 @@ function withE2eLockWaitTimeout(url: string): string {
     return url;
   }
   const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}sessionVariables=innodb_lock_wait_timeout=2`;
+  return `${url}${separator}sessionVariables=innodb_lock_wait_timeout=1`;
 }
 
 const port = process.env.E2E_PORT ?? "8080";
