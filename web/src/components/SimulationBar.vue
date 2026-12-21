@@ -69,11 +69,15 @@ const error = ref<UiError | null>(null);
 const lastSuccessAt = ref("");
 const rebuildOpen = ref(false);
 const rebuildReturnTarget = shallowRef<HTMLElement | null>(null);
-/** 超时待核实的写操作原幂等键，防止再次点击用新键重复提交。 */
+/** 超时待核实的写操作原幂等键与操作前快照，防止以新键重复提交。 */
 const pendingTimeoutAction = ref<{
   actionKey: string;
   idempotencyKey: string;
+  beforeSimAt: string;
+  beforeConfigVersion: number;
+  beforeRoundId: string;
 } | null>(null);
+const verifyNotice = ref("");
 const POLL_INTERVAL_MS = 1_000;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 const guard = createLatestGuard();
@@ -197,11 +201,21 @@ function nextIdempotencyKey(): string {
   return `sim-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function broadcastSimulation(next: SimulationState) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("campus-bike:simulation-updated", { detail: next }),
+    );
+  }
+}
+
 function applyState(next: SimulationState) {
   simulation.value = next;
   lastSuccessAt.value = formatRealTime(new Date());
   error.value = null;
+  verifyNotice.value = "";
   pendingTimeoutAction.value = null;
+  broadcastSimulation(next);
 }
 
 async function loadSimulation(silent = true) {
@@ -211,13 +225,39 @@ async function loadSimulation(silent = true) {
   polling.value = true;
   const token = guard.begin();
   try {
+    const previous = simulation.value;
     const next = await guard.guard(token, getSimulation());
     if (next) {
       simulation.value = next;
       lastSuccessAt.value = formatRealTime(new Date());
+      const changed =
+        previous === null ||
+        previous.roundId !== next.roundId ||
+        previous.simAt !== next.simAt ||
+        previous.clock !== next.clock ||
+        previous.configVersion !== next.configVersion;
+      if (changed && previous !== null) {
+        broadcastSimulation(next);
+      }
       if (!silent) {
-        error.value = null;
-        pendingTimeoutAction.value = null;
+        const pending = pendingTimeoutAction.value;
+        if (pending) {
+          const applied =
+            next.roundId !== pending.beforeRoundId ||
+            next.configVersion !== pending.beforeConfigVersion ||
+            next.simAt !== pending.beforeSimAt;
+          if (applied) {
+            pendingTimeoutAction.value = null;
+            error.value = null;
+            verifyNotice.value = `原操作已生效（轮次 ${next.roundId}，仿真时刻 ${next.simAt}），请勿重复提交。`;
+          } else {
+            verifyNotice.value =
+              "服务端状态尚未变化，如重试该操作将继续复用原幂等键。";
+          }
+        } else {
+          error.value = null;
+          verifyNotice.value = "";
+        }
       }
     }
   } catch {
@@ -276,7 +316,13 @@ async function runMutation(
   } catch (cause) {
     if (guard.isCurrent(token)) {
       if (cause instanceof ApiTimeoutError) {
-        pendingTimeoutAction.value = { actionKey, idempotencyKey };
+        pendingTimeoutAction.value = {
+          actionKey,
+          idempotencyKey,
+          beforeSimAt: current.simAt,
+          beforeConfigVersion: current.configVersion,
+          beforeRoundId: current.roundId,
+        };
       }
       error.value = describeError(cause);
     }
@@ -481,6 +527,9 @@ onBeforeUnmount(() => {
             最近更新 {{ lastSuccessAt }}
           </span>
         </div>
+        <p v-if="verifyNotice" class="meta" role="status">
+          {{ verifyNotice }}
+        </p>
         <p v-if="error" class="error" role="alert">
           {{ errorText(error) }}
           <button

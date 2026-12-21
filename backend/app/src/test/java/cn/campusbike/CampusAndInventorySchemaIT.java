@@ -91,19 +91,22 @@ class CampusAndInventorySchemaIT {
         .containsExactly("batch_id");
     assertThat(
             jdbc.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE"
+                "SELECT REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE"
                     + " WHERE TABLE_SCHEMA = DATABASE()"
                     + " AND TABLE_NAME = 'inventory_movement'"
                     + " AND COLUMN_NAME = 'batch_id'"
                     + " AND REFERENCED_TABLE_NAME IS NOT NULL",
-                Integer.class))
-        .isZero();
+                String.class))
+        .isEqualTo("execution_batch");
     assertThat(
             jdbc.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS"
-                    + " WHERE CONSTRAINT_SCHEMA = DATABASE() AND DELETE_RULE = 'RESTRICT'",
+                    + " WHERE CONSTRAINT_SCHEMA = DATABASE()"
+                    + " AND DELETE_RULE = 'RESTRICT'"
+                    + " AND TABLE_NAME IN ('station','station_policy','campus_event','event_target',"
+                    + "'simulation_run','station_inventory','dispatch_truck','inventory_movement')",
                 Integer.class))
-        .isEqualTo(10);
+        .isEqualTo(11);
   }
 
   @Test
