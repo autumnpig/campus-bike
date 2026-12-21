@@ -7,8 +7,8 @@
 ## 2. 权威顺序
 
 1. 优先遵守用户最新明确确认的决定。已确认的 [DATABASE A1–A5](docs/DATABASE.md) 同时约束业务和接口。
-2. 业务范围和规则以 [PRD](docs/PRD.md) 为准，模块与事务以 [ARCHITECTURE](docs/ARCHITECTURE.md) 为准，存储、枚举与错误码以 [DATABASE](docs/DATABASE.md) 为准，HTTP 契约以 [API](docs/API.md) 为准。界面依据 [DESIGN](docs/DESIGN.md)，场景与路网依据 [SCENARIO](docs/SCENARIO.md)，验收依据 [ACCEPTANCE](docs/ACCEPTANCE.md)，安装运行依据 [README](README.md)。本文件约束代理行为与交付。
-3. 同一事项有冲突时，以上述主管文档为准。跨领域冲突、缺少权威文件或无法确定用户意图时，先列出冲突位置和影响并提问，暂停受影响的修改。禁止将假设写成已确认规则。
+2. 业务范围和规则以 [PRD](docs/PRD.md) 为准，模块与事务以 [ARCHITECTURE](docs/ARCHITECTURE.md) 为准，存储、枚举与错误码以 [DATABASE](docs/DATABASE.md) 为准，HTTP 接口契约以 [openapi.yaml](docs/openapi.yaml) 为**唯一真相源**（[API](docs/API.md) 仅作鉴权、时序与全局错误码补充说明）。界面依据 [DESIGN](docs/DESIGN.md)，场景与路网依据 [SCENARIO](docs/SCENARIO.md)，验收依据 [ACCEPTANCE](docs/ACCEPTANCE.md)，安装运行依据 [README](README.md)。本文件约束代理行为与交付。
+3. 同一事项有冲突时，以上述主管文档为准；若 `docs/openapi.yaml` 与 `docs/API.md` 存在冲突，以 `docs/openapi.yaml` 为准。跨领域冲突、缺少权威文件或无法确定用户意图时，先列出冲突位置和影响并提问，暂停受影响的修改。禁止将假设写成已确认规则。
 
 ## 3. 项目速览
 
@@ -63,20 +63,55 @@
 - GitHub Actions 仅在 PR 和 main 更新时测试与构建，不自动部署。PR 最新变更必须通过格式检查、测试和构建，项目负责人审阅同意后才能合并。新提交必须重新检查和审阅。
 - 合并后核对 main 集成构建和可运行产物，通过后再开始下一轮。
 
-## 10. AI Agent 工作流
+## 10. 多 Agent 协同与工作流
 
-1. 确认仓库根目录、当前分支和 git status，阅读相关文档、现有实现与测试。界面任务同时阅读 docs/DESIGN.md。
-2. 按 PRD 第 10 节依次推进 0–12。每个切片从最新 main 建立独立 feature/主题 分支，文档使用 docs/主题。逐片测试、提交、创建 PR 和审阅，不跨片合并。先明确验收编号、范围及关键歧义。
-3. 先写或同步编写测试，再实现功能。改动契约时同步修改对应文档、迁移和测试。发现文件被用户修改时重新读取。
+### 10.1 Agent 模型与思考强度调度表
+
+本项目在 T3 Code 中由 4 个异构 Agent 协同开发，各子任务须按 `TASKS.md` 指定的唯一负责人及执行档位运行：
+
+| Agent 标签 | 角色定位 | 适用任务场景 | 推荐模型 | 思考强度档位 |
+|---|---|---|---|---|
+| `[Antigravity]` | 总架构师与验收官（Gemini Pro） | 初始化规划、文档审计与契约补全 | `Gemini 4 Neon` | `High` |
+| `[Antigravity]` | 总架构师与验收官（Gemini Pro） | 后期前后端联调、UI 与功能终验 | `Gemini 4 Neon` 或 `Orchestrator`（`Neon` 规划 + `Hydrogen/Helium` 执行） | `Medium` |
+| `[Codex]` | 核心攻坚与首席审查 | 高复杂度核心模块（状态机、并发锁、核心算法、鉴权安全） | `GPT-6.2 Sol`（极难 Bug 切 `GPT-6.3 Astra`） | `High`（`Astra` 用 `Medium`） |
+| `[Codex]` | 核心攻坚与首席审查 | 异构 Code Review（对照 `ACCEPTANCE.md` 与 `git diff` 审查 `[Claude]` 代码） | `GPT-6.2 Sol` | `Medium`（严禁开 `xhigh / Max`，避免过度重构） |
+| `[Claude]` | 主力常规开发（Anthropic 端点接 DeepSeek） | 常规开发（约 70% 工作量：标准后端 CRUD、常规前端页面与组件、基础单测） | `deepseek-v4-flash`（或 `deepseek-v4.1-flash`） | 关闭或低思考模式（保证高频改文件速度） |
+| `[Claude]` | 主力常规开发（Anthropic 端点接 DeepSeek） | 复杂 Bug 修复（处理 `[Codex]` 标出的复杂逻辑问题） | `deepseek-v4-pro` | 开启深度思考模式 |
+| `[dsh]` | 自动化测试与文档官 | 自动化测试脚本、造种子数据、浏览器端到端回归点测 | `DeepSeek V4.1 Flash` | 默认 / 低思考 |
+| `[dsh]` | 自动化测试与文档官 | 收尾阶段整理架构说明、接口清单与课设报告 | `DeepSeek V4 Pro` | 开启深度思考 |
+
+### 10.2 文档按需读取路由表
+
+**严禁任何开发 Agent 一次性全量加载 `docs/` 目录。** 接手子任务前，仅按所属任务类型读取下表规定的文档（并结合 `TASKS.md` 标明的必读文档）：
+
+| 任务类型 | 唯一必读文档集合 |
+|---|---|
+| 修改 `backend/` 数据层（迁移、Entity、Mapper/Repository） | `docs/DATABASE.md` + `docs/openapi.yaml` |
+| 修改 `backend/` 核心逻辑（`planner`、仿真时钟、库存守恒、调度状态机） | `docs/ARCHITECTURE.md` + `docs/SCENARIO.md` + `docs/openapi.yaml` |
+| 修改 `web/` 前端页面、地图与组件 | `docs/DESIGN.md` + `docs/openapi.yaml` |
+| Code Review、集成测试与端到端验收 | `docs/ACCEPTANCE.md` + `docs/SCENARIO.md` + `docs/openapi.yaml` |
+
+### 10.3 多 Agent 协作纪律
+
+1. **契约唯一真相源**：`docs/openapi.yaml` 是前后端 HTTP 接口契约的唯一真相源；若与 `docs/API.md` 存在冲突，以 `docs/openapi.yaml` 为准，`docs/API.md` 仅作鉴权、时序与全局错误码补充说明。
+2. **契约与表结构冻结红线**：未经人工明确确认，任何 Agent 不得私自修改 `docs/openapi.yaml` 和 `docs/DATABASE.md`。发现缺口或冲突时须停工上报，待人工拍板后由 `[Antigravity]` 统一修订。
+3. **任务清单与原子提交**：严格按根目录 `TASKS.md` 及其依赖顺序推进。每完成一个子任务，必须将 `TASKS.md` 中对应条目更新为 `[x]`，并执行一次**原子化的 `git commit`**（一次提交只覆盖单个子任务及对应 `TASKS.md` 状态更新）。
+4. **保留目录边界**：保持现有 `backend/`（`planner` + `app`）、`web/`、`docs/` 三目录结构不变，不在未确认前擅自重组顶层目录。
+
+### 10.4 单任务执行工作流
+
+1. 确认仓库根目录、当前分支和 `git status`，按 10.2 路由表和 `TASKS.md` 只读当前任务必需的文档、现有实现与测试。
+2. 按 `TASKS.md` 阶段与 PRD 第 10 节依次推进。每个切片从最新 `main` 建立独立 `feature/主题` 分支，文档使用 `docs/主题`。逐片测试、提交、创建 PR 和审阅，不跨片合并。先明确验收编号、范围及关键歧义。
+3. 先写或同步编写测试，再实现功能。发现文件被其他 Agent 或用户修改时重新读取。
 4. 执行编译、静态检查、相关测试与回归，修复后重新运行。纯文档变更检查链接、表格、枚举、示例和 Mermaid 语法。
-5. 审查暂存差异，只提交本轮文件。使用中文说明小范围提交。按授权推送分支并创建 PR，附验收编号、验证步骤和结果。
+5. 审查暂存差异，只提交本轮文件及 `TASKS.md` 状态勾选。使用中文说明小范围原子提交。按授权推送分支并创建 PR，附验收编号、验证步骤和结果。
 6. 汇报文件、提交、实际执行的检查、失败或未验证项及原因。禁止把未运行的测试或尚未结束的 CI 标为通过。
 
-### 创建 PR 后的私密审查
+### 10.5 创建 PR 后的私密审查
 
-1. 每次创建 PR 后运行一次私密审查，查找可修复的缺陷并评估整体影响。每轮使用一个全新且不带先前聊天上下文的子智能体。子智能体通过已选定的 GitHub 连接读取该 PR 的完整差异，并记录目标分支、base SHA 和 head SHA。
-2. 审查子智能体只读。禁止修改代码、创建其他子智能体、发送消息或发布评论。审查结果只在当前开发会话中报告。
-3. 主智能体逐项核实审查结果，修复已确认的问题，并运行相关测试、静态检查和构建。验证通过后，将修复提交推送至原 PR 分支，更新同一个 PR。
+1. 每次创建 PR 后由 `[Codex]`（`GPT-6.2 Sol`、`Medium`）运行一次私密异构审查，对照 `docs/ACCEPTANCE.md` 和 `git diff` 查找可修复缺陷并评估整体影响。每轮使用全新且不带先前聊天上下文的只读会话，记录目标分支、base SHA 和 head SHA。
+2. 审查 Agent 只读。禁止修改代码、创建其他子智能体、发送消息或发布评论。审查结果只在当前开发会话中报告。
+3. 负责实现的 Agent（复杂逻辑问题由 `[Claude]` 切 `deepseek-v4-pro` 深度思考或由 `[Codex]` 接管）逐项核实审查结果，修复已确认的问题，并运行相关测试、静态检查和构建。验证通过后，将修复提交推送至原 PR 分支，更新同一个 PR。
 
 ## 11. 禁止事项清单（Do Not）
 
