@@ -90,18 +90,19 @@ public class InventoryService {
     var movementAt = ledgerTime(simAt);
     require(
         initial.size() == ScenarioCatalog.STANDARD_STATION_COUNT
-            && initial.values().stream().allMatch(quantity -> quantity > 0)
+            && initial.values().stream().allMatch(quantity -> quantity >= 0)
             && initial.values().stream().mapToLong(Integer::longValue).sum() == TOTAL_SCHOOL_BIKES,
         ErrorCode.INVALID_ARGUMENT,
-        "初始库存必须覆盖标准场景站点，每站为正且合计为 720 辆");
+        "初始库存必须覆盖标准场景站点，每站非负且合计为 720 辆");
     var run = lockActiveRun(runId);
     // 加锁读取可见调用方建立一致快照之后提交的流水。
     var previous =
         jdbc.query(
             MOVEMENT_SELECT + "WHERE run_id = ? AND kind = 'INIT' FOR SHARE", MOVEMENT_ROW, runId);
+    long positiveStations = initial.values().stream().filter(quantity -> quantity > 0).count();
     if (!previous.isEmpty()) {
       require(
-          previous.size() == initial.size()
+          previous.size() == positiveStations
               && previous.stream()
                   .allMatch(
                       movement ->
@@ -133,6 +134,9 @@ public class InventoryService {
     inventories.insertBatch(rows);
     for (var station : definitions) {
       int quantity = initial.get(station.id());
+      if (quantity <= 0) {
+        continue;
+      }
       var before = new StationStock(station.capacity(), 0, 0, 0);
       var balance = new StationBalance(station, before, before.change(quantity, 0, 0));
       append(
@@ -491,6 +495,90 @@ public class InventoryService {
     if (!report.valid()) {
       freezeAfterTransaction(runId);
       throw new ApiException(ErrorCode.INVARIANT_VIOLATION, "库存总量或站点预留越界，仿真已冻结", report);
+    }
+    return report;
+  }
+
+  /** 启动与恢复前校验全校守恒、车载货物与装卸流水一致，以及预留与未提交批次一致。 */
+  @Transactional
+  public ConservationReport verifyRecoveryConsistency(long runId) {
+    lockActiveRun(runId);
+    var report = requireConservation(runId);
+    Long mismatchedTrucks =
+        jdbc.queryForObject(
+            """
+        SELECT COUNT(*) FROM (
+          SELECT t.id, t.run_id, t.cargo, t.state,
+            COALESCE(SUM(CASE WHEN m.kind = 'LOAD' THEN m.quantity
+                              WHEN m.kind = 'UNLOAD' THEN -m.quantity
+                              ELSE 0 END), 0) AS ledger_cargo
+          FROM dispatch_truck t
+          LEFT JOIN inventory_movement m
+            ON m.run_id = t.run_id AND m.truck_id = t.id AND m.kind IN ('LOAD', 'UNLOAD')
+          WHERE t.run_id = ?
+          GROUP BY t.id, t.run_id, t.cargo, t.state
+          HAVING t.cargo <> ledger_cargo
+             OR (t.cargo > 0 AND t.state <> 'BLOCKED' AND NOT EXISTS (
+                 SELECT 1 FROM dispatch_trip tr
+                 JOIN dispatch_plan p ON p.id = tr.plan_id
+                 WHERE p.run_id = t.run_id AND tr.active_truck_id = t.id))
+        ) mismatched_trucks
+        """,
+            Long.class,
+            runId);
+    Long mismatchedReservedOut =
+        jdbc.queryForObject(
+            """
+        SELECT COUNT(*) FROM (
+          SELECT i.station_id, i.reserved_out, COALESCE(b.expected_out, 0) AS expected_out
+          FROM station_inventory i
+          LEFT JOIN (
+            SELECT eb.station_id, SUM(eb.quantity) AS expected_out
+            FROM execution_batch eb
+            JOIN dispatch_trip tr ON tr.id = eb.trip_id
+            JOIN dispatch_plan p ON p.id = tr.plan_id
+            WHERE p.run_id = ?
+              AND tr.state IN ('RESERVED', 'DEPARTED', 'BLOCKED')
+              AND eb.stage = 'LOAD'
+              AND eb.state <> 'CANCELLED'
+              AND NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.batch_id = eb.id)
+            GROUP BY eb.station_id
+          ) b ON b.station_id = i.station_id
+          WHERE i.run_id = ? AND i.reserved_out <> COALESCE(b.expected_out, 0)
+        ) mismatched_out
+        """,
+            Long.class,
+            runId,
+            runId);
+    Long mismatchedReservedIn =
+        jdbc.queryForObject(
+            """
+        SELECT COUNT(*) FROM (
+          SELECT i.station_id, i.reserved_in, COALESCE(b.expected_in, 0) AS expected_in
+          FROM station_inventory i
+          LEFT JOIN (
+            SELECT eb.station_id, SUM(eb.quantity) AS expected_in
+            FROM execution_batch eb
+            JOIN dispatch_trip tr ON tr.id = eb.trip_id
+            JOIN dispatch_plan p ON p.id = tr.plan_id
+            WHERE p.run_id = ?
+              AND tr.state IN ('RESERVED', 'DEPARTED', 'BLOCKED')
+              AND eb.stage = 'UNLOAD'
+              AND eb.state <> 'CANCELLED'
+              AND NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.batch_id = eb.id)
+            GROUP BY eb.station_id
+          ) b ON b.station_id = i.station_id
+          WHERE i.run_id = ? AND i.reserved_in <> COALESCE(b.expected_in, 0)
+        ) mismatched_in
+        """,
+            Long.class,
+            runId,
+            runId);
+    if ((mismatchedTrucks != null && mismatchedTrucks > 0)
+        || (mismatchedReservedOut != null && mismatchedReservedOut > 0)
+        || (mismatchedReservedIn != null && mismatchedReservedIn > 0)) {
+      freezeAfterTransaction(runId);
+      throw new ApiException(ErrorCode.INVARIANT_VIOLATION, "车载货物或站点预留与批次流水不一致，仿真已冻结", report);
     }
     return report;
   }
