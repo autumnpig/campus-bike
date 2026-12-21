@@ -102,7 +102,7 @@ public class SimulationClockCoordinator {
           status -> {
             var locked = activeForUpdate();
             verifyCheckpoint(locked);
-            inventory.verifyConservation(locked.id());
+            inventory.verifyRecoveryConsistency(locked.id());
           });
       if (clock(run) == Clock.RUNNING) {
         resumeRetries(run, Instant.now());
@@ -227,7 +227,7 @@ public class SimulationClockCoordinator {
                           }
                           if (target == Clock.RUNNING) {
                             verifyCheckpoint(run);
-                            inventory.verifyConservation(run.id());
+                            inventory.verifyRecoveryConsistency(run.id());
                           }
                           updateControl(run, target, mode(run), run.modeEpoch(), run.speed());
                           var after = activeForUpdate();
@@ -432,7 +432,7 @@ public class SimulationClockCoordinator {
   }
 
   private boolean hasExternalWork(SimulationPhase phase, boolean boundary) {
-    return (boundary || (phase != SimulationPhase.EVENT && phase != SimulationPhase.DISPATCH))
+    return (boundary || phase != SimulationPhase.DISPATCH)
         && !phaseHooks.getOrDefault(phase, List.of()).isEmpty();
   }
 

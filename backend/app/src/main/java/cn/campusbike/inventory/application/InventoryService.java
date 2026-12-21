@@ -499,6 +499,90 @@ public class InventoryService {
     return report;
   }
 
+  /** 启动与恢复前校验全校守恒、车载货物与装卸流水一致，以及预留与未提交批次一致。 */
+  @Transactional
+  public ConservationReport verifyRecoveryConsistency(long runId) {
+    lockActiveRun(runId);
+    var report = requireConservation(runId);
+    Long mismatchedTrucks =
+        jdbc.queryForObject(
+            """
+        SELECT COUNT(*) FROM (
+          SELECT t.id, t.run_id, t.cargo, t.state,
+            COALESCE(SUM(CASE WHEN m.kind = 'LOAD' THEN m.quantity
+                              WHEN m.kind = 'UNLOAD' THEN -m.quantity
+                              ELSE 0 END), 0) AS ledger_cargo
+          FROM dispatch_truck t
+          LEFT JOIN inventory_movement m
+            ON m.run_id = t.run_id AND m.truck_id = t.id AND m.kind IN ('LOAD', 'UNLOAD')
+          WHERE t.run_id = ?
+          GROUP BY t.id, t.run_id, t.cargo, t.state
+          HAVING t.cargo <> ledger_cargo
+             OR (t.cargo > 0 AND t.state <> 'BLOCKED' AND NOT EXISTS (
+                 SELECT 1 FROM dispatch_trip tr
+                 JOIN dispatch_plan p ON p.id = tr.plan_id
+                 WHERE p.run_id = t.run_id AND tr.active_truck_id = t.id))
+        ) mismatched_trucks
+        """,
+            Long.class,
+            runId);
+    Long mismatchedReservedOut =
+        jdbc.queryForObject(
+            """
+        SELECT COUNT(*) FROM (
+          SELECT i.station_id, i.reserved_out, COALESCE(b.expected_out, 0) AS expected_out
+          FROM station_inventory i
+          LEFT JOIN (
+            SELECT eb.station_id, SUM(eb.quantity) AS expected_out
+            FROM execution_batch eb
+            JOIN dispatch_trip tr ON tr.id = eb.trip_id
+            JOIN dispatch_plan p ON p.id = tr.plan_id
+            WHERE p.run_id = ?
+              AND tr.state IN ('RESERVED', 'DEPARTED', 'BLOCKED')
+              AND eb.stage = 'LOAD'
+              AND eb.state <> 'CANCELLED'
+              AND NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.batch_id = eb.id)
+            GROUP BY eb.station_id
+          ) b ON b.station_id = i.station_id
+          WHERE i.run_id = ? AND i.reserved_out <> COALESCE(b.expected_out, 0)
+        ) mismatched_out
+        """,
+            Long.class,
+            runId,
+            runId);
+    Long mismatchedReservedIn =
+        jdbc.queryForObject(
+            """
+        SELECT COUNT(*) FROM (
+          SELECT i.station_id, i.reserved_in, COALESCE(b.expected_in, 0) AS expected_in
+          FROM station_inventory i
+          LEFT JOIN (
+            SELECT eb.station_id, SUM(eb.quantity) AS expected_in
+            FROM execution_batch eb
+            JOIN dispatch_trip tr ON tr.id = eb.trip_id
+            JOIN dispatch_plan p ON p.id = tr.plan_id
+            WHERE p.run_id = ?
+              AND tr.state IN ('RESERVED', 'DEPARTED', 'BLOCKED')
+              AND eb.stage = 'UNLOAD'
+              AND eb.state <> 'CANCELLED'
+              AND NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.batch_id = eb.id)
+            GROUP BY eb.station_id
+          ) b ON b.station_id = i.station_id
+          WHERE i.run_id = ? AND i.reserved_in <> COALESCE(b.expected_in, 0)
+        ) mismatched_in
+        """,
+            Long.class,
+            runId,
+            runId);
+    if ((mismatchedTrucks != null && mismatchedTrucks > 0)
+        || (mismatchedReservedOut != null && mismatchedReservedOut > 0)
+        || (mismatchedReservedIn != null && mismatchedReservedIn > 0)) {
+      freezeAfterTransaction(runId);
+      throw new ApiException(ErrorCode.INVARIANT_VIOLATION, "车载货物或站点预留与批次流水不一致，仿真已冻结", report);
+    }
+    return report;
+  }
+
   private void freezeAfterTransaction(long runId) {
     // 外层可能已持有轮次写锁，必须等事务结束后再用独立事务写入故障。
     TransactionSynchronizationManager.registerSynchronization(

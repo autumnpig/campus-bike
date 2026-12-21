@@ -53,6 +53,9 @@ public class InventoryController {
     long stationId = parseId(id, "id");
     LocalDateTime parsedFrom = parseSimTime(simFrom, "simFrom");
     LocalDateTime parsedTo = parseSimTime(simTo, "simTo");
+    if (parsedFrom.isAfter(parsedTo)) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "simFrom 不能晚于 simTo");
+    }
     Long parsedRoundId = roundId == null ? null : parseId(roundId, "roundId");
     return new ApiResponse<>(
         0, "已读取站点骑行曲线", requestId, inventory.rides(stationId, parsedFrom, parsedTo, parsedRoundId));

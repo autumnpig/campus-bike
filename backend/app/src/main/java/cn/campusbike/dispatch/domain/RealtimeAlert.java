@@ -12,9 +12,6 @@ public record RealtimeAlert(boolean open, long cycle, LocalDateTime cooldownUnti
   public RealtimeAlert observe(
       DemandRules.Policy policy, int onHand, LocalDateTime simAt, int cooldownMinutes) {
     boolean nextOpen = policy.alertOpen(open, onHand) && (open || !coolingAt(simAt));
-    if (open && !nextOpen && !coolingAt(simAt)) {
-      return new RealtimeAlert(false, cycle, simAt.plusMinutes(cooldownMinutes));
-    }
     return new RealtimeAlert(nextOpen, cycle, cooldownUntil);
   }
 

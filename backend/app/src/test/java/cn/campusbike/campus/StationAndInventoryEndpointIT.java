@@ -606,6 +606,74 @@ class StationAndInventoryEndpointIT {
             0);
     assertThat(offsetWindow.path("data").path("items")).hasSize(3);
 
+    // 相同起止时刻与不同偏移表示同一时刻应返回 200 空列表；倒序时间窗应返回 400/1001
+    JsonNode sameInstant =
+        call(
+            "GET",
+            "/api/v1/stations/"
+                + stationA
+                + "/rides?simFrom=2026-12-19T08:00:00Z&simTo=2026-12-19T08:00:00Z&roundId="
+                + runId,
+            null,
+            Map.of(),
+            200,
+            0);
+    assertThat(sameInstant.path("data").path("items")).isEmpty();
+    JsonNode sameInstantCrossOffset =
+        call(
+            "GET",
+            "/api/v1/stations/"
+                + stationA
+                + "/rides?simFrom=2026-12-19T08:00:00Z&simTo=2026-12-19T16:00:00%2B08:00&roundId="
+                + runId,
+            null,
+            Map.of(),
+            200,
+            0);
+    assertThat(sameInstantCrossOffset.path("data").path("items")).isEmpty();
+    call(
+        "GET",
+        "/api/v1/stations/"
+            + stationA
+            + "/rides?simFrom=2026-12-19T08:10:00Z&simTo=2026-12-19T08:00:00Z&roundId="
+            + runId,
+        null,
+        Map.of(),
+        400,
+        1001);
+
+    // 归档轮次应从冻结的 scene_snapshot 解析目标，不受后续线上策略变更影响
+    String frozenSnapshot =
+        """
+        {
+          "stations": [{"id": %d, "code": "SA%s", "name": "冻结站名", "area": "WEST", "capacity": 60}],
+          "policies": [{"stationId": %d, "baseTarget": 24}],
+          "events": []
+        }
+        """
+            .formatted(stationA, TAG, stationA);
+    jdbc.update(
+        "UPDATE simulation_run SET scene_snapshot = ? WHERE id = ?", frozenSnapshot, scopedRunId);
+    jdbc.update(
+        "INSERT INTO station_inventory (run_id, station_id, on_hand, reserved_out, reserved_in,"
+            + " alert_open, alert_cycle, sim_at) VALUES (?, ?, 20, 0, 0, 0, 0, ?)",
+        scopedRunId,
+        stationA,
+        SIM_AT);
+    JsonNode archivedInventory =
+        call(
+            "GET",
+            "/api/v1/inventory?roundId=" + scopedRunId + "&stationId=" + stationA,
+            null,
+            Map.of(),
+            200,
+            0);
+    JsonNode archivedItem = archivedInventory.path("data").path("items").get(0);
+    assertThat(archivedItem.path("name").asText()).isEqualTo("冻结站名");
+    assertThat(archivedItem.path("target").asInt()).isEqualTo(24);
+    assertThat(archivedItem.path("gap").asInt()).isEqualTo(4);
+    assertThat(archivedItem.path("targetSource").asText()).isEqualTo("BASE");
+
     call(
         "GET",
         "/api/v1/stations/" + stationA + "/rides?simTo=2026-12-19T08:10:00Z",

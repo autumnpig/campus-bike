@@ -46,6 +46,11 @@ class DemandRulesTest {
     assertThat(reopened).isEqualTo(new RealtimeAlert(true, 2, null));
     var open = new RealtimeAlert(true, 1, finish.plusMinutes(10));
     assertThat(open.observe(policy, 23, finish.plusMinutes(9), 10)).isEqualTo(open);
+    // 任务 08:00 结束后库存维持在 23 直到 08:10 解除告警，不得重新开启额外 10 分钟冷却
+    var clearedAtExpiry = open.observe(policy, 24, finish.plusMinutes(10), 10);
+    assertThat(clearedAtExpiry.open()).isFalse();
+    assertThat(clearedAtExpiry.cooldownUntil()).isEqualTo(finish.plusMinutes(10));
+    assertThat(clearedAtExpiry.observe(policy, 5, finish.plusMinutes(11), 10).open()).isTrue();
   }
 
   @Test

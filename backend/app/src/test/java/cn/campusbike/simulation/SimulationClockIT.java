@@ -239,7 +239,7 @@ class SimulationClockIT {
     assertThat(trace.entries.subList(0, 6))
         .containsExactly(
             "PAUSED_RETRY:0", "TRANSPORT:0", "RETRY:0", "EVENT:3", "DISPATCH:3", "AUDIT:3");
-    assertThat(trace.entries).containsSubsequence("TRANSPORT:3", "RETRY:3", "AUDIT:3");
+    assertThat(trace.entries).containsSubsequence("TRANSPORT:3", "RETRY:3", "EVENT:3", "AUDIT:3");
     var beforeResume = clock.state();
     trace.entries.clear();
     clock.start(beforeResume.configVersion(), command());
@@ -326,6 +326,46 @@ class SimulationClockIT {
     assertThat(clock.state().clock()).isEqualTo(Clock.FAULTED);
     assertThat(clock.state().lastCode()).isEqualTo(5003);
     assertThat(clock.state().simAt()).isEqualTo(DEFAULT_START);
+  }
+
+  @Test
+  void freezesWhenTruckCargoOrReservationsDoNotMatchLedger() {
+    long roundWithOrphanCargo = newRound(DEFAULT_START);
+    Long stationId =
+        jdbc.queryForObject(
+            "SELECT station_id FROM station_inventory WHERE run_id = ? AND on_hand >= 10 LIMIT 1",
+            Long.class,
+            roundWithOrphanCargo);
+    Long truckId =
+        jdbc.queryForObject(
+            "SELECT id FROM dispatch_truck WHERE run_id = ? LIMIT 1",
+            Long.class,
+            roundWithOrphanCargo);
+    // 全校总量仍为 720，但车载 10 辆缺乏对应的 LOAD 流水
+    jdbc.update(
+        "UPDATE station_inventory SET on_hand = on_hand - 10 WHERE run_id = ? AND station_id = ?",
+        roundWithOrphanCargo,
+        stationId);
+    jdbc.update("UPDATE dispatch_truck SET cargo = 10 WHERE id = ?", truckId);
+    clock.recover();
+    assertThat(clock.state().clock()).isEqualTo(Clock.FAULTED);
+    assertThat(clock.state().lastCode()).isEqualTo(5002);
+
+    long roundWithOrphanReservation = newRound(DEFAULT_START);
+    Long destStationId =
+        jdbc.queryForObject(
+            "SELECT i.station_id FROM station_inventory i JOIN station s ON s.id = i.station_id"
+                + " WHERE i.run_id = ? AND s.capacity - i.on_hand >= 5 LIMIT 1",
+            Long.class,
+            roundWithOrphanReservation);
+    // 全校总量仍为 720，但目的站 reserved_in = 5 缺乏对应未提交 UNLOAD 批次
+    jdbc.update(
+        "UPDATE station_inventory SET reserved_in = 5 WHERE run_id = ? AND station_id = ?",
+        roundWithOrphanReservation,
+        destStationId);
+    clock.recover();
+    assertThat(clock.state().clock()).isEqualTo(Clock.FAULTED);
+    assertThat(clock.state().lastCode()).isEqualTo(5002);
   }
 
   private PlayResult playAtSpeed(int speed) {
@@ -545,6 +585,9 @@ class SimulationClockIT {
 
         @Override
         public void onPhase(SimulationPhase phase, Context context) {
+          if (!context.minuteBoundary()) {
+            return;
+          }
           // 父进程在读取到已提交的 EVENT 阶段后终止子进程。
           try {
             new CountDownLatch(1).await();

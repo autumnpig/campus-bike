@@ -12,6 +12,8 @@ import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
 import cn.campusbike.campus.persistence.StationPolicyEntity;
 import cn.campusbike.campus.persistence.StationPolicyMapper;
+import cn.campusbike.campus.persistence.StationQuery;
+import cn.campusbike.campus.persistence.StationSortColumn;
 import cn.campusbike.http.ApiException;
 import cn.campusbike.http.ErrorCode;
 import cn.campusbike.inventory.application.InventoryService;
@@ -21,12 +23,15 @@ import cn.campusbike.simulation.domain.InventorySource.Snapshot;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -109,9 +114,72 @@ public class ScenarioBootstrapService {
         });
   }
 
+  /** 捕获当前站点、策略与启用事件的只读配置快照，供新轮次与归档轮次冻结使用。 */
+  public ObjectNode captureConfigSnapshot() {
+    var root = json.createObjectNode();
+    var stationList =
+        stations.findPage(
+            new StationQuery(null, null, StationSortColumn.ID, false, 0, Integer.MAX_VALUE));
+    var stationNodes = root.putArray("stations");
+    for (var station : stationList) {
+      stationNodes
+          .addObject()
+          .put("id", station.id())
+          .put("code", station.code())
+          .put("name", station.name())
+          .put("area", station.area())
+          .put("nodeCode", station.nodeCode())
+          .put("capacity", station.capacity());
+    }
+    var policyNodes = root.putArray("policies");
+    for (var policy : policies.findAll()) {
+      policyNodes
+          .addObject()
+          .put("stationId", policy.stationId())
+          .put("baseTarget", policy.baseTarget())
+          .put("urgentPct", policy.urgentPct())
+          .put("triggerPct", policy.triggerPct())
+          .put("clearPct", policy.clearPct())
+          .put("cooldownMinutes", policy.cooldownMinutes());
+    }
+    var enabledEvents = events.findAllEnabled();
+    var targetsByEvent = new HashMap<Long, List<EventTargetEntity>>();
+    if (!enabledEvents.isEmpty()) {
+      var eventIds = enabledEvents.stream().map(CampusEventEntity::id).toList();
+      for (var target : targets.findByEventIds(eventIds)) {
+        targetsByEvent
+            .computeIfAbsent(target.eventId(), ignored -> new java.util.ArrayList<>())
+            .add(target);
+      }
+    }
+    var eventNodes = root.putArray("events");
+    for (var event : enabledEvents) {
+      var eventNode =
+          eventNodes
+              .addObject()
+              .put("id", event.id())
+              .put("name", event.name())
+              .put("kind", event.kind())
+              .put("localTime", DateTimeFormatter.ISO_LOCAL_TIME.format(event.localTime()))
+              .put("weekdays", event.weekdays())
+              .put("enabled", event.enabled());
+      var targetNodes = eventNode.putArray("targets");
+      for (var target : targetsByEvent.getOrDefault(event.id(), List.of())) {
+        targetNodes
+            .addObject()
+            .put("stationId", target.stationId())
+            .put("targetMode", target.targetMode())
+            .put("targetValue", target.targetValue())
+            .put("direction", target.direction())
+            .put("rationale", target.rationale());
+      }
+    }
+    return root;
+  }
+
   private long insertRound(Snapshot initial) {
     var at = LocalDateTime.ofInstant(initial.startAt(), UTC);
-    var snapshot = json.createObjectNode();
+    var snapshot = captureConfigSnapshot();
     snapshot.set("catalog", json.valueToTree(catalog));
     snapshot.set("initialOnHandByStationCode", json.valueToTree(initial.onHandByStationCode()));
     var byStationId = new HashMap<Long, Integer>();
