@@ -140,16 +140,27 @@ public class BatchRetryService {
                         throw new ApiException(ErrorCode.NOT_FOUND, "执行批次不存在");
                       }
                       DispatchTripEntity trip = trips.findByIdForUpdate(batch.tripId());
-                      DispatchPlanEntity plan = plans.findByIdForUpdate(trip.planId());
-                      if (plan == null || plan.runId() != run.id()) {
+                      DispatchPlanEntity plan =
+                          trip == null ? null : plans.findByIdForUpdate(trip.planId());
+                      if (trip == null || plan == null || plan.runId() != run.id()) {
                         throw new ApiException(ErrorCode.STATE_CONFLICT, "归档轮次批次只读，禁止重试");
+                      }
+                      if ("SUCCESS".equals(batch.state()) || "CANCELLED".equals(batch.state())) {
+                        throw new ApiException(ErrorCode.STATE_CONFLICT, "已完成或已取消的批次禁止重试");
                       }
                       if ("FAILED".equals(batch.state())
                           || batch.retryCount() >= MAX_RETRIES_AFTER_INITIAL) {
                         throw new ApiException(ErrorCode.BATCH_NOT_RETRYABLE, "批次重试次数已耗尽，禁止继续重试");
                       }
+                      if ("BLOCKED".equals(trip.state()) || "CANCELLED".equals(trip.state())) {
+                        throw new ApiException(ErrorCode.STATE_CONFLICT, "趟次已冻结或已取消，禁止重试");
+                      }
                       if (!"RETRY_WAIT".equals(batch.state())) {
                         throw new ApiException(ErrorCode.STATE_CONFLICT, "仅等待重试中的批次允许人工重试");
+                      }
+                      LocalDateTime realUtc = LocalDateTime.ofInstant(realAt, UTC);
+                      if (batch.retryAt() != null && realUtc.isBefore(batch.retryAt())) {
+                        throw new ApiException(ErrorCode.STATE_CONFLICT, "批次尚未到达允许重试时间");
                       }
                       if (batches.claimRetry(batch.id(), batch.version()) != 1) {
                         throw new ApiException(ErrorCode.STATE_CONFLICT, "批次已被其他执行器领取");

@@ -245,6 +245,8 @@ class BatchExecutionIT {
     assertThat(plans.findById(f.planId).state()).isEqualTo("EXECUTING");
     assertThat(trucks.findById(f.truckId).cargo()).isEqualTo(4);
     assertThat(tasks.findById(f.task1Id).state()).isEqualTo("COMPLETED");
+    assertThat(json.readTree(tasks.findById(f.task1Id).snapshot()).path("closedSimAt").asText())
+        .isEqualTo(f.unload1.dueAt().toString());
     assertThat(tasks.findById(f.task2Id).state()).isEqualTo("EXECUTING");
     assertConservation();
 
@@ -348,21 +350,45 @@ class BatchExecutionIT {
       }
       // attempt 0 (initial)
       execution.executeDueBatches(runId, f.unload2.dueAt(), REAL_NOW.plusSeconds(10));
-      // attempt 1 (auto retry)
+      // attempt 1 (auto retry at REAL_NOW + 20s -> sets retryAt = REAL_NOW + 35s)
       assertThat(
               retry.processDueRetries(
                   runId, f.unload2.dueAt().plusSeconds(5), REAL_NOW.plusSeconds(20)))
           .isEqualTo(1);
-      // attempt 2 (manual retry)
+      // 未到达退避时刻（REAL_NOW + 30s < REAL_NOW + 35s）人工重试必须拒绝 409/2003
+      assertThatThrownBy(
+              () ->
+                  retry.retryManually(
+                      f.unload2.id(),
+                      adminId,
+                      "t18-manual-too-early",
+                      "t18-manual-key-early",
+                      REAL_NOW.plusSeconds(30)))
+          .isInstanceOfSatisfying(
+              ApiException.class,
+              error -> {
+                assertThat(error.httpStatus()).isEqualTo(409);
+                assertThat(error.code()).isEqualTo(2003);
+              });
+      // attempt 2 (manual retry after retryAt = REAL_NOW + 35s)
       var manualOutcome =
           retry.retryManually(
               f.unload2.id(),
               adminId,
               "t18-manual-2",
               "t18-manual-key-2",
-              REAL_NOW.plusSeconds(30));
+              REAL_NOW.plusSeconds(40));
       assertThat(manualOutcome.batchState()).isEqualTo("RETRY_WAIT");
       assertThat(manualOutcome.retryCount()).isEqualTo(2);
+      // 同一幂等键重放不得增加 retryCount
+      var replayedManual =
+          retry.retryManually(
+              f.unload2.id(),
+              adminId,
+              "t18-manual-2-replay",
+              "t18-manual-key-2",
+              REAL_NOW.plusSeconds(45));
+      assertThat(replayedManual.retryCount()).isEqualTo(2);
       // attempt 3 (final auto retry -> exhausts)
       assertThat(
               retry.processDueRetries(
@@ -526,6 +552,25 @@ class BatchExecutionIT {
                 Long.class,
                 f.unload2.id()))
         .isEqualTo(1L);
+    inventory.verifyRecoveryConsistency(runId);
+  }
+
+  @Test
+  void recoversUncommittedProcessingBatchIntoRetryWaitWithFailureRecord() {
+    Fixture f = prepareTwoStopMergedTrip();
+    execution.executeDueBatches(runId, f.loadBatch.dueAt(), REAL_NOW);
+    assertThat(batches.claim(f.unload1.id(), batches.findById(f.unload1.id()).version()))
+        .isEqualTo(1);
+    assertThat(batches.findById(f.unload1.id()).state()).isEqualTo("PROCESSING");
+
+    // 无对应实物流水的 PROCESSING 批次恢复后退回 RETRY_WAIT，并登记 attemptNo=0 的失败记录
+    execution.recoverProcessingBatches(runId, f.unload1.dueAt(), REAL_NOW.plusSeconds(5));
+    ExecutionBatchEntity recovered = batches.findById(f.unload1.id());
+    assertThat(recovered.state()).isEqualTo("RETRY_WAIT");
+    assertThat(recovered.retryCount()).isZero();
+    assertThat(failures.findByBatchId(f.unload1.id()))
+        .extracting(BatchFailureEntity::attemptNo)
+        .containsExactly(0);
     inventory.verifyRecoveryConsistency(runId);
   }
 

@@ -285,7 +285,8 @@ public class BatchExecutionService {
             return null;
           }
           if ("PENDING".equals(plan.state())) {
-            plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version());
+            requireUpdated(
+                plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version()));
           }
           return new ClaimedBatch(
               runId,
@@ -308,54 +309,70 @@ public class BatchExecutionService {
       return;
     }
     Instant simInstant = simAt.toInstant(UTC);
-    for (DispatchTripEntity trip : activeTrips) {
-      if ("BLOCKED".equals(trip.state())) {
+    for (DispatchTripEntity candidate : activeTrips) {
+      if ("BLOCKED".equals(candidate.state())) {
         continue;
       }
-      JsonNode route = readJson(trip.route());
-      if (route == null || route.isEmpty()) {
-        continue;
-      }
-      String desiredState = null;
-      if ("RESERVED".equals(trip.state())) {
-        String pickupArriveText = route.path("pickupArriveAt").asText(null);
-        if (pickupArriveText != null && !simInstant.isBefore(Instant.parse(pickupArriveText))) {
-          desiredState = "LOADING";
-        }
-      } else if ("DEPARTED".equals(trip.state())) {
-        List<ExecutionBatchEntity> tripBatches = batches.findByTripId(trip.id());
-        ExecutionBatchEntity nextPendingUnload =
-            tripBatches.stream()
-                .filter(b -> "UNLOAD".equals(b.stage()) && "PENDING".equals(b.state()))
-                .findFirst()
-                .orElse(null);
-        if (nextPendingUnload != null) {
-          JsonNode stopNode = findStopNode(route, nextPendingUnload.stopNo());
-          String arriveText = stopNode == null ? null : stopNode.path("arriveAt").asText(null);
-          if (arriveText != null && !simInstant.isBefore(Instant.parse(arriveText))) {
-            desiredState = "UNLOADING";
-          }
-        }
-      }
-      if (desiredState != null) {
-        String targetState = desiredState;
-        shortTx.executeWithoutResult(
-            status -> {
-              DispatchTruckEntity truck = trucks.findByIdForUpdate(trip.truckId());
-              if (truck != null
-                  && !targetState.equals(truck.state())
-                  && !"BLOCKED".equals(truck.state())
-                  && !"IDLE".equals(truck.state())) {
-                trucks.updateRuntime(
-                    truck.id(),
-                    targetState,
-                    truck.nodeCode(),
-                    truck.cargo(),
-                    truck.availableAt(),
-                    truck.version());
+      shortTx.executeWithoutResult(
+          status -> {
+            SimulationRunEntity run = runs.findActiveForUpdate();
+            if (run == null
+                || run.id() != runId
+                || "FAULTED".equals(run.clock())
+                || !("RUNNING".equals(run.clock())
+                    || ("PAUSED".equals(run.clock()) && run.stepTargetSimAt() != null))) {
+              return;
+            }
+            DispatchTripEntity trip = trips.findByIdForUpdate(candidate.id());
+            if (trip == null || isTerminalTrip(trip)) {
+              return;
+            }
+            JsonNode route = readJson(trip.route());
+            if (route == null || route.isEmpty()) {
+              return;
+            }
+            String expectedTruckState = null;
+            String targetTruckState = null;
+            if ("RESERVED".equals(trip.state())) {
+              String pickupArriveText = route.path("pickupArriveAt").asText(null);
+              if (pickupArriveText != null
+                  && !simInstant.isBefore(Instant.parse(pickupArriveText))) {
+                expectedTruckState = "TO_PICKUP";
+                targetTruckState = "LOADING";
               }
-            });
-      }
+            } else if ("DEPARTED".equals(trip.state())) {
+              ExecutionBatchEntity nextUnload =
+                  batches.findByTripId(trip.id()).stream()
+                      .filter(
+                          b ->
+                              "UNLOAD".equals(b.stage())
+                                  && !TERMINAL_BATCH_STATES.contains(b.state()))
+                      .findFirst()
+                      .orElse(null);
+              if (nextUnload != null && "PENDING".equals(nextUnload.state())) {
+                JsonNode stopNode = findStopNode(route, nextUnload.stopNo());
+                String arriveText =
+                    stopNode == null ? null : stopNode.path("arriveAt").asText(null);
+                if (arriveText != null && !simInstant.isBefore(Instant.parse(arriveText))) {
+                  expectedTruckState = "IN_TRANSIT";
+                  targetTruckState = "UNLOADING";
+                }
+              }
+            }
+            if (targetTruckState != null) {
+              DispatchTruckEntity truck = trucks.findByIdForUpdate(trip.truckId());
+              if (truck != null && expectedTruckState.equals(truck.state())) {
+                requireUpdated(
+                    trucks.updateRuntime(
+                        truck.id(),
+                        targetTruckState,
+                        truck.nodeCode(),
+                        truck.cargo(),
+                        truck.availableAt(),
+                        truck.version()));
+              }
+            }
+          });
     }
   }
 
@@ -365,40 +382,56 @@ public class BatchExecutionService {
     if (timeoutSeconds > 0) {
       jdbc.execute("SET SESSION innodb_lock_wait_timeout = " + timeoutSeconds);
     }
-    SimulationRunEntity run = runs.findActiveForUpdate();
-    if (run == null || run.id() != claimed.runId()) {
-      throw new ApiException(ErrorCode.STATE_CONFLICT, "批次所属轮次已非活动轮次");
-    }
-    if ("FAULTED".equals(run.clock())) {
-      throw new ApiException(ErrorCode.INVARIANT_VIOLATION);
-    }
+    try {
+      SimulationRunEntity run = runs.findActiveForUpdate();
+      if (run == null || run.id() != claimed.runId()) {
+        throw new ApiException(ErrorCode.STATE_CONFLICT, "批次所属轮次已非活动轮次");
+      }
+      if ("FAULTED".equals(run.clock())) {
+        throw new ApiException(ErrorCode.INVARIANT_VIOLATION);
+      }
 
-    DispatchPlanEntity plan = plans.findByIdForUpdate(claimed.planId());
-    DispatchTripEntity trip = trips.findByIdForUpdate(claimed.tripId());
-    ExecutionBatchEntity batch = batches.findByIdForUpdate(claimed.batchId());
-    if (plan == null || trip == null || batch == null) {
-      throw new ApiException(ErrorCode.NOT_FOUND, "批次、趟次或方案不存在");
-    }
-    if ("SUCCESS".equals(batch.state())) {
-      return new ExecutionOutcome(batch.id(), "SUCCESS", batch.retryCount(), 0, plan.state());
-    }
-    if (!"PROCESSING".equals(batch.state())) {
-      throw new ApiException(ErrorCode.STATE_CONFLICT, "批次不处于处理中状态");
-    }
+      DispatchPlanEntity plan = plans.findByIdForUpdate(claimed.planId());
+      DispatchTripEntity trip = trips.findByIdForUpdate(claimed.tripId());
+      ExecutionBatchEntity batch = batches.findByIdForUpdate(claimed.batchId());
+      if (plan == null || trip == null || batch == null) {
+        throw new ApiException(ErrorCode.NOT_FOUND, "批次、趟次或方案不存在");
+      }
+      if ("SUCCESS".equals(batch.state())) {
+        return new ExecutionOutcome(batch.id(), "SUCCESS", batch.retryCount(), 0, plan.state());
+      }
+      if (!"PROCESSING".equals(batch.state())) {
+        throw new ApiException(ErrorCode.STATE_CONFLICT, "批次不处于处理中状态");
+      }
 
-    if ("PENDING".equals(plan.state())) {
-      plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version());
-      plan = plans.findByIdForUpdate(plan.id());
-    }
+      if ("PENDING".equals(plan.state())) {
+        requireUpdated(
+            plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version()));
+        plan = plans.findByIdForUpdate(plan.id());
+      }
 
-    if ("LOAD".equals(batch.stage())) {
-      inventory.commitLoad(
+      if ("LOAD".equals(batch.stage())) {
+        inventory.commitLoad(
+            claimed.runId(),
+            batch.id(),
+            batch.stationId(),
+            trip.truckId(),
+            batch.quantity(),
+            simAt);
+        return finalizeLoadInLockedTx(run, plan, trip, batch, simAt, adminId, requestId);
+      }
+      inventory.commitUnload(
           claimed.runId(), batch.id(), batch.stationId(), trip.truckId(), batch.quantity(), simAt);
-      return finalizeLoadInLockedTx(run, plan, trip, batch, simAt, adminId, requestId);
+      return finalizeUnloadInLockedTx(run, plan, trip, batch, simAt, adminId, requestId);
+    } finally {
+      if (timeoutSeconds > 0) {
+        try {
+          jdbc.execute("SET SESSION innodb_lock_wait_timeout = DEFAULT");
+        } catch (RuntimeException ignored) {
+          // 连接可能已失效，避免覆盖原始业务/锁异常。
+        }
+      }
     }
-    inventory.commitUnload(
-        claimed.runId(), batch.id(), batch.stationId(), trip.truckId(), batch.quantity(), simAt);
-    return finalizeUnloadInLockedTx(run, plan, trip, batch, simAt, adminId, requestId);
   }
 
   private ExecutionOutcome finalizeLoadInLockedTx(
@@ -409,23 +442,29 @@ public class BatchExecutionService {
       LocalDateTime simAt,
       Long adminId,
       String requestId) {
-    batches.updateState(batch.id(), "SUCCESS", 0, simAt, batch.version());
+    requireUpdated(batches.updateState(batch.id(), "SUCCESS", 0, simAt, batch.version()));
 
     if ("RESERVED".equals(trip.state())) {
-      trips.markDeparted(trip.id(), simAt, trip.version());
+      requireUpdated(trips.markDeparted(trip.id(), simAt, trip.version()));
       trip = trips.findByIdForUpdate(trip.id());
     }
     int deadheadDistance = deadheadDistanceM(trip.route());
     if (deadheadDistance > trip.traveledM()) {
-      trips.updateTraveled(trip.id(), deadheadDistance, trip.version());
+      requireUpdated(trips.updateTraveled(trip.id(), deadheadDistance, trip.version()));
       trip = trips.findByIdForUpdate(trip.id());
     }
 
     StationEntity pickupStation = stations.findById(batch.stationId());
     DispatchTruckEntity truck = trucks.findByIdForUpdate(trip.truckId());
     String nextNode = pickupStation != null ? pickupStation.nodeCode() : truck.nodeCode();
-    trucks.updateRuntime(
-        truck.id(), "IN_TRANSIT", nextNode, truck.cargo(), truck.availableAt(), truck.version());
+    requireUpdated(
+        trucks.updateRuntime(
+            truck.id(),
+            "IN_TRANSIT",
+            nextNode,
+            truck.cargo(),
+            truck.availableAt(),
+            truck.version()));
 
     List<Long> taskIds =
         allocations.findByTripId(trip.id()).stream()
@@ -436,7 +475,7 @@ public class BatchExecutionService {
     for (long taskId : taskIds) {
       DispatchTaskEntity task = tasks.findByIdForUpdate(taskId);
       if (task != null && "CLAIMED".equals(task.state())) {
-        tasks.updateState(task.id(), "EXECUTING", 0, task.version());
+        requireUpdated(tasks.updateState(task.id(), "EXECUTING", 0, task.version()));
       }
     }
 
@@ -468,7 +507,7 @@ public class BatchExecutionService {
       LocalDateTime simAt,
       Long adminId,
       String requestId) {
-    batches.updateState(batch.id(), "SUCCESS", 0, simAt, batch.version());
+    requireUpdated(batches.updateState(batch.id(), "SUCCESS", 0, simAt, batch.version()));
 
     List<TripAllocationEntity> stopAllocations =
         allocations.findByTripId(trip.id()).stream()
@@ -479,12 +518,13 @@ public class BatchExecutionService {
       TripAllocationEntity lockedAlloc = allocations.findByIdForUpdate(allocation.id());
       int newlyDelivered = lockedAlloc.quantity() - lockedAlloc.delivered();
       if (newlyDelivered > 0) {
-        allocations.updateDelivered(
-            lockedAlloc.id(), lockedAlloc.quantity(), lockedAlloc.version());
+        requireUpdated(
+            allocations.updateDelivered(
+                lockedAlloc.id(), lockedAlloc.quantity(), lockedAlloc.version()));
         lockedAlloc = allocations.findByIdForUpdate(lockedAlloc.id());
       }
       if (lockedAlloc.activeTaskId() != null) {
-        allocations.releaseActiveTask(lockedAlloc.id(), lockedAlloc.version());
+        requireUpdated(allocations.releaseActiveTask(lockedAlloc.id(), lockedAlloc.version()));
       }
 
       if (newlyDelivered > 0) {
@@ -494,8 +534,8 @@ public class BatchExecutionService {
           int nextPending = Math.max(0, task.claimedPending() - newlyDelivered);
           // 先扣减 claimed_pending 再增加 delivered，满足 V6 约束 ck_dispatch_task_claimed (delivered +
           // claimed_pending <= quantity)。
-          tasks.updateClaimedPending(task.id(), nextPending, task.version());
-          tasks.updateDelivered(task.id(), nextDelivered, task.version() + 1);
+          requireUpdated(tasks.updateClaimedPending(task.id(), nextPending, task.version()));
+          requireUpdated(tasks.updateDelivered(task.id(), nextDelivered, task.version() + 1));
           String nextTaskState;
           if (nextDelivered >= task.quantity()) {
             nextTaskState = "COMPLETED";
@@ -504,7 +544,16 @@ public class BatchExecutionService {
           } else {
             nextTaskState = "WAITING";
           }
-          tasks.releaseClaim(task.id(), nextTaskState, task.version() + 2);
+          requireUpdated(tasks.releaseClaim(task.id(), nextTaskState, task.version() + 2));
+          if ("COMPLETED".equals(nextTaskState) || "CANCELLED".equals(nextTaskState)) {
+            requireUpdated(
+                jdbc.update(
+                    "UPDATE dispatch_task SET snapshot = JSON_SET(snapshot, '$.closedSimAt', ?),"
+                        + " version = version + 1 WHERE id = ? AND version = ?",
+                    simAt.toString(),
+                    task.id(),
+                    task.version() + 3));
+          }
           if ("COMPENSATION".equals(task.source())) {
             advanceReversalProgress(task.id(), newlyDelivered);
           }
@@ -514,7 +563,7 @@ public class BatchExecutionService {
 
     int stopDistance = cumulativeDistanceThroughStop(trip.route(), batch.stopNo());
     if (stopDistance > trip.traveledM()) {
-      trips.updateTraveled(trip.id(), stopDistance, trip.version());
+      requireUpdated(trips.updateTraveled(trip.id(), stopDistance, trip.version()));
       trip = trips.findByIdForUpdate(trip.id());
     }
 
@@ -523,8 +572,14 @@ public class BatchExecutionService {
             .flatMap(t -> allocations.findByTripId(t.id()).stream())
             .mapToInt(TripAllocationEntity::delivered)
             .sum();
-    plans.updateProgress(
-        plan.id(), plan.state(), nextDelivered, plan.finishAt(), plan.resultCode(), plan.version());
+    requireUpdated(
+        plans.updateProgress(
+            plan.id(),
+            plan.state(),
+            nextDelivered,
+            plan.finishAt(),
+            plan.resultCode(),
+            plan.version()));
     plan = plans.findByIdForUpdate(plan.id());
 
     StationEntity dropStation = stations.findById(batch.stationId());
@@ -536,20 +591,23 @@ public class BatchExecutionService {
         tripBatches.stream().allMatch(b -> TERMINAL_BATCH_STATES.contains(b.state()));
     if (tripDone) {
       if (trip.distanceM() > trip.traveledM()) {
-        trips.updateTraveled(trip.id(), trip.distanceM(), trip.version());
+        requireUpdated(trips.updateTraveled(trip.id(), trip.distanceM(), trip.version()));
         trip = trips.findByIdForUpdate(trip.id());
       }
-      trips.releaseActiveTruck(trip.id(), "COMPLETED", simAt, trip.version());
-      trucks.updateRuntime(truck.id(), "IDLE", stopNodeCode, truck.cargo(), simAt, truck.version());
+      requireUpdated(trips.releaseActiveTruck(trip.id(), "COMPLETED", simAt, trip.version()));
+      requireUpdated(
+          trucks.updateRuntime(
+              truck.id(), "IDLE", stopNodeCode, truck.cargo(), simAt, truck.version()));
       plan = settlePlanInLockedTx(run, plan, simAt, adminId, requestId);
     } else {
-      trucks.updateRuntime(
-          truck.id(),
-          "IN_TRANSIT",
-          stopNodeCode,
-          truck.cargo(),
-          truck.availableAt(),
-          truck.version());
+      requireUpdated(
+          trucks.updateRuntime(
+              truck.id(),
+              "IN_TRANSIT",
+              stopNodeCode,
+              truck.cargo(),
+              truck.availableAt(),
+              truck.version()));
     }
 
     audit(
@@ -586,7 +644,8 @@ public class BatchExecutionService {
     }
     int nextCompensated = Math.min(locked.quantity(), locked.compensated() + deliveredDelta);
     String nextState = nextCompensated >= locked.quantity() ? "COMPENSATED" : "COMPENSATING";
-    reversals.updateCompensated(locked.id(), nextCompensated, nextState, 0, locked.version());
+    requireUpdated(
+        reversals.updateCompensated(locked.id(), nextCompensated, nextState, 0, locked.version()));
   }
 
   private ExecutionOutcome handleBatchFailure(
@@ -607,7 +666,7 @@ public class BatchExecutionService {
     }
 
     boolean retryable = isTransientFailure(failure);
-    int errorCode = resolveErrorCode(failure, retryable);
+    int errorCode = resolveErrorCode(failure);
     String sanitizedDetail = sanitizeFailureMessage(failure);
     LOGGER.warn(
         "批次执行失败 batchId={} tripId={} attemptNo={} retryable={} code={} detail={}",
@@ -628,13 +687,30 @@ public class BatchExecutionService {
           DispatchPlanEntity plan = plans.findByIdForUpdate(claimed.planId());
           DispatchTripEntity trip = trips.findByIdForUpdate(claimed.tripId());
           ExecutionBatchEntity batch = batches.findByIdForUpdate(claimed.batchId());
-          if (batch == null || "SUCCESS".equals(batch.state())) {
+          if (batch == null || plan == null || trip == null) {
             return new ExecutionOutcome(
-                claimed.batchId(),
-                "SUCCESS",
-                batch == null ? claimed.retryCountAfterClaim() : batch.retryCount(),
-                0,
-                plan == null ? "SUCCESS" : plan.state());
+                claimed.batchId(), "FAILED", claimed.retryCountAfterClaim(), errorCode, "FAILED");
+          }
+          InventoryMovementEntity committedInLock = movements.findByBatchId(batch.id());
+          if (committedInLock != null) {
+            if ("SUCCESS".equals(batch.state())) {
+              return new ExecutionOutcome(
+                  batch.id(), "SUCCESS", batch.retryCount(), 0, plan.state());
+            }
+            if ("PENDING".equals(plan.state())) {
+              requireUpdated(
+                  plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version()));
+              plan = plans.findByIdForUpdate(plan.id());
+            }
+            return "LOAD".equals(batch.stage())
+                ? finalizeLoadInLockedTx(
+                    run, plan, trip, batch, committedInLock.simAt(), adminId, requestId)
+                : finalizeUnloadInLockedTx(
+                    run, plan, trip, batch, committedInLock.simAt(), adminId, requestId);
+          }
+          if (!"PROCESSING".equals(batch.state())) {
+            return new ExecutionOutcome(
+                batch.id(), batch.state(), batch.retryCount(), batch.resultCode(), plan.state());
           }
 
           recordFailureAttempt(
@@ -644,7 +720,8 @@ public class BatchExecutionService {
             int backoffSeconds = backoffSeconds(batch.retryCount());
             LocalDateTime retryAt =
                 LocalDateTime.ofInstant(realAt.plusSeconds(backoffSeconds), UTC);
-            batches.updateRetryWait(batch.id(), errorCode, retryAt, batch.version());
+            requireUpdated(
+                batches.updateRetryWait(batch.id(), errorCode, retryAt, batch.version()));
             audit(
                 run.id(),
                 simAt,
@@ -668,17 +745,19 @@ public class BatchExecutionService {
           }
 
           // 重试耗尽或不可重试故障：冻结故障车、趟次进入 BLOCKED，保留载货与预留，并结算方案。
-          batches.updateState(batch.id(), "FAILED", errorCode, simAt, batch.version());
-          trips.updateFinish(trip.id(), "BLOCKED", simAt, trip.version());
+          requireUpdated(
+              batches.updateState(batch.id(), "FAILED", errorCode, simAt, batch.version()));
+          requireUpdated(trips.updateFinish(trip.id(), "BLOCKED", simAt, trip.version()));
           DispatchTruckEntity truck = trucks.findByIdForUpdate(trip.truckId());
           if (truck != null && !"BLOCKED".equals(truck.state())) {
-            trucks.updateRuntime(
-                truck.id(),
-                "BLOCKED",
-                truck.nodeCode(),
-                truck.cargo(),
-                truck.availableAt(),
-                truck.version());
+            requireUpdated(
+                trucks.updateRuntime(
+                    truck.id(),
+                    "BLOCKED",
+                    truck.nodeCode(),
+                    truck.cargo(),
+                    truck.availableAt(),
+                    truck.version()));
           }
           plan = settlePlanInLockedTx(run, plan, simAt, adminId, requestId);
           audit(
@@ -721,7 +800,8 @@ public class BatchExecutionService {
             return new ExecutionOutcome(batch.id(), "SUCCESS", batch.retryCount(), 0, plan.state());
           }
           if ("PENDING".equals(plan.state())) {
-            plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version());
+            requireUpdated(
+                plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version()));
             plan = plans.findByIdForUpdate(plan.id());
           }
           if ("LOAD".equals(batch.stage())) {
@@ -744,34 +824,101 @@ public class BatchExecutionService {
           if (batch == null || !"PROCESSING".equals(batch.state())) {
             return;
           }
-          if (movements.findByBatchId(batch.id()) != null) {
+          DispatchTripEntity trip = trips.findByIdForUpdate(batch.tripId());
+          DispatchPlanEntity plan = plans.findByIdForUpdate(trip.planId());
+          String recoverReqId = "recover-" + batch.id() + "-a" + batch.retryCount();
+          InventoryMovementEntity committed = movements.findByBatchId(batch.id());
+          if (committed != null) {
+            if ("PENDING".equals(plan.state())) {
+              requireUpdated(
+                  plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version()));
+              plan = plans.findByIdForUpdate(plan.id());
+            }
+            if ("LOAD".equals(batch.stage())) {
+              finalizeLoadInLockedTx(run, plan, trip, batch, committed.simAt(), null, recoverReqId);
+            } else {
+              finalizeUnloadInLockedTx(
+                  run, plan, trip, batch, committed.simAt(), null, recoverReqId);
+            }
             return;
           }
+          String detail = "进程中断导致未完成批次恢复";
           if (batch.retryCount() < MAX_RETRIES_AFTER_INITIAL) {
-            LocalDateTime retryAt = LocalDateTime.ofInstant(realAt, UTC);
-            batches.updateRetryWait(
-                batch.id(), ErrorCode.INTERNAL_ERROR.code(), retryAt, batch.version());
-          } else {
-            DispatchTripEntity trip = trips.findByIdForUpdate(batch.tripId());
-            DispatchPlanEntity plan = plans.findByIdForUpdate(trip.planId());
-            batches.updateState(
+            recordFailureAttempt(
                 batch.id(),
+                batch.retryCount(),
+                ErrorCode.INTERNAL_ERROR.code(),
+                true,
+                detail,
+                recoverReqId);
+            LocalDateTime retryAt = LocalDateTime.ofInstant(realAt, UTC);
+            requireUpdated(
+                batches.updateRetryWait(
+                    batch.id(), ErrorCode.INTERNAL_ERROR.code(), retryAt, batch.version()));
+            audit(
+                run.id(),
+                run.simAt(),
+                null,
+                recoverReqId,
+                "BATCH_RETRY_WAIT",
+                plan.source(),
+                "FAILED",
+                ErrorCode.INTERNAL_ERROR.code(),
+                batch.stationId(),
+                null,
+                plan.id(),
+                batch.id(),
+                json.createObjectNode()
+                    .put("attemptNo", batch.retryCount())
+                    .put("retryCount", batch.retryCount())
+                    .put("retryAt", retryAt.toInstant(UTC).toString())
+                    .put("detail", detail));
+          } else {
+            recordFailureAttempt(
+                batch.id(),
+                batch.retryCount(),
+                ErrorCode.BATCH_NOT_RETRYABLE.code(),
+                false,
+                detail,
+                recoverReqId);
+            requireUpdated(
+                batches.updateState(
+                    batch.id(),
+                    "FAILED",
+                    ErrorCode.BATCH_NOT_RETRYABLE.code(),
+                    run.simAt(),
+                    batch.version()));
+            requireUpdated(trips.updateFinish(trip.id(), "BLOCKED", run.simAt(), trip.version()));
+            DispatchTruckEntity truck = trucks.findByIdForUpdate(trip.truckId());
+            if (truck != null && !"BLOCKED".equals(truck.state())) {
+              requireUpdated(
+                  trucks.updateRuntime(
+                      truck.id(),
+                      "BLOCKED",
+                      truck.nodeCode(),
+                      truck.cargo(),
+                      truck.availableAt(),
+                      truck.version()));
+            }
+            plan = settlePlanInLockedTx(run, plan, run.simAt(), null, recoverReqId);
+            audit(
+                run.id(),
+                run.simAt(),
+                null,
+                recoverReqId,
+                "BATCH_FAILED",
+                plan.source(),
                 "FAILED",
                 ErrorCode.BATCH_NOT_RETRYABLE.code(),
-                run.simAt(),
-                batch.version());
-            trips.updateFinish(trip.id(), "BLOCKED", run.simAt(), trip.version());
-            DispatchTruckEntity truck = trucks.findByIdForUpdate(trip.truckId());
-            if (truck != null) {
-              trucks.updateRuntime(
-                  truck.id(),
-                  "BLOCKED",
-                  truck.nodeCode(),
-                  truck.cargo(),
-                  truck.availableAt(),
-                  truck.version());
-            }
-            settlePlanInLockedTx(run, plan, run.simAt(), null, "recover-" + batch.id());
+                batch.stationId(),
+                null,
+                plan.id(),
+                batch.id(),
+                json.createObjectNode()
+                    .put("attemptNo", batch.retryCount())
+                    .put("retryCount", batch.retryCount())
+                    .put("planState", plan.state())
+                    .put("detail", detail));
           }
         });
   }
@@ -793,6 +940,11 @@ public class BatchExecutionService {
       return plan;
     }
 
+    if ("PENDING".equals(plan.state())) {
+      requireUpdated(plans.updateState(plan.id(), "EXECUTING", plan.resultCode(), plan.version()));
+      plan = plans.findByIdForUpdate(plan.id());
+    }
+
     String finalState;
     int resultCode = 0;
     if (plan.delivered() >= plan.claimed()) {
@@ -805,18 +957,20 @@ public class BatchExecutionService {
       resultCode = firstPlanFailureCode(allTrips);
     }
 
-    plans.updateProgress(
-        plan.id(), finalState, plan.delivered(), simAt, resultCode, plan.version());
+    requireUpdated(
+        plans.updateProgress(
+            plan.id(), finalState, plan.delivered(), simAt, resultCode, plan.version()));
     DispatchPlanEntity settled = plans.findByIdForUpdate(plan.id());
 
     long throughMovementId = reporting.findMaxMovementIdByRunId(run.id());
     String updatedSnapshot = mergeSettlementSnapshot(run, settled, simAt, throughMovementId);
-    jdbc.update(
-        "UPDATE dispatch_plan SET snapshot = ?, version = version + 1"
-            + " WHERE id = ? AND version = ?",
-        updatedSnapshot,
-        settled.id(),
-        settled.version());
+    requireUpdated(
+        jdbc.update(
+            "UPDATE dispatch_plan SET snapshot = ?, version = version + 1"
+                + " WHERE id = ? AND version = ?",
+            updatedSnapshot,
+            settled.id(),
+            settled.version()));
     settled = plans.findByIdForUpdate(plan.id());
 
     audit(
@@ -924,6 +1078,13 @@ public class BatchExecutionService {
         }
       }
     }
+    for (DispatchTripEntity trip : allTrips) {
+      for (ExecutionBatchEntity batch : batches.findByTripId(trip.id())) {
+        if ("CANCELLED".equals(batch.state()) && batch.resultCode() != 0) {
+          return batch.resultCode();
+        }
+      }
+    }
     return allTrips.stream().anyMatch(t -> "BLOCKED".equals(t.state()))
         ? ErrorCode.INTERNAL_ERROR.code()
         : 0;
@@ -985,11 +1146,17 @@ public class BatchExecutionService {
     return false;
   }
 
-  private static int resolveErrorCode(Throwable failure, boolean retryable) {
+  private static int resolveErrorCode(Throwable failure) {
     if (failure instanceof ApiException api) {
       return api.code();
     }
-    return retryable ? ErrorCode.INTERNAL_ERROR.code() : ErrorCode.INTERNAL_ERROR.code();
+    return ErrorCode.INTERNAL_ERROR.code();
+  }
+
+  private static void requireUpdated(int rows) {
+    if (rows != 1) {
+      throw new IllegalStateException("乐观锁条件更新失败，影响行数=" + rows);
+    }
   }
 
   private static String sanitizeFailureMessage(Throwable failure) {
