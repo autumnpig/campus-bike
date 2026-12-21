@@ -44,7 +44,7 @@
   - **必读文档**：`docs/SCENARIO.md`, `docs/DATABASE.md`
   - **验收标准**：单测验证 24 站初始总量恒为 `720`、总容量 `1440`、欧氏边长按米四舍五入且正反双向成对、缺失或负权重在启动校验阶段立即失败；对应验收 `INV-01`。
 
-- [ ] T-06 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04
+- [x] T-06 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04
   - **目标描述**：编写 Flyway 迁移脚本 `V4` 与 `V5`，创建校园配置表（`station`、`station_policy`、`campus_event`、`event_target`）及仿真/库存/车队/流水表（`simulation_run`、`station_inventory`、`dispatch_truck`、`inventory_movement`）
   - **涉及路径**：`backend/app/src/main/resources/db/migration/V4__create_campus_tables.sql`, `backend/app/src/main/resources/db/migration/V5__create_simulation_and_inventory_tables.sql`
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
@@ -84,7 +84,7 @@
 
 ## 阶段三：核心业务引擎
 
-- [ ] T-12 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-05
+- [x] T-12 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-05
   - **目标描述**：在独立纯 Java 模块 `backend/planner` 中实现有向校园路网、全源 Dijkstra 距离矩阵、同长字典序路径还原与不可达显式标记
   - **涉及路径**：`backend/planner/src/main/java/cn/campusbike/planner/graph/`, `backend/planner/src/test/java/cn/campusbike/planner/graph/ShortestPathTest.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/SCENARIO.md`
@@ -182,13 +182,13 @@
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：`npm run lint`、`npm run typecheck`、`npm run test:unit` 通过；单测验证旧轮次/乱序响应被丢弃、401 自动退回登录页、严格遵循黑白主次按钮与等宽数字排版规范。
 
-- [ ] T-27 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
+- [x] T-27 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
   - **目标描述**：实现顶部常驻运行状态栏（轮次、仿真时刻、状态、倍速、自动/手动模式）、仿真控制条（启动/暂停/恢复/停止/仅 PAUSED 可单步/倍速切换）与场景重建确认弹窗（展示在途与故障载货摘要）
   - **涉及路径**：`web/src/components/SimulationBar.vue`, `web/src/components/RebuildRoundDialog.vue` 及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：Vitest 单测覆盖 `PAUSED` 以外禁用单步且聚焦可见禁用原因、手动模式显示在途继续提示、重建弹窗未勾选确认禁止提交、关闭弹窗焦点回归入口按钮。
 
-- [ ] T-28 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
+- [x] T-28 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
   - **目标描述**：实现离线 SVG 校园地图与车辆插值动画组件（2440×760 米等比投影北向上、三苑分区、主干 4px/支路 2px、24 站状态色彩+形状非颜色提示、空驶虚线/载货 4px 实线箭头、合趟卸车序号与车辆位置插值）
   - **涉及路径**：`web/src/components/CampusMapSvg.vue`, `web/src/utils/mapProjection.ts`, `web/src/utils/truckInterpolation.ts` 及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/SCENARIO.md`
@@ -200,7 +200,7 @@
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：1366×768 与 1920×1080 下地图区分别满足最小宽高且导航不被遮挡；任务池展示来源/截止/需求/在途/已送达/可认领/车辆；无直接修改库存或逐单确认按钮；单测与构建通过。
 
-- [ ] T-30 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
+- [x] T-30 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26
   - **目标描述**：安装本地打包的 `echarts` 依赖（本阶段唯一改动 `web/package.json` 的任务）并实现 `/stations` 站点管理主视图，支持按站名/苑区筛选、只读库存展示、编辑站名/容量/基础目标/阈值与冷却、查看当天模拟借还曲线（仅 `RIDE`），并预留 `EventsAndTrucksSection.vue` 挂载位
   - **涉及路径**：`web/package.json`, `web/package-lock.json`, `web/src/views/StationManagementView.vue`, `web/src/components/StationRidesChart.vue`, `web/src/components/EventsAndTrucksSection.vue`（空占位）及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
