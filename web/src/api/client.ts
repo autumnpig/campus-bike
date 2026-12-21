@@ -61,6 +61,7 @@ export class ApiError extends Error {
     readonly requestId: string,
     message: string,
     readonly code = -1,
+    readonly data: unknown = null,
   ) {
     super(message);
     this.name = "ApiError";
@@ -159,6 +160,7 @@ async function parseEnvelope<T>(response: Response, path: string): Promise<T> {
         body.requestId,
         body.message,
         body.code,
+        body.data,
       );
     }
     throw new ApiError(

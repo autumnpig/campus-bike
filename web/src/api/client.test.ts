@@ -105,6 +105,28 @@ describe("HTTP 客户端", () => {
     expect(onExpired).not.toHaveBeenCalled();
   });
 
+  it("错误响应保留 data 字段以支持字段级校验提示", async () => {
+    mockFetch(() =>
+      jsonResponse(
+        {
+          code: 1001,
+          message: "参数无效",
+          requestId: "req-fields",
+          data: { fields: { baseTarget: "基础目标不能小于解除量" } },
+        },
+        400,
+      ),
+    );
+
+    const error = await get("/stations/1/policy").catch(
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).data).toEqual({
+      fields: { baseTarget: "基础目标不能小于解除量" },
+    });
+  });
+
   it("写请求响应头超时 5 秒未返回时不编造假 requestId，提示按原幂等键核实且不自动重发", async () => {
     vi.useFakeTimers();
     const calls = mockFetch((call) => {
