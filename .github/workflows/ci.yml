@@ -50,7 +50,7 @@ jobs:
         run: bash .github/scripts/check-admin-bootstrap.sh
       - name: Install Chromium
         working-directory: web
-        run: npm exec -- playwright install --with-deps chromium
+        run: npm exec -- playwright install --only-shell --with-deps chromium
       - name: Run browser tests against executable JAR
         working-directory: web
         run: npm run test:e2e
