@@ -5,6 +5,9 @@ import cn.campusbike.http.ApiException;
 import cn.campusbike.http.ErrorCode;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -17,18 +20,21 @@ import org.springframework.transaction.annotation.Transactional;
  * 离线校园地图只读组装。
  *
  * <p>地图节点、建筑、路口、车库、有向边与区域完全取自版本化 {@link ScenarioCatalog}，站点数据库编号按站点编码关联，前端无需联网即可用 SVG
- * 渲染。归档轮次返回同一静态路网，并以请求轮次编号作为 {@code roundId}。
+ * 渲染。活动轮次反映线上站点名称，归档轮次优先从冻结 {@code scene_snapshot} 还原历史站点名称并返回轮次自身 {@code scene_version}。
  */
 @Service
 public class MapQueryService {
   private final ScenarioCatalog catalog;
   private final SimulationRunMapper runs;
   private final JdbcTemplate jdbc;
+  private final ObjectMapper json;
 
-  public MapQueryService(ScenarioCatalog catalog, SimulationRunMapper runs, JdbcTemplate jdbc) {
+  public MapQueryService(
+      ScenarioCatalog catalog, SimulationRunMapper runs, JdbcTemplate jdbc, ObjectMapper json) {
     this.catalog = catalog;
     this.runs = runs;
     this.jdbc = jdbc;
+    this.json = json;
   }
 
   /** 读取指定轮次（默认活动轮次）的离线校园地图数据。 */
@@ -36,11 +42,16 @@ public class MapQueryService {
   public CampusMapView campusMap(Long roundId) {
     SimulationRunEntity run = resolveRun(roundId);
     Map<String, Long> stationIdByCode = new HashMap<>();
+    Map<String, String> liveNameByCode = new HashMap<>();
     jdbc.query(
-        "SELECT id, code FROM station",
+        "SELECT id, code, name FROM station",
         resultSet -> {
-          stationIdByCode.put(resultSet.getString("code"), resultSet.getLong("id"));
+          String code = resultSet.getString("code");
+          stationIdByCode.put(code, resultSet.getLong("id"));
+          liveNameByCode.put(code, resultSet.getString("name"));
         });
+    Map<String, String> frozenNameByCode =
+        run.activeSlot() == null ? parseFrozenStationNames(run.sceneSnapshot()) : Map.of();
 
     Map<String, String> areaByStationCode = new HashMap<>();
     for (ScenarioCatalog.Station station : catalog.stations()) {
@@ -55,9 +66,10 @@ public class MapQueryService {
     List<MapNodeView> buildings = new ArrayList<>();
     List<MapStationRefView> stations = new ArrayList<>();
     for (ScenarioCatalog.Station station : catalog.stations()) {
+      String stationName = resolveStationName(station, frozenNameByCode, liveNameByCode);
       nodes.add(
           new MapNodeView(
-              station.code(), "STATION", station.name(), station.area(), station.x(), station.y()));
+              station.code(), "STATION", stationName, station.area(), station.x(), station.y()));
     }
     for (ScenarioCatalog.Building building : catalog.buildings()) {
       MapNodeView view =
@@ -88,11 +100,12 @@ public class MapQueryService {
       if (buildingCode == null) {
         throw new IllegalStateException("标准场景缺少站点建筑: " + station.code());
       }
+      String stationName = resolveStationName(station, frozenNameByCode, liveNameByCode);
       stations.add(
           new MapStationRefView(
               Long.toString(stationId),
               station.code(),
-              station.name(),
+              stationName,
               station.area(),
               station.code(),
               buildingCode));
@@ -117,7 +130,7 @@ public class MapQueryService {
 
     return new CampusMapView(
         Long.toString(run.id()),
-        catalog.scenarioVersion(),
+        run.sceneVersion(),
         catalog.widthM(),
         catalog.heightM(),
         areas,
@@ -125,6 +138,45 @@ public class MapQueryService {
         edges,
         stations,
         List.copyOf(buildings));
+  }
+
+  private String resolveStationName(
+      ScenarioCatalog.Station spec,
+      Map<String, String> frozenNameByCode,
+      Map<String, String> liveNameByCode) {
+    String frozen = frozenNameByCode.get(spec.code());
+    if (frozen != null && !frozen.isBlank()) {
+      return frozen;
+    }
+    String live = liveNameByCode.get(spec.code());
+    if (live != null && !live.isBlank()) {
+      return live;
+    }
+    return spec.name();
+  }
+
+  private Map<String, String> parseFrozenStationNames(String rawSnapshot) {
+    if (rawSnapshot == null || rawSnapshot.isBlank()) {
+      return Map.of();
+    }
+    try {
+      JsonNode root = json.readTree(rawSnapshot);
+      JsonNode stationNodes = root.path("stations");
+      if (!stationNodes.isArray()) {
+        return Map.of();
+      }
+      Map<String, String> result = new HashMap<>();
+      for (JsonNode node : stationNodes) {
+        String code = node.path("code").asText(null);
+        String name = node.path("name").asText(null);
+        if (code != null && !code.isBlank() && name != null && !name.isBlank()) {
+          result.put(code, name);
+        }
+      }
+      return result;
+    } catch (JsonProcessingException ignored) {
+      return Map.of();
+    }
   }
 
   private SimulationRunEntity resolveRun(Long roundId) {

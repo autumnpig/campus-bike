@@ -31,6 +31,7 @@ import cn.campusbike.http.OperationLogMapper;
 import cn.campusbike.inventory.application.InventoryService;
 import cn.campusbike.inventory.persistence.DispatchTruckEntity;
 import cn.campusbike.inventory.persistence.DispatchTruckMapper;
+import cn.campusbike.inventory.persistence.InventoryMovementMapper;
 import cn.campusbike.inventory.persistence.StationInventoryEntity;
 import cn.campusbike.inventory.persistence.StationInventoryMapper;
 import cn.campusbike.planner.graph.DistanceMatrix;
@@ -95,6 +96,7 @@ public class ReversalService {
   private final TripAllocationMapper allocations;
   private final ExecutionBatchMapper batches;
   private final ReversalMapper reversals;
+  private final InventoryMovementMapper movements;
   private final ReportingQueryMapper reporting;
   private final OperationLogMapper logs;
   private final InventoryService inventory;
@@ -119,6 +121,7 @@ public class ReversalService {
       TripAllocationMapper allocations,
       ExecutionBatchMapper batches,
       ReversalMapper reversals,
+      InventoryMovementMapper movements,
       ReportingQueryMapper reporting,
       OperationLogMapper logs,
       InventoryService inventory,
@@ -141,6 +144,7 @@ public class ReversalService {
     this.allocations = allocations;
     this.batches = batches;
     this.reversals = reversals;
+    this.movements = movements;
     this.reporting = reporting;
     this.logs = logs;
     this.inventory = inventory;
@@ -269,7 +273,7 @@ public class ReversalService {
         inventory.releaseReservations(runId, trip.pickupId(), totalRelease, dropoffs, simAt);
       }
       for (ExecutionBatchEntity batch : batches.findByTripId(trip.id())) {
-        if ("PENDING".equals(batch.state())) {
+        if (isCancellableBatchState(batch.state())) {
           requireUpdated(
               batches.updateState(
                   batch.id(),
@@ -412,8 +416,7 @@ public class ReversalService {
             .put("requestKey", requestKey)
             .put("compensate", command.compensate())
             .put("stoppedActiveWork", stoppedActiveWork)
-            .put("lineCount", createdLines.size())
-            .put("reasonText", reasonText));
+            .put("lineCount", createdLines.size()));
     return requestKey;
   }
 
@@ -461,8 +464,11 @@ public class ReversalService {
         cancelEntireReservedTrip(run, trip, tripAllocs, requestKey, command, "PLAN_REVOKE");
         changedAny = true;
       } else {
-        // 已发车趟次不可中断：仅标记关联任务 cancel_requested，当前趟卸车完成后停止余量。
+        // 已发车趟次不可中断：仅对仍由本趟次活动认领的任务标记 cancel_requested，不影响已释放并被新方案认领的任务。
         for (TripAllocationEntity alloc : tripAllocs) {
+          if (alloc.activeTaskId() == null) {
+            continue;
+          }
           DispatchTaskEntity task = tasks.findByIdForUpdate(alloc.taskId());
           if (task != null
               && ACTIVE_TASK_STATES.contains(task.state())
@@ -540,8 +546,7 @@ public class ReversalService {
             .put("requestKey", requestKey)
             .put("compensate", command.compensate())
             .put("changedActiveWork", changedAny)
-            .put("lineCount", createdLines.size())
-            .put("reasonText", reasonText));
+            .put("lineCount", createdLines.size()));
     return requestKey;
   }
 
@@ -598,7 +603,7 @@ public class ReversalService {
     int remainingTripQty = trip.quantity() - releaseQty;
     if (remainingTripQty <= 0) {
       for (ExecutionBatchEntity batch : batches.findByTripId(trip.id())) {
-        if ("PENDING".equals(batch.state())) {
+        if (isCancellableBatchState(batch.state())) {
           requireUpdated(batches.updateState(batch.id(), "CANCELLED", 0, simAt, batch.version()));
         }
       }
@@ -704,7 +709,8 @@ public class ReversalService {
 
     requireUpdated(
         jdbc.update(
-            "UPDATE execution_batch SET quantity = ?, due_at = ?, version = version + 1"
+            "UPDATE execution_batch SET quantity = ?, due_at = ?, state = 'PENDING',"
+                + " retry_at = NULL, result_code = 0, version = version + 1"
                 + " WHERE id = ? AND version = ?",
             remainingTripQty,
             loadDueUtc,
@@ -764,14 +770,26 @@ public class ReversalService {
               .filter(b -> "UNLOAD".equals(b.stage()) && b.stopNo() == stop.stopNo())
               .findFirst()
               .orElse(null);
-      if (unloadBatch != null && "PENDING".equals(unloadBatch.state())) {
+      if (unloadBatch != null && isCancellableBatchState(unloadBatch.state())) {
         requireUpdated(
             jdbc.update(
-                "UPDATE execution_batch SET due_at = ?, version = version + 1"
+                "UPDATE execution_batch SET due_at = ?, state = 'PENDING', retry_at = NULL,"
+                    + " result_code = 0, version = version + 1"
                     + " WHERE id = ? AND version = ?",
                 stopDueUtc,
                 unloadBatch.id(),
                 unloadBatch.version()));
+      }
+      for (TripAllocationEntity alloc : allocations.findByTripId(trip.id())) {
+        if (alloc.stopNo() == stop.stopNo() && alloc.activeTaskId() != null) {
+          requireUpdated(
+              jdbc.update(
+                  "UPDATE trip_allocation SET eta = ?, version = version + 1"
+                      + " WHERE id = ? AND version = ?",
+                  stopDueUtc,
+                  alloc.id(),
+                  alloc.version()));
+        }
       }
       prevNode = dest.nodeCode();
       cursor = finishAt;
@@ -821,7 +839,7 @@ public class ReversalService {
       inventory.releaseReservations(run.id(), trip.pickupId(), totalRelease, dropoffs, simAt);
     }
     for (ExecutionBatchEntity batch : batches.findByTripId(trip.id())) {
-      if ("PENDING".equals(batch.state())) {
+      if (isCancellableBatchState(batch.state())) {
         requireUpdated(batches.updateState(batch.id(), "CANCELLED", 0, simAt, batch.version()));
       }
     }
@@ -1039,8 +1057,7 @@ public class ReversalService {
             .put("originalTripId", originalTrip.id())
             .put("reversePickupId", reversePickupId)
             .put("reverseDestinationId", reverseDestId)
-            .put("quantity", quantity)
-            .put("reasonText", reasonText));
+            .put("quantity", quantity));
 
     return reversals.findById(reversalId);
   }
@@ -1171,11 +1188,17 @@ public class ReversalService {
       return true;
     }
     for (ExecutionBatchEntity batch : batches.findByTripId(trip.id())) {
-      if ("PROCESSING".equals(batch.state()) || "SUCCESS".equals(batch.state())) {
+      if ("PROCESSING".equals(batch.state())
+          || "SUCCESS".equals(batch.state())
+          || movements.findByBatchId(batch.id()) != null) {
         return true;
       }
     }
     return false;
+  }
+
+  private static boolean isCancellableBatchState(String state) {
+    return "PENDING".equals(state) || "RETRY_WAIT".equals(state);
   }
 
   private SimulationRunEntity requireWritableActiveRun() {

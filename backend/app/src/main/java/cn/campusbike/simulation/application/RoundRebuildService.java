@@ -31,6 +31,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +115,12 @@ public class RoundRebuildService {
             ? command.startAt()
             : OffsetDateTime.parse(catalog.defaultStartAt()).toInstant();
     // 事务外生成独立起点快照，不占用任何数据库行锁。
-    Snapshot prepared = bootstrap.prepareStandardRound(effectiveStartAt);
+    Snapshot prepared;
+    try {
+      prepared = bootstrap.prepareStandardRound(effectiveStartAt);
+    } catch (IllegalArgumentException failure) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, failure.getMessage());
+    }
 
     ObjectNode payload =
         json.createObjectNode()
@@ -174,13 +180,15 @@ public class RoundRebuildService {
           Map.of("currentTransportVersion", currentTransport.transportVersion()));
     }
 
+    // 先按 station.id 升序加锁，与 EventConfigService / StationConfigService 串行化，防止冻结快照与恢复之间漏掉已提交配置。
+    Map<Long, StationEntity> lockedStations = lockStandardStationsInOrder();
     String frozenSnapshot = buildFrozenArchiveSnapshot(active);
     if (runs.archiveActive(active.id(), frozenSnapshot, active.version()) != 1) {
       throw new ApiException(ErrorCode.VERSION_CONFLICT, "轮次状态已变更，请重试");
     }
 
     // 归档旧轮次已冻结原配置快照，恢复共享站点、阈值策略与标准作息事件供新轮次使用。
-    restoreStandardCampusConfig();
+    restoreStandardCampusConfig(lockedStations);
 
     long newRoundId = bootstrap.initializeStandardRound(prepared);
     SimulationRunEntity created = runs.findById(newRoundId);
@@ -236,8 +244,7 @@ public class RoundRebuildService {
     return frozen.toString();
   }
 
-  private void restoreStandardCampusConfig() {
-    Map<String, Long> stationIdByCode = new HashMap<>();
+  private Map<Long, StationEntity> lockStandardStationsInOrder() {
     List<Long> allStationIds =
         catalog.stations().stream()
             .map(s -> stations.findByCode(s.code()))
@@ -251,6 +258,11 @@ public class RoundRebuildService {
         lockedById.put(entity.id(), entity);
       }
     }
+    return lockedById;
+  }
+
+  private void restoreStandardCampusConfig(Map<Long, StationEntity> lockedById) {
+    Map<String, Long> stationIdByCode = new HashMap<>();
     for (ScenarioCatalog.Station spec : catalog.stations()) {
       StationEntity existing = stations.findByCode(spec.code());
       if (existing == null) {
@@ -366,6 +378,10 @@ public class RoundRebuildService {
     if (!ScenarioCatalog.STANDARD_SCENARIO_VERSION.equals(command.scenarioVersion())) {
       throw new ApiException(
           ErrorCode.INVALID_ARGUMENT, "仅支持重建标准场景 " + ScenarioCatalog.STANDARD_SCENARIO_VERSION);
+    }
+    if (command.startAt() != null
+        && !command.startAt().equals(command.startAt().truncatedTo(ChronoUnit.MINUTES))) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "仿真起点必须为整分钟");
     }
   }
 

@@ -555,7 +555,7 @@ public class BatchExecutionService {
                     task.version() + 3));
           }
           if ("COMPENSATION".equals(task.source())) {
-            advanceReversalProgress(task.id(), newlyDelivered);
+            advanceReversalProgress(task.id(), newlyDelivered, "CANCELLED".equals(nextTaskState));
           }
         }
       }
@@ -633,7 +633,8 @@ public class BatchExecutionService {
     return new ExecutionOutcome(batch.id(), "SUCCESS", batch.retryCount(), 0, plan.state());
   }
 
-  private void advanceReversalProgress(long compensationTaskId, int deliveredDelta) {
+  private void advanceReversalProgress(
+      long compensationTaskId, int deliveredDelta, boolean taskStopped) {
     var reversal = reversals.findByCompensationTaskId(compensationTaskId);
     if (reversal == null) {
       return;
@@ -643,7 +644,14 @@ public class BatchExecutionService {
       return;
     }
     int nextCompensated = Math.min(locked.quantity(), locked.compensated() + deliveredDelta);
-    String nextState = nextCompensated >= locked.quantity() ? "COMPENSATED" : "COMPENSATING";
+    String nextState;
+    if (nextCompensated >= locked.quantity()) {
+      nextState = "COMPENSATED";
+    } else if (taskStopped) {
+      nextState = nextCompensated > 0 ? "PARTIAL" : "CANCELLED";
+    } else {
+      nextState = "COMPENSATING";
+    }
     requireUpdated(
         reversals.updateCompensated(locked.id(), nextCompensated, nextState, 0, locked.version()));
   }

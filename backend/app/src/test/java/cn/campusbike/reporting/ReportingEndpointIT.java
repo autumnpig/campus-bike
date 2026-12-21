@@ -892,6 +892,20 @@ class ReportingEndpointIT {
     assertThat(byPlan.path("data").path("total").asLong()).isEqualTo(2L);
     assertThat(byPlan.path("data").path("items")).hasSize(2);
 
+    JsonNode byIdAsc =
+        call(
+            "GET",
+            "/api/v1/audit-logs?planId=" + planMainId + "&roundId=" + runActive + "&sort=id,asc",
+            null,
+            Map.of(),
+            200,
+            0);
+    assertThat(byIdAsc.path("data").path("items")).hasSize(2);
+    assertThat(byIdAsc.path("data").path("items").get(0).path("id").asText())
+        .isEqualTo(Long.toString(auditRowOneId));
+    assertThat(byIdAsc.path("data").path("items").get(1).path("id").asText())
+        .isEqualTo(Long.toString(auditRowTwoId));
+
     JsonNode windowed =
         call(
             "GET",

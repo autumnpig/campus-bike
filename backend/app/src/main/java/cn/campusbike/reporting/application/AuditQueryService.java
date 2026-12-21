@@ -47,9 +47,10 @@ public class AuditQueryService {
           "credential");
   private static final Pattern SENSITIVE_TEXT =
       Pattern.compile(
-          "(?i)(jsessionid\\s*=|x-csrf-token\\s*:|x-csrf-token\\s*=)"
-              + "|\\b(password|passwd|pwd|cookie|token|secret|csrf|authorization|credential)\\s*[=:]"
-              + "|\\bbearer\\s+\\S+");
+          "(?i)(jsessionid\\s*[=:]|x-csrf-token\\s*[=:]|set-cookie\\s*:)"
+              + "|\\b(password|passwd|pwd|cookie|token|secret|csrf|authorization|credential|session_?id)\\s*[=:]"
+              + "|\\b(bearer|basic|digest)\\s+\\S+"
+              + "|\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}");
   private static final int MAX_REQUEST_ID_LENGTH = 64;
   private static final int MAX_ACTION_LENGTH = 64;
 
@@ -81,10 +82,12 @@ public class AuditQueryService {
         new OperationLogQuery(
             roundId, planId, taskId, normalizedRequestId, normalizedAction, from, to);
     long total = logs.count(query);
+    String sortField = page.sort() == null ? "createdAt" : page.sort().field();
+    boolean ascending = page.sort() != null && page.sort().direction() == PageRequest.Direction.ASC;
     List<AuditLogItemView> items =
         total == 0
             ? List.of()
-            : logs.findPage(query, page.offset(), page.size()).stream()
+            : logs.findPageSorted(query, sortField, ascending, page.offset(), page.size()).stream()
                 .map(entry -> toAuditItem(entry))
                 .toList();
     return PageResult.of(page, total, items);

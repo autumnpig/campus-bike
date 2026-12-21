@@ -133,6 +133,56 @@ public interface OperationLogMapper {
   @Select(
       """
       <script>
+      SELECT
+      """
+          + COLUMNS
+          + """
+      FROM operation_log
+      <where>
+        <if test="query.roundId != null">
+          AND run_id = #{query.roundId}
+        </if>
+        <if test="query.planId != null">
+          AND plan_id = #{query.planId}
+        </if>
+        <if test="query.taskId != null">
+          AND task_id = #{query.taskId}
+        </if>
+        <if test="query.requestId != null">
+          AND request_id = #{query.requestId}
+        </if>
+        <if test="query.action != null">
+          AND action = #{query.action}
+        </if>
+        <if test="query.from != null">
+          AND created_at &gt;= #{query.from}
+        </if>
+        <if test="query.to != null">
+          AND created_at &lt; #{query.to}
+        </if>
+      </where>
+      ORDER BY
+      <choose>
+        <when test="sortField == 'id'">id</when>
+        <otherwise>created_at</otherwise>
+      </choose>
+      <choose>
+        <when test="ascending">ASC, id ASC</when>
+        <otherwise>DESC, id DESC</otherwise>
+      </choose>
+      LIMIT #{limit} OFFSET #{offset}
+      </script>
+      """)
+  List<OperationLogEntity> findPageSorted(
+      @Param("query") OperationLogQuery query,
+      @Param("sortField") String sortField,
+      @Param("ascending") boolean ascending,
+      @Param("offset") long offset,
+      @Param("limit") int limit);
+
+  @Select(
+      """
+      <script>
       SELECT COUNT(*)
       FROM operation_log
       <where>

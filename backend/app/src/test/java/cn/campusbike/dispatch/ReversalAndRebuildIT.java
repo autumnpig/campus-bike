@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import cn.campusbike.campus.domain.ScenarioCatalog;
 import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
+import cn.campusbike.campus.persistence.StationPolicyMapper;
 import cn.campusbike.dispatch.application.BatchExecutionService;
 import cn.campusbike.dispatch.application.DispatchSchedulingService;
 import cn.campusbike.dispatch.application.ReversalService;
@@ -32,6 +33,7 @@ import cn.campusbike.inventory.persistence.InventoryMovementEntity;
 import cn.campusbike.inventory.persistence.InventoryMovementMapper;
 import cn.campusbike.inventory.persistence.StationInventoryEntity;
 import cn.campusbike.inventory.persistence.StationInventoryMapper;
+import cn.campusbike.reporting.application.PlanEffectsService;
 import cn.campusbike.simulation.application.RoundRebuildService;
 import cn.campusbike.simulation.application.RoundRebuildService.RebuildCommand;
 import cn.campusbike.simulation.application.ScenarioBootstrapService;
@@ -84,7 +86,9 @@ class ReversalAndRebuildIT {
   @Autowired private DispatchSchedulingService scheduling;
   @Autowired private BatchExecutionService execution;
   @Autowired private InventoryService inventory;
+  @Autowired private PlanEffectsService planEffects;
   @Autowired private StationMapper stations;
+  @Autowired private StationPolicyMapper policies;
   @Autowired private SimulationRunMapper runs;
   @Autowired private StationInventoryMapper stocks;
   @Autowired private DispatchTruckMapper trucks;
@@ -254,23 +258,32 @@ class ReversalAndRebuildIT {
     List<DispatchTruckEntity> roundTrucks = listTrucks(runId);
     long truckId = roundTrucks.get(0).id();
 
+    // 将仿真时刻推进至 09:00（非作息事件窗口）以避免 E1 活动事件叠加目标，并用真实骑行把 S02 对齐至基础目标。
+    LocalDateTime quietSimAt = LocalDateTime.of(2026, 12, 21, 1, 0);
+    jdbc.update("UPDATE simulation_run SET sim_at = ? WHERE id = ?", quietSimAt, runId);
+    alignStationOnHandToTarget(destId, stationIds.get("S03"), quietSimAt);
+    int sourceBeforeOrig = stocks.findByRunIdAndStationId(runId, sourceId).onHand();
+    if (sourceBeforeOrig < 8) {
+      applyRealRide(stationIds.get("S03"), sourceId, 8 - sourceBeforeOrig, quietSimAt);
+    }
+
     long origTaskId =
         insertTask(runId, destId, null, "REPLENISH", "PATROL", 8, "CLAIMED", 8, truckId);
-    long origPlanId = insertPlan(runId, 2001L, 0L, "PATROL", "PENDING", 8, baseSimAt);
+    long origPlanId = insertPlan(runId, 2001L, 0L, "PATROL", "PENDING", 8, quietSimAt);
     long origTripId =
         insertTrip(
-            origPlanId, 1, truckId, sourceId, "RESERVED", 8, destId, "S01", "S02", baseSimAt);
+            origPlanId, 1, truckId, sourceId, "RESERVED", 8, destId, "S01", "S02", quietSimAt);
     long origAllocId =
-        insertAllocation(origTripId, origTaskId, destId, 1, 8, baseSimAt.plusMinutes(5));
-    long origLoadId = insertBatch(origTripId, "LOAD", 0, sourceId, 8, baseSimAt);
-    long origUnloadId = insertBatch(origTripId, "UNLOAD", 1, destId, 8, baseSimAt.plusMinutes(5));
+        insertAllocation(origTripId, origTaskId, destId, 1, 8, quietSimAt.plusMinutes(5));
+    long origLoadId = insertBatch(origTripId, "LOAD", 0, sourceId, 8, quietSimAt);
+    long origUnloadId = insertBatch(origTripId, "UNLOAD", 1, destId, 8, quietSimAt.plusMinutes(5));
 
-    inventory.reservePickupAndDropoff(runId, sourceId, 8, Map.of(destId, 8), baseSimAt);
+    inventory.reservePickupAndDropoff(runId, sourceId, 8, Map.of(destId, 8), quietSimAt);
     jdbc.update("UPDATE dispatch_truck SET state = 'TO_PICKUP' WHERE id = ?", truckId);
 
     // 完成原送达 8 辆。
-    execution.executeDueBatches(runId, baseSimAt, REAL_NOW);
-    execution.executeDueBatches(runId, baseSimAt.plusMinutes(5), REAL_NOW.plusSeconds(300));
+    execution.executeDueBatches(runId, quietSimAt, REAL_NOW);
+    execution.executeDueBatches(runId, quietSimAt.plusMinutes(5), REAL_NOW.plusSeconds(300));
     assertThat(allocations.findById(origAllocId).delivered()).isEqualTo(8);
     assertThat(tasks.findById(origTaskId).state()).isEqualTo("COMPLETED");
     int sourceBeforeComp = stocks.findByRunIdAndStationId(runId, sourceId).onHand();
@@ -341,7 +354,7 @@ class ReversalAndRebuildIT {
     assertThat(compTask.stationId()).isEqualTo(sourceId);
 
     // 通过正常排程与批次执行推进反向补偿任务至完成。
-    LocalDateTime cycleAt = baseSimAt.plusMinutes(6);
+    LocalDateTime cycleAt = quietSimAt.plusMinutes(6);
     jdbc.update("UPDATE simulation_run SET sim_at = ? WHERE id = ?", cycleAt, runId);
     long cycleNo = Math.floorDiv(cycleAt.toEpochSecond(UTC), 60);
     var scheduled = scheduling.scheduleCycle(runId, cycleNo, cycleAt, 0L);
@@ -433,7 +446,7 @@ class ReversalAndRebuildIT {
                 null,
                 0L));
     insertAllocation(tripId, task1Id, stop1Id, 1, 6, baseSimAt.plusMinutes(5));
-    insertAllocation(tripId, task2Id, stop2Id, 2, 4, baseSimAt.plusMinutes(8));
+    long alloc2Id = insertAllocation(tripId, task2Id, stop2Id, 2, 4, baseSimAt.plusMinutes(8));
     long loadBatchId = insertBatch(tripId, "LOAD", 0, pickupId, 10, baseSimAt.plusSeconds(150));
     long unload1Id = insertBatch(tripId, "UNLOAD", 1, stop1Id, 6, baseSimAt.plusMinutes(5));
     long unload2Id = insertBatch(tripId, "UNLOAD", 2, stop2Id, 4, baseSimAt.plusMinutes(8));
@@ -460,6 +473,7 @@ class ReversalAndRebuildIT {
     assertThat(batches.findById(unload1Id).state()).isEqualTo("CANCELLED");
     assertThat(batches.findById(unload2Id).state()).isEqualTo("PENDING");
     assertThat(batches.findById(unload2Id).quantity()).isEqualTo(4);
+    assertThat(allocations.findById(alloc2Id).eta()).isEqualTo(batches.findById(unload2Id).dueAt());
 
     DispatchTripEntity shrunkTrip = trips.findById(tripId);
     assertThat(shrunkTrip.quantity()).isEqualTo(4);
@@ -486,26 +500,29 @@ class ReversalAndRebuildIT {
     long bufferId = stationIds.get("S03");
     long truckId = listTrucks(runId).get(0).id();
 
+    LocalDateTime quietSimAt = LocalDateTime.of(2026, 12, 21, 1, 0);
+    jdbc.update("UPDATE simulation_run SET sim_at = ? WHERE id = ?", quietSimAt, runId);
+    alignStationOnHandToTarget(destId, bufferId, quietSimAt);
+    int destTarget = policies.findByStationId(destId).baseTarget();
+
     long origTaskId =
         insertTask(runId, destId, null, "REPLENISH", "PATROL", 8, "CLAIMED", 8, truckId);
-    long origPlanId = insertPlan(runId, 4001L, 0L, "PATROL", "PENDING", 8, baseSimAt);
+    long origPlanId = insertPlan(runId, 4001L, 0L, "PATROL", "PENDING", 8, quietSimAt);
     long origTripId =
         insertTrip(
-            origPlanId, 1, truckId, sourceId, "RESERVED", 8, destId, "S01", "S02", baseSimAt);
-    insertAllocation(origTripId, origTaskId, destId, 1, 8, baseSimAt.plusMinutes(5));
-    insertBatch(origTripId, "LOAD", 0, sourceId, 8, baseSimAt);
-    insertBatch(origTripId, "UNLOAD", 1, destId, 8, baseSimAt.plusMinutes(5));
+            origPlanId, 1, truckId, sourceId, "RESERVED", 8, destId, "S01", "S02", quietSimAt);
+    insertAllocation(origTripId, origTaskId, destId, 1, 8, quietSimAt.plusMinutes(5));
+    insertBatch(origTripId, "LOAD", 0, sourceId, 8, quietSimAt);
+    insertBatch(origTripId, "UNLOAD", 1, destId, 8, quietSimAt.plusMinutes(5));
 
-    inventory.reservePickupAndDropoff(runId, sourceId, 8, Map.of(destId, 8), baseSimAt);
+    inventory.reservePickupAndDropoff(runId, sourceId, 8, Map.of(destId, 8), quietSimAt);
     jdbc.update("UPDATE dispatch_truck SET state = 'TO_PICKUP' WHERE id = ?", truckId);
-    execution.executeDueBatches(runId, baseSimAt, REAL_NOW);
-    execution.executeDueBatches(runId, baseSimAt.plusMinutes(5), REAL_NOW.plusSeconds(300));
+    execution.executeDueBatches(runId, quietSimAt, REAL_NOW);
+    execution.executeDueBatches(runId, quietSimAt.plusMinutes(5), REAL_NOW.plusSeconds(300));
 
-    // 将目的站实物移走，只保留 3 辆可供反向取回（守恒 720 不变）。
-    int destOnHand = stocks.findByRunIdAndStationId(runId, destId).onHand();
-    int toMoveOut = destOnHand - 3;
-    moveStockKeeping720(runId, destId, bufferId, toMoveOut);
-    assertThat(stocks.findByRunIdAndStationId(runId, destId).onHand()).isEqualTo(3);
+    // 通过真实骑行转移 5 辆，使目的站仅比有效目标多 3 辆可供反向调出（保护目标，守恒 720）。
+    applyRealRide(destId, bufferId, 5, quietSimAt.plusMinutes(5));
+    assertThat(stocks.findByRunIdAndStationId(runId, destId).onHand()).isEqualTo(destTarget + 3);
 
     String firstKey = "comp-safe08-1-" + UUID.randomUUID();
     reversalService.cancelTask(
@@ -513,21 +530,24 @@ class ReversalAndRebuildIT {
     long compTask1Id =
         reversalService.getReversal(firstKey).lines().getFirst().compensationTaskId();
 
-    // 排程并执行第一轮反向补偿：仅能搬回 3 辆。
-    LocalDateTime cycle1 = baseSimAt.plusMinutes(6);
+    // 排程第一轮反向补偿：仅可认领 3 辆（不突破来源站有效目标）。
+    LocalDateTime cycle1 = quietSimAt.plusMinutes(6);
     jdbc.update("UPDATE simulation_run SET sim_at = ? WHERE id = ?", cycle1, runId);
     var sch1 =
         scheduling.scheduleCycle(runId, Math.floorDiv(cycle1.toEpochSecond(UTC), 60), cycle1, 0L);
     assertThat(sch1.claimed()).isEqualTo(3);
-    execution.executeDueBatches(runId, cycle1.plusMinutes(20), REAL_NOW.plusSeconds(1200));
-    execution.executeDueBatches(runId, cycle1.plusMinutes(40), REAL_NOW.plusSeconds(2400));
 
-    var afterPartial = reversalService.getReversal(firstKey).lines().getFirst();
-    assertThat(afterPartial.quantity()).isEqualTo(8);
-    assertThat(afterPartial.compensated()).isEqualTo(3);
-    assertThat(afterPartial.state()).isEqualTo("COMPENSATING");
+    // 装车发车后在途取消补偿任务余量 -> 卸车完成后任务进入 CANCELLED，reversal 自动收口为 PARTIAL 并释放剩余 5 辆额度。
+    DispatchTripEntity compTrip = trips.findByPlanId(sch1.planId()).getFirst();
+    ExecutionBatchEntity compLoad =
+        batches.findByTripId(compTrip.id()).stream()
+            .filter(b -> "LOAD".equals(b.stage()))
+            .findFirst()
+            .orElseThrow();
+    execution.executeDueBatches(runId, compLoad.dueAt(), REAL_NOW.plusSeconds(600));
+    assertThat(trips.findById(compTrip.id()).state()).isEqualTo("DEPARTED");
 
-    // 尚有 5 辆在办承诺时，重复申请补偿必须被 409/4002 拒绝。
+    // 尚有在办承诺时，重复申请补偿必须被 409/4002 拒绝。
     assertThatThrownBy(
             () ->
                 reversalService.cancelTask(
@@ -542,17 +562,20 @@ class ReversalAndRebuildIT {
         .extracting(ex -> ((ApiException) ex).code())
         .isEqualTo(ErrorCode.COMPENSATION_EXCEEDS_LIMIT.code());
 
-    // 取消该未完成的补偿任务余量 -> 原补偿行转为 PARTIAL（释放未补的 5 辆额度）。
+    // 在途取消该补偿任务的剩余 5 辆。
     reversalService.cancelTask(
         compTask1Id,
         new ReversalCommand(
-            "释放待补额度", false, adminId, "req-safe08-stop", "key-safe08-stop-" + UUID.randomUUID()));
+            "在途停止剩余补偿", false, adminId, "req-safe08-stop", "key-safe08-stop-" + UUID.randomUUID()));
+
+    // 推进在途 3 辆到达卸车：任务终态 CANCELLED，reversal 自动转为 PARTIAL（compensated=3），释放 5 辆额度。
+    execution.executeDueBatches(runId, cycle1.plusMinutes(40), REAL_NOW.plusSeconds(2400));
     ReversalEntity partialRow = reversals.findByCompensationTaskId(compTask1Id);
     assertThat(partialRow.state()).isEqualTo("PARTIAL");
     assertThat(partialRow.compensated()).isEqualTo(3);
 
-    // 目的站补充 5 辆后再次申请补偿：只应获得剩余 5 辆额度，不重复补前 3 辆。
-    moveStockKeeping720(runId, bufferId, destId, 5);
+    // 目的站通过真实骑行补充 5 辆后再次申请补偿：只应获得剩余 5 辆额度，不重复补前 3 辆。
+    applyRealRide(bufferId, destId, 5, cycle1.plusMinutes(45));
     String secondKey = "comp-safe08-2-" + UUID.randomUUID();
     reversalService.cancelTask(
         origTaskId, new ReversalCommand("补齐剩余 5 辆", true, adminId, "req-safe08-2", secondKey));
@@ -560,7 +583,7 @@ class ReversalAndRebuildIT {
     assertThat(secondLine.quantity()).isEqualTo(5);
     assertThat(secondLine.state()).isEqualTo("COMPENSATING");
 
-    LocalDateTime cycle2 = baseSimAt.plusMinutes(50);
+    LocalDateTime cycle2 = quietSimAt.plusMinutes(50);
     jdbc.update("UPDATE simulation_run SET sim_at = ? WHERE id = ?", cycle2, runId);
     var sch2 =
         scheduling.scheduleCycle(runId, Math.floorDiv(cycle2.toEpochSecond(UTC), 60), cycle2, 0L);
@@ -584,6 +607,141 @@ class ReversalAndRebuildIT {
         .isInstanceOf(ApiException.class)
         .extracting(ex -> ((ApiException) ex).code())
         .isEqualTo(ErrorCode.COMPENSATION_EXCEEDS_LIMIT.code());
+    assertConservation720(runId);
+  }
+
+  /** 回归测试：RETRY_WAIT 装车批次撤销清理、非整分钟重建起点拒绝、方案撤销不误伤已释放分配、效果归因锁定基线目标。 */
+  @Test
+  void reviewRegressionEdgeCasesHoldUnderRealDatabase() {
+    long pickupId = stationIds.get("S01");
+    long dest1Id = stationIds.get("S02");
+    long dest2Id = stationIds.get("S03");
+    List<DispatchTruckEntity> roundTrucks = listTrucks(runId);
+    long truck1Id = roundTrucks.get(0).id();
+    long truck2Id = roundTrucks.get(1).id();
+
+    // 1) RETRY_WAIT 装车批次在未发车撤销时必须一并置 CANCELLED，不再遗留可重试项。
+    long taskRetry =
+        insertTask(runId, dest1Id, null, "REPLENISH", "PATROL", 4, "CLAIMED", 4, truck1Id);
+    long planRetry = insertPlan(runId, 7001L, 0L, "PATROL", "PENDING", 4, baseSimAt);
+    long tripRetry =
+        insertTrip(
+            planRetry, 1, truck1Id, pickupId, "RESERVED", 4, dest1Id, "S01", "S02", baseSimAt);
+    insertAllocation(tripRetry, taskRetry, dest1Id, 1, 4, baseSimAt.plusMinutes(5));
+    long loadRetryId = insertBatch(tripRetry, "LOAD", 0, pickupId, 4, baseSimAt);
+    insertBatch(tripRetry, "UNLOAD", 1, dest1Id, 4, baseSimAt.plusMinutes(5));
+    inventory.reservePickupAndDropoff(runId, pickupId, 4, Map.of(dest1Id, 4), baseSimAt);
+    jdbc.update("UPDATE dispatch_truck SET state = 'TO_PICKUP' WHERE id = ?", truck1Id);
+    jdbc.update(
+        "UPDATE execution_batch SET state = 'RETRY_WAIT', retry_at = ?, version = version + 1"
+            + " WHERE id = ?",
+        baseSimAt.plusSeconds(5),
+        loadRetryId);
+
+    reversalService.cancelTask(
+        taskRetry,
+        new ReversalCommand(
+            "撤销重试中未发车任务", false, adminId, "req-reg-1", "key-reg-1-" + UUID.randomUUID()));
+    assertThat(batches.findById(loadRetryId).state()).isEqualTo("CANCELLED");
+    assertThat(trips.findById(tripRetry).state()).isEqualTo("CANCELLED");
+    assertThat(trucks.findById(truck1Id).state()).isEqualTo("IDLE");
+
+    // 2) 非整分钟 startAt 在场景重建时必须返回 400/1001。
+    SimulationRunEntity current = runs.findById(runId);
+    var transport = transportVersions.snapshot(runId);
+    assertThatThrownBy(
+            () ->
+                rebuildService.rebuild(
+                    current.configVersion(),
+                    new RebuildCommand(
+                        runId,
+                        transport.transportVersion(),
+                        ScenarioCatalog.STANDARD_SCENARIO_VERSION,
+                        Instant.parse("2026-12-20T23:29:15Z"),
+                        true,
+                        adminId,
+                        "req-reg-sec",
+                        "key-reg-sec-" + UUID.randomUUID())))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).code())
+        .isEqualTo(ErrorCode.INVALID_ARGUMENT.code());
+
+    // 3) 撤销已发车旧方案时，不得误将已释放并被新方案认领的任务置 cancel_requested。
+    long taskA =
+        insertTask(runId, dest1Id, null, "REPLENISH", "PATROL", 10, "CLAIMED", 4, truck2Id);
+    long taskB =
+        insertTask(runId, dest2Id, null, "REPLENISH", "PATROL", 4, "EXECUTING", 4, truck1Id);
+    long oldPlan = insertPlan(runId, 7002L, 0L, "PATROL", "EXECUTING", 8, baseSimAt);
+    long oldTrip =
+        insertTrip(oldPlan, 1, truck1Id, pickupId, "DEPARTED", 8, dest2Id, "S01", "S03", baseSimAt);
+    // 任务 A 在旧趟次已卸完 4 辆且释放了 active_task_id，任务 B 仍在旧趟次在途。
+    long allocA = insertAllocation(oldTrip, taskA, dest1Id, 1, 4, baseSimAt.plusMinutes(3));
+    jdbc.update(
+        "UPDATE trip_allocation SET delivered = 4, active_task_id = NULL, version = version + 1"
+            + " WHERE id = ?",
+        allocA);
+    insertAllocation(oldTrip, taskB, dest2Id, 2, 4, baseSimAt.plusMinutes(6));
+    reversalService.revokePlan(
+        oldPlan,
+        new ReversalCommand(
+            "撤销旧方案不影响新认领", false, adminId, "req-reg-3", "key-reg-3-" + UUID.randomUUID()));
+    assertThat(tasks.findById(taskA).cancelRequested()).isFalse();
+    assertThat(tasks.findById(taskB).cancelRequested()).isTrue();
+
+    // 4) 真实执行方案 + 途中修改目标：效果接口保持基线 target 与 finalGap 口径一致（MET-01）。
+    long effectTask =
+        insertTask(runId, dest1Id, null, "REPLENISH", "PATROL", 4, "CLAIMED", 4, truck2Id);
+    long effectPlan = insertPlan(runId, 7003L, 0L, "PATROL", "PENDING", 4, baseSimAt);
+    int baselineDestOnHand = stocks.findByRunIdAndStationId(runId, dest1Id).onHand();
+    int lockedTarget = baselineDestOnHand + 4;
+    long afterMovementId =
+        jdbc.queryForObject(
+            "SELECT COALESCE(MAX(id), 0) FROM inventory_movement WHERE run_id = ?",
+            Long.class,
+            runId);
+    String baselineJson =
+        """
+        {
+          "baselineAt": "%s",
+          "afterMovementId": %d,
+          "stations": [
+            {"stationId": %d, "stationName": "S02", "baselineAt": "%s", "afterMovementId": %d, "onHand": %d, "effectiveTarget": %d, "gap": 4}
+          ]
+        }
+        """
+            .formatted(
+                baseSimAt.toInstant(UTC),
+                afterMovementId,
+                dest1Id,
+                baseSimAt.toInstant(UTC),
+                afterMovementId,
+                baselineDestOnHand,
+                lockedTarget);
+    jdbc.update("UPDATE dispatch_plan SET snapshot = ? WHERE id = ?", baselineJson, effectPlan);
+    long effectTrip =
+        insertTrip(
+            effectPlan, 1, truck2Id, pickupId, "RESERVED", 4, dest1Id, "S01", "S02", baseSimAt);
+    insertAllocation(effectTrip, effectTask, dest1Id, 1, 4, baseSimAt.plusMinutes(5));
+    insertBatch(effectTrip, "LOAD", 0, pickupId, 4, baseSimAt);
+    insertBatch(effectTrip, "UNLOAD", 1, dest1Id, 4, baseSimAt.plusMinutes(5));
+    inventory.reservePickupAndDropoff(runId, pickupId, 4, Map.of(dest1Id, 4), baseSimAt);
+    jdbc.update("UPDATE dispatch_truck SET state = 'TO_PICKUP' WHERE id = ?", truck2Id);
+
+    execution.executeDueBatches(runId, baseSimAt, REAL_NOW);
+    // 途中调高站点基础目标 +4，验证结算后效果接口仍按锁定基线目标计算 finalGap。
+    jdbc.update(
+        "UPDATE station_policy SET base_target = ?, version = version + 1 WHERE station_id = ?",
+        lockedTarget + 4,
+        dest1Id);
+    execution.executeDueBatches(runId, baseSimAt.plusMinutes(5), REAL_NOW.plusSeconds(300));
+
+    var effects = planEffects.effects(effectPlan);
+    assertThat(effects.stations()).hasSize(1);
+    var st = effects.stations().getFirst();
+    assertThat(st.target()).isEqualTo(lockedTarget);
+    assertThat(st.finalOnHand()).isEqualTo(lockedTarget);
+    assertThat(st.finalGap()).isZero();
+    assertThat(effects.finalTotalGap()).isZero();
     assertConservation720(runId);
   }
 
@@ -824,23 +982,22 @@ class ReversalAndRebuildIT {
     assertThat(atStation + inTransit).isEqualTo(720L);
   }
 
-  private void moveStockKeeping720(
-      long targetRunId, long fromStationId, long toStationId, int qty) {
+  private void alignStationOnHandToTarget(long stationId, long peerStationId, LocalDateTime simAt) {
+    int target = policies.findByStationId(stationId).baseTarget();
+    int onHand = stocks.findByRunIdAndStationId(runId, stationId).onHand();
+    if (onHand > target) {
+      applyRealRide(stationId, peerStationId, onHand - target, simAt);
+    } else if (onHand < target) {
+      applyRealRide(peerStationId, stationId, target - onHand, simAt);
+    }
+  }
+
+  private void applyRealRide(long fromStationId, long toStationId, int qty, LocalDateTime simAt) {
     if (qty <= 0) {
       return;
     }
-    jdbc.update(
-        "UPDATE station_inventory SET on_hand = on_hand - ?, version = version + 1"
-            + " WHERE run_id = ? AND station_id = ?",
-        qty,
-        targetRunId,
-        fromStationId);
-    jdbc.update(
-        "UPDATE station_inventory SET on_hand = on_hand + ?, version = version + 1"
-            + " WHERE run_id = ? AND station_id = ?",
-        qty,
-        targetRunId,
-        toStationId);
+    inventory.applyRide(
+        runId, "RIDE:IT:" + UUID.randomUUID(), 1L, fromStationId, toStationId, qty, simAt);
   }
 
   private List<DispatchTruckEntity> listTrucks(long targetRunId) {

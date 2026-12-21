@@ -100,16 +100,9 @@ public class PlanEffectsService {
           baseline.hasNonNull("effectiveTarget")
               ? baseline.path("effectiveTarget").asInt()
               : settled == null ? 0 : settled.path("effectiveTarget").asInt();
-      long baselineGap =
-          baseline.hasNonNull("gap")
-              ? Math.max(0L, baseline.path("gap").asLong())
-              : Math.max(0L, (long) target - baselineOnHand);
-      long finalGap =
-          settled == null
-              ? baselineGap
-              : settled.hasNonNull("gap")
-                  ? Math.max(0L, settled.path("gap").asLong())
-                  : Math.max(0L, (long) target - finalOnHand);
+      long baselineGap = Math.max(0L, (long) target - baselineOnHand);
+      // 终态缺口与基线缺口采用同一锁定的基线目标，避免途中目标调整造成 target/finalOnHand/finalGap 口径不一致。
+      long finalGap = Math.max(0L, (long) target - finalOnHand);
 
       PlanMovementSummary movement =
           reporting
