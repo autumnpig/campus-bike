@@ -114,7 +114,7 @@
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
   - **验收标准**：单测与集成测试通过 `PRE-01`、`PRE-04`、`PRE-06`、`PRE-07`、`PRE-09`、`RT-01`–`RT-05`、`RT-07`、`SUR-01`、`NF-01`。
 
-- [ ] T-17 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-13, T-14, T-16
+- [x] T-17 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-13, T-14, T-16
   - **目标描述**：在 `backend/app/pom.xml` 引入 `planner` 模块依赖（本仓库唯一改动 `app/pom.xml` 的任务），并实现 `dispatch` 事务外排程与短事务原子认领服务：读快照后调用 `planner`，在短事务内复核时钟、`mode_epoch`、每仿真分钟 120 辆周期限额与资源，原子锁定唯一活动车/活动任务并写入预留与方案
   - **涉及路径**：`backend/app/pom.xml`, `backend/app/src/main/java/cn/campusbike/dispatch/application/DispatchSchedulingService.java` 及 `DispatchClaimConcurrencyIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
