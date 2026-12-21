@@ -1,0 +1,915 @@
+/**
+ * 与 docs/openapi.yaml 严格对齐的传输类型与枚举字典。
+ * 主键一律使用正十进制字符串；时间使用带偏移的 ISO 8601 字符串。
+ */
+
+export type EntityId = string;
+export type AdminId = string;
+export type DateTime = string;
+export type LocalDate = string;
+export type LocalTime = string;
+
+export const ADMIN_ROLES = ["ADMIN"] as const;
+export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+export const MODES = ["AUTO", "MANUAL"] as const;
+export type Mode = (typeof MODES)[number];
+
+export const CLOCKS = ["STOPPED", "RUNNING", "PAUSED", "FAULTED"] as const;
+export type Clock = (typeof CLOCKS)[number];
+
+export const EVENT_KINDS = [
+  "CLASS_START",
+  "CLASS_END",
+  "MEAL",
+  "LIBRARY_OPEN",
+  "LIBRARY_CLOSE",
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export const TARGET_MODES = ["ABSOLUTE", "DELTA"] as const;
+export type TargetMode = (typeof TARGET_MODES)[number];
+
+export const EVENT_DIRECTIONS = ["SUPPLY", "DEMAND"] as const;
+export type EventDirection = (typeof EVENT_DIRECTIONS)[number];
+
+export const BIKE_STATES = ["AT_STATION", "IN_TRANSIT"] as const;
+export type BikeState = (typeof BIKE_STATES)[number];
+
+export const TRUCK_STATES = [
+  "IDLE",
+  "TO_PICKUP",
+  "LOADING",
+  "IN_TRANSIT",
+  "UNLOADING",
+  "BLOCKED",
+] as const;
+export type TruckState = (typeof TRUCK_STATES)[number];
+
+export const SOURCES = [
+  "EVENT",
+  "PATROL",
+  "REPORT",
+  "MANUAL",
+  "COMPENSATION",
+] as const;
+export type Source = (typeof SOURCES)[number];
+
+export const TASK_TYPES = ["PRE_DISPATCH", "REPLENISH", "COMPENSATE"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export const REASONS = [
+  "EVENT_WINDOW",
+  "THRESHOLD",
+  "SHORTAGE_REPORT",
+  "SURPLUS_REPORT",
+  "MANUAL_TASK",
+  "MANUAL_INSPECTION",
+  "EVENT_RERUN",
+  "REVERSAL",
+] as const;
+export type Reason = (typeof REASONS)[number];
+
+export const REPORT_REASONS = ["SHORTAGE_REPORT", "SURPLUS_REPORT"] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+
+export const REPORT_DISPOSITIONS = [
+  "CREATED_TASK",
+  "MERGED_TASK",
+  "LINKED_EVENT",
+  "RECORDED_ONLY",
+  "SUPPRESSED",
+] as const;
+export type ReportDisposition = (typeof REPORT_DISPOSITIONS)[number];
+
+export const URGENCIES = ["HIGH", "LOW", "NORMAL"] as const;
+export type Urgency = (typeof URGENCIES)[number];
+
+export const TASK_STATES = [
+  "WAITING",
+  "CLAIMED",
+  "EXECUTING",
+  "COMPLETED",
+  "CANCELLED",
+  "EXPIRED",
+  "FAILED",
+] as const;
+export type TaskState = (typeof TASK_STATES)[number];
+
+export const PLAN_STATES = [
+  "PENDING",
+  "EXECUTING",
+  "SUCCESS",
+  "PARTIAL_SUCCESS",
+  "FAILED",
+] as const;
+export type PlanState = (typeof PLAN_STATES)[number];
+
+export const TRIP_STATES = [
+  "RESERVED",
+  "DEPARTED",
+  "COMPLETED",
+  "CANCELLED",
+  "BLOCKED",
+] as const;
+export type TripState = (typeof TRIP_STATES)[number];
+
+export const STAGES = ["LOAD", "UNLOAD"] as const;
+export type Stage = (typeof STAGES)[number];
+
+export const BATCH_STATES = [
+  "PENDING",
+  "PROCESSING",
+  "RETRY_WAIT",
+  "SUCCESS",
+  "FAILED",
+  "CANCELLED",
+] as const;
+export type BatchState = (typeof BATCH_STATES)[number];
+
+export const MOVEMENT_KINDS = ["INIT", "RIDE", "LOAD", "UNLOAD"] as const;
+export type MovementKind = (typeof MOVEMENT_KINDS)[number];
+
+export const REVERSE_STATES = [
+  "REQUESTED",
+  "CANCELLED",
+  "COMPENSATING",
+  "COMPENSATED",
+  "PARTIAL",
+  "FAILED",
+] as const;
+export type ReverseState = (typeof REVERSE_STATES)[number];
+
+export const OP_STATES = [
+  "ACCEPTED",
+  "SUCCEEDED",
+  "REJECTED",
+  "FAILED",
+] as const;
+export type OpState = (typeof OP_STATES)[number];
+
+export const PRIORITIES = [1, 2, 3, 4] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+export const PHASES = [
+  "READY",
+  "CLOCK",
+  "TRANSPORT",
+  "RETRY",
+  "RIDE",
+  "EVENT",
+  "DISPATCH",
+  "AUDIT",
+] as const;
+export type Phase = (typeof PHASES)[number];
+
+export const RESULT_CODES = [
+  0, 1001, 1002, 1003, 1004, 1005, 2001, 2002, 2003, 2004, 3001, 3002, 3003,
+  3004, 3005, 4001, 4002, 5001, 5002, 5003,
+] as const;
+export type ResultCode = (typeof RESULT_CODES)[number];
+
+export const TARGET_SOURCES = ["BASE", "EVENT"] as const;
+export type TargetSource = (typeof TARGET_SOURCES)[number];
+
+export const MAP_NODE_TYPES = [
+  "STATION",
+  "BUILDING",
+  "JUNCTION",
+  "DEPOT",
+] as const;
+export type MapNodeType = (typeof MAP_NODE_TYPES)[number];
+
+export const ROAD_TYPES = ["MAIN", "BRANCH"] as const;
+export type RoadType = (typeof ROAD_TYPES)[number];
+
+/** 通用分页结构，page 从 1 开始，size 上限 100。 */
+export interface Paged<T> {
+  page: number;
+  size: number;
+  total: number;
+  items: T[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* 认证与会话                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface Administrator {
+  id: AdminId;
+  username: "admin";
+  role: AdminRole;
+}
+
+export interface LoginResult {
+  id: AdminId;
+  role: AdminRole;
+}
+
+export interface CsrfCredentials {
+  header: "X-CSRF-TOKEN";
+  token: string;
+}
+
+export interface HealthData {
+  ready: boolean;
+}
+
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 站点、库存与阈值策略                                                       */
+/* -------------------------------------------------------------------------- */
+
+export interface StationDetail {
+  id: EntityId;
+  code: string;
+  name: string;
+  area: string;
+  nodeCode: string;
+  capacity: number;
+  version: number;
+  updatedAt?: DateTime;
+}
+
+export type StationPage = Paged<StationDetail>;
+
+export interface StationPolicy {
+  stationId: EntityId;
+  baseTarget: number;
+  urgentPct: number;
+  triggerPct: number;
+  clearPct: number;
+  cooldownMinutes: number;
+  version: number;
+}
+
+export interface UpdateStationRequest {
+  name?: string;
+  capacity?: number;
+}
+
+export interface UpdateStationPolicyRequest {
+  baseTarget?: number;
+  urgentPct?: number;
+  triggerPct?: number;
+  clearPct?: number;
+  cooldownMinutes?: number;
+}
+
+export interface StationInventoryItem {
+  stationId: EntityId;
+  code: string;
+  name: string;
+  area: string;
+  capacity: number;
+  onHand: number;
+  reservedOut: number;
+  reservedIn: number;
+  target: number;
+  targetSource?: TargetSource;
+  activeEventId?: EntityId | null;
+  gap: number;
+  availableSurplus?: number;
+  alertOpen: boolean;
+  alertCycle: number;
+  cooldownUntil?: DateTime | null;
+  simAt: DateTime;
+}
+
+export interface InventorySnapshot {
+  roundId: EntityId;
+  simAt: DateTime;
+  atStation: number;
+  inTransit: number;
+  total: number;
+  items: StationInventoryItem[];
+}
+
+export interface StationRidePoint {
+  simAt: DateTime;
+  out: number;
+  in: number;
+}
+
+export interface StationRides {
+  roundId: EntityId;
+  stationId: EntityId;
+  items: StationRidePoint[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* 作息事件与调度车队                                                         */
+/* -------------------------------------------------------------------------- */
+
+export interface EventTargetInput {
+  stationId: EntityId;
+  targetMode: TargetMode;
+  targetValue: number;
+  direction: EventDirection;
+  rationale: string;
+}
+
+export interface EventCreateRequest {
+  name: string;
+  kind: EventKind;
+  localTime: LocalTime;
+  weekdays: number[];
+  enabled?: boolean;
+  targets: EventTargetInput[];
+}
+
+export interface EventUpdateRequest {
+  name?: string;
+  kind?: EventKind;
+  localTime?: LocalTime;
+  weekdays?: number[];
+  enabled?: boolean;
+  targets?: EventTargetInput[];
+}
+
+export interface EventSummary {
+  id: EntityId;
+  name: string;
+  kind: EventKind;
+  localTime: LocalTime;
+  weekdays: number[];
+  enabled: boolean;
+  targetCount?: number;
+  version: number;
+}
+
+export interface EventDetail {
+  id: EntityId;
+  name: string;
+  kind: EventKind;
+  localTime: LocalTime;
+  weekdays: number[];
+  enabled: boolean;
+  targets: EventTargetInput[];
+  version: number;
+}
+
+export type EventPage = Paged<EventSummary>;
+
+export interface TruckCreateRequest {
+  code: string;
+  nodeCode: string;
+  area?: string | null;
+  capacity?: number;
+}
+
+export interface UpdateTruckRequest {
+  capacity?: number;
+  area?: string | null;
+  enabled?: boolean;
+}
+
+export interface TruckItem {
+  id: EntityId;
+  roundId: EntityId;
+  code: string;
+  area: string | null;
+  capacity: number;
+  enabled: boolean;
+  state: TruckState;
+  nodeCode: string;
+  cargo: number;
+  availableAt: DateTime;
+  activeTripId?: EntityId | null;
+  version: number;
+}
+
+export type TruckPage = Paged<TruckItem>;
+
+/* -------------------------------------------------------------------------- */
+/* 上报、巡检、模式与任务池                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface ReportRequest {
+  stationId: EntityId;
+  reason: ReportReason;
+  note?: string | null;
+}
+
+export interface ReportResult {
+  taskId: EntityId | null;
+  disposition: ReportDisposition;
+  resultCode: ResultCode;
+  detail: string;
+}
+
+export interface InspectionRequest {
+  stationId?: EntityId;
+}
+
+export interface InspectionResult {
+  checked: number;
+  shortages: number;
+  simAt: DateTime;
+  mode: Mode;
+  taskIds?: EntityId[];
+}
+
+export interface DispatchModeState {
+  mode: Mode;
+  modeEpoch: number;
+  configVersion: number;
+}
+
+export interface UpdateDispatchModeRequest {
+  mode: Mode;
+}
+
+export interface TaskItem {
+  id: EntityId;
+  roundId: EntityId;
+  source: Source;
+  taskType: TaskType;
+  eventId?: EntityId | null;
+  eventInstanceId: string | null;
+  demandRound: number;
+  reason: Reason;
+  stationId: EntityId;
+  pickupId: EntityId | null;
+  priority: Priority;
+  urgency: Urgency;
+  deadline: DateTime | null;
+  simAt: DateTime;
+  createdAt: DateTime;
+  state: TaskState;
+  quantity: number;
+  claimedPending: number;
+  delivered: number;
+  claimable: number;
+  truckId: EntityId | null;
+  cancelRequested: boolean;
+  resultCode: ResultCode;
+}
+
+export type TaskPage = Paged<TaskItem>;
+
+export interface TaskAllocationItem {
+  id: EntityId;
+  tripId: EntityId;
+  planId: EntityId;
+  taskId: EntityId;
+  stationId: EntityId;
+  stopNo: number;
+  quantity: number;
+  delivered: number;
+  eta: DateTime;
+}
+
+export interface TaskDetail extends TaskItem {
+  allocations: TaskAllocationItem[];
+  snapshot?: Record<string, unknown>;
+}
+
+export interface ManualTaskRequest {
+  stationId: EntityId;
+  note?: string | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 批次、方案、趟次与撤销补偿                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface BatchFailureItem {
+  attemptNo: number;
+  errorCode: ResultCode;
+  retryable: boolean;
+  detail: string;
+  requestId: string;
+  createdAt: DateTime;
+}
+
+export interface BatchSummary {
+  id: EntityId;
+  tripId: EntityId;
+  stage: Stage;
+  stopNo: number;
+  stationId: EntityId;
+  quantity: number;
+  dueAt: DateTime;
+  state: BatchState;
+  retryCount: number;
+  retryAt?: DateTime | null;
+  resultCode: ResultCode;
+  finishAt?: DateTime | null;
+}
+
+export interface BatchDetail extends BatchSummary {
+  failures: BatchFailureItem[];
+}
+
+export interface BatchRetryAccepted {
+  id: EntityId;
+  state: BatchState;
+  retryCount: number;
+}
+
+export interface PlanSummary {
+  id: EntityId;
+  roundId: EntityId;
+  executionKey: string;
+  cycleNo: number;
+  source: Source;
+  state: PlanState;
+  claimed: number;
+  delivered: number;
+  simAt: DateTime;
+  finishAt?: DateTime | null;
+  cancelRequested: boolean;
+  resultCode: ResultCode;
+  createdAt: DateTime;
+}
+
+export type PlanPage = Paged<PlanSummary>;
+
+export interface TripAllocationSummary {
+  id: EntityId;
+  taskId: EntityId;
+  stopNo: number;
+  stationId: EntityId;
+  stationName?: string;
+  quantity: number;
+  delivered: number;
+  eta: DateTime;
+}
+
+export interface TripDetail {
+  id: EntityId;
+  tripNo: number;
+  truckId: EntityId;
+  truckCode?: string;
+  pickupId: EntityId;
+  pickupName?: string;
+  state: TripState;
+  quantity: number;
+  departAt?: DateTime | null;
+  eta: DateTime;
+  finishAt?: DateTime | null;
+  distanceM: number;
+  traveledM: number;
+  allocations: TripAllocationSummary[];
+}
+
+export interface PlanDetail extends PlanSummary {
+  trips: TripDetail[];
+}
+
+export interface TripProgressItem {
+  id: EntityId;
+  state: TripState;
+  truckId: EntityId;
+  batches: BatchSummary[];
+}
+
+export interface PlanProgress {
+  id: EntityId;
+  state: PlanState;
+  claimed: number;
+  delivered: number;
+  inTransit: number;
+  remaining: number;
+  cancelRequested: boolean;
+  resultCode: ResultCode;
+  trips: TripProgressItem[];
+}
+
+export interface PreDispatchRequest {
+  eventId: EntityId;
+  localDate: LocalDate;
+}
+
+export interface PreDispatchItem {
+  stationId: EntityId;
+  demandRound: number;
+  taskId: EntityId | null;
+  resultCode?: ResultCode;
+}
+
+export interface PreDispatchResult {
+  eventId: EntityId;
+  eventInstanceId: string;
+  items: PreDispatchItem[];
+}
+
+export interface ReversalRequest {
+  reasonText: string;
+  compensate: boolean;
+}
+
+export interface ReversalSummary {
+  requestKey: string;
+  state: ReverseState;
+  lineCount?: number;
+}
+
+export interface ReversalLineItem {
+  lineNo: number;
+  allocationId: EntityId | null;
+  compensationTaskId: EntityId | null;
+  state: ReverseState;
+  quantity: number;
+  compensated: number;
+  resultCode: ResultCode;
+}
+
+export interface ReversalDetail {
+  requestKey: string;
+  planId?: EntityId | null;
+  taskId?: EntityId | null;
+  reasonText: string;
+  lines: ReversalLineItem[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* 仿真控制与轮次                                                             */
+/* -------------------------------------------------------------------------- */
+
+export interface SimulationState {
+  roundId: EntityId;
+  scenarioVersion: string;
+  seed: number;
+  clock: Clock;
+  mode: Mode;
+  modeEpoch: number;
+  simAt: DateTime;
+  startAt: DateTime;
+  speed: number;
+  tickSeconds: 60;
+  cursorNo: number;
+  phase: Phase;
+  configVersion: number;
+  stepTargetSimAt?: DateTime | null;
+  lastCode: ResultCode;
+}
+
+export interface SimulationConfigRequest {
+  speed: number;
+}
+
+export interface SimulationRoundItem {
+  roundId: EntityId;
+  active: boolean;
+  scenarioVersion: string;
+  seed: number;
+  clock: Clock;
+  simAt: DateTime;
+  startAt: DateTime;
+  createdAt: DateTime;
+}
+
+export type SimulationRoundPage = Paged<SimulationRoundItem>;
+
+export interface RoundRebuildRequest {
+  roundId: EntityId;
+  transportVersion: string;
+  scenarioVersion: string;
+  startAt?: DateTime | null;
+  confirmed: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 首页聚合、地图、路线、效果与审计                                           */
+/* -------------------------------------------------------------------------- */
+
+export interface TransportSummary {
+  activeTrips: number;
+  blockedTrips: number;
+  inTransitBikes: number;
+  blockedBikes: number;
+  activeReservations: number;
+}
+
+export interface DashboardSnapshot {
+  roundId: EntityId;
+  activeRound: boolean;
+  scenarioVersion: string;
+  clock: Clock;
+  mode: Mode;
+  modeEpoch: number;
+  simAt: DateTime;
+  speed: number;
+  configVersion: number;
+  transportVersion: string;
+  atStation: number;
+  inTransit: number;
+  total: number;
+  totalGap: number;
+  shortageStations: number;
+  transportSummary: TransportSummary;
+  stations: StationInventoryItem[];
+  trucks: TruckItem[];
+  activeTasks: TaskItem[];
+}
+
+export interface MapNode {
+  id: string;
+  type: MapNodeType;
+  name?: string;
+  area?: string | null;
+  x: number;
+  y: number;
+}
+
+export interface MapEdge {
+  from: string;
+  to: string;
+  lengthM: number;
+  roadType: RoadType;
+}
+
+export interface MapArea {
+  code: string;
+  name: string;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+}
+
+export interface MapStationRef {
+  stationId: EntityId;
+  code: string;
+  name: string;
+  area: string;
+  nodeId: string;
+  buildingId: string;
+}
+
+export interface CampusMap {
+  roundId: EntityId;
+  scenarioVersion: string;
+  widthM: number;
+  heightM: number;
+  areas: MapArea[];
+  nodes: MapNode[];
+  edges: MapEdge[];
+  stations: MapStationRef[];
+  buildings: MapNode[];
+}
+
+export interface TripRouteStop {
+  stopNo: number;
+  stationId: EntityId;
+  stationName: string;
+  nodeId: string;
+  quantity: number;
+}
+
+export interface TripRoute {
+  tripId: EntityId;
+  scenarioVersion: string;
+  nodeIds: string[];
+  edgeLengthsM: number[];
+  distanceM: number;
+  traveledM: number;
+  pickupNodeIndex?: number;
+  stops: TripRouteStop[];
+}
+
+export interface PlanStationEffect {
+  stationId: EntityId;
+  stationName: string;
+  baselineAt: DateTime;
+  finalAt: DateTime;
+  target: number;
+  baselineOnHand: number;
+  finalOnHand: number;
+  baselineGap: number;
+  finalGap: number;
+  planLoadDelta: number;
+  planUnloadDelta: number;
+  planNetDelta: number;
+  attributableFinalOnHand: number;
+  attributableFinalGap: number;
+  otherPlansNetDelta: number;
+  rideNetDelta: number;
+}
+
+export interface PlanEffects {
+  planId: EntityId;
+  baselineAt: DateTime;
+  finalAt: DateTime;
+  baselineShortageStations: number;
+  finalShortageStations: number;
+  attributableShortageStations: number;
+  baselineTotalGap: number;
+  finalTotalGap: number;
+  attributableTotalGap: number;
+  completionRate: number;
+  traveledM: number;
+  stations: PlanStationEffect[];
+}
+
+export interface AuditLogItem {
+  id: EntityId;
+  roundId?: EntityId | null;
+  adminId?: AdminId | null;
+  requestId: string;
+  action: string;
+  source?: Source | null;
+  reason?: Reason | null;
+  stationId?: EntityId | null;
+  taskId?: EntityId | null;
+  planId?: EntityId | null;
+  batchId?: EntityId | null;
+  state: OpState;
+  resultCode: ResultCode;
+  simAt?: DateTime | null;
+  createdAt: DateTime;
+  detail: Record<string, unknown>;
+}
+
+export type AuditLogPage = Paged<AuditLogItem>;
+
+export interface OperationResult {
+  requestId: string;
+  action: string;
+  state: OpState;
+  resultCode: ResultCode;
+  roundId?: EntityId | null;
+  taskId?: EntityId | null;
+  planId?: EntityId | null;
+  batchId?: EntityId | null;
+  simAt?: DateTime | null;
+  createdAt: DateTime;
+  detail?: Record<string, unknown>;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 查询参数                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface PageQuery {
+  page?: number;
+  size?: number;
+  sort?: string;
+}
+
+export interface StationQuery extends PageQuery {
+  keyword?: string;
+  area?: string;
+}
+
+export interface InventoryQuery {
+  stationId?: EntityId;
+  roundId?: EntityId;
+}
+
+export interface StationRidesQuery {
+  simFrom: DateTime;
+  simTo: DateTime;
+  roundId?: EntityId;
+}
+
+export interface EventQuery extends PageQuery {
+  kind?: EventKind;
+  enabled?: boolean;
+  stationId?: EntityId;
+}
+
+export interface TruckQuery extends PageQuery {
+  area?: string;
+  enabled?: boolean;
+  state?: TruckState;
+  roundId?: EntityId;
+}
+
+export interface TaskQuery extends PageQuery {
+  state?: TaskState;
+  source?: Source;
+  taskType?: TaskType;
+  priority?: Priority;
+  stationId?: EntityId;
+  truckId?: EntityId;
+  roundId?: EntityId;
+}
+
+export interface PlanQuery extends PageQuery {
+  state?: PlanState;
+  source?: Source;
+  from?: DateTime;
+  to?: DateTime;
+  roundId?: EntityId;
+}
+
+export interface AuditLogQuery extends PageQuery {
+  planId?: EntityId;
+  taskId?: EntityId;
+  requestId?: string;
+  action?: string;
+  from?: DateTime;
+  to?: DateTime;
+  roundId?: EntityId;
+}
+
+export interface RoundQuery {
+  roundId?: EntityId;
+}

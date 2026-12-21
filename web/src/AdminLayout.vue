@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import SimulationBar from "./components/SimulationBar.vue";
+import DispatchDashboardView from "./views/DispatchDashboardView.vue";
+import DispatchRecordsView from "./views/DispatchRecordsView.vue";
+import StationManagementView from "./views/StationManagementView.vue";
 
 const props = defineProps<{ username: string; path: string; busy: boolean }>();
 defineEmits<{ logout: [] }>();
@@ -29,6 +33,7 @@ const activePage = computed(
           {{ page.name }}
         </a>
       </nav>
+      <SimulationBar />
       <div class="account">
         <span>{{ username }}</span>
         <button type="button" :disabled="busy" @click="$emit('logout')">
@@ -36,55 +41,14 @@ const activePage = computed(
         </button>
       </div>
     </div>
-    <dl class="runtime" aria-label="仿真运行状态">
-      <div>
-        <dt>轮次</dt>
-        <dd>暂无轮次</dd>
-      </div>
-      <div>
-        <dt>仿真时刻</dt>
-        <dd>—</dd>
-      </div>
-      <div>
-        <dt>运行状态</dt>
-        <dd>尚未初始化</dd>
-      </div>
-      <div>
-        <dt>倍速</dt>
-        <dd>—</dd>
-      </div>
-      <div>
-        <dt>调度模式</dt>
-        <dd>—</dd>
-      </div>
-    </dl>
   </header>
 
   <main class="admin-page">
     <slot />
     <h1>{{ activePage.name }}</h1>
-    <template v-if="activePage.path === '/'">
-      <dl class="counts" aria-label="车辆统计">
-        <div v-for="metric in ['站内', '在途', '合计', '总缺口']" :key="metric">
-          <dt>{{ metric }}（辆）</dt>
-          <dd>—</dd>
-        </div>
-      </dl>
-      <div class="dashboard">
-        <section class="panel map">
-          <h2>校园地图</h2>
-          <p>校园场景尚未初始化。</p>
-        </section>
-        <section class="panel">
-          <h2>任务池</h2>
-          <p>暂无任务。</p>
-        </section>
-      </div>
-    </template>
-    <section v-else class="panel">
-      <p v-if="activePage.path === '/stations'">暂无站点。</p>
-      <p v-else>暂无调度记录。</p>
-    </section>
+    <DispatchDashboardView v-if="activePage.path === '/'" />
+    <StationManagementView v-else-if="activePage.path === '/stations'" />
+    <DispatchRecordsView v-else />
   </main>
 </template>
 
@@ -92,26 +56,26 @@ const activePage = computed(
 .topbar,
 .admin-page {
   --gutter: 20px;
-  --spacing: 16px;
+  --spacing: var(--space-4);
 }
 
 .topbar {
   position: sticky;
   top: 0;
-  background: #fff;
-  border-bottom: 1px solid var(--line);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-divider);
 }
 
 .navigation-row {
   display: flex;
   align-items: center;
-  gap: 24px;
-  min-height: 56px;
+  gap: var(--space-4);
+  height: 56px;
   padding: 0 var(--gutter);
 }
 
 .navigation-row strong {
-  font-size: 18px;
+  font-size: var(--font-size-section-title);
   white-space: nowrap;
 }
 
@@ -119,7 +83,7 @@ nav,
 .account {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .account {
@@ -127,132 +91,51 @@ nav,
 }
 
 nav a {
-  padding: 8px 12px;
-  border-radius: 10px;
-  color: var(--muted);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--color-text-muted);
   text-decoration: none;
   white-space: nowrap;
 }
 
 nav a:hover,
 nav a[aria-current="page"] {
-  color: #171717;
-  background: var(--surface);
-}
-
-dl {
-  margin: 0;
-}
-
-.runtime {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 24px;
-  padding: 8px var(--gutter);
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.runtime div {
-  display: flex;
-  gap: 8px;
-}
-
-dt {
-  color: var(--muted);
-}
-
-dd {
-  margin: 0;
+  color: var(--color-text);
+  background: var(--color-surface);
 }
 
 .admin-page {
   display: grid;
   gap: var(--spacing);
-  padding: var(--spacing) var(--gutter) 32px;
-}
-
-.counts,
-.dashboard {
-  display: grid;
-  gap: var(--spacing);
-}
-
-.counts {
-  grid-template-columns: repeat(4, 1fr);
-}
-
-.counts div,
-.panel {
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-
-.counts dd {
-  font-size: 28px;
-  line-height: 34px;
-}
-
-.dashboard {
-  grid-template-columns: minmax(0, 1fr) 340px;
-}
-
-.map {
-  min-height: 440px;
-  background: var(--surface);
-}
-
-.panel p {
-  margin: 0;
-  color: var(--muted);
-}
-
-.panel h2 + p {
-  margin-top: 8px;
+  padding: var(--spacing) var(--gutter) var(--space-8);
 }
 
 @media (min-width: 1600px) {
   .topbar,
   .admin-page {
     --gutter: 32px;
-    --spacing: 24px;
+    --spacing: var(--space-6);
   }
 
   .navigation-row {
-    min-height: 64px;
-  }
-
-  .dashboard {
-    grid-template-columns: minmax(0, 1fr) 420px;
-  }
-
-  .map {
-    min-height: 620px;
+    gap: var(--space-6);
+    height: 64px;
   }
 }
 
-@media (max-width: 900px) {
-  .dashboard {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
+@media (max-width: 1024px) {
   .navigation-row {
+    height: auto;
+    min-height: 56px;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px var(--gutter);
+    gap: var(--space-2);
+    padding: var(--space-2) var(--gutter);
   }
 
   nav {
     order: 1;
     width: 100%;
     flex-wrap: wrap;
-  }
-
-  .counts {
-    grid-template-columns: repeat(2, 1fr);
   }
 }
 </style>

@@ -7,6 +7,7 @@ import {
   logout,
   readAdministrator,
   readHealth,
+  setSessionExpiredHandler,
 } from "./api";
 import AdminLayout from "./AdminLayout.vue";
 import ServiceStatus from "./ServiceStatus.vue";
@@ -20,7 +21,7 @@ const busy = ref(false);
 const username = ref("");
 const password = ref("");
 const issue = ref<{ message: string; requestId?: string } | null>(null);
-let sessionChannel: BroadcastChannel;
+let sessionChannel: BroadcastChannel | null = null;
 let sessionRevision = 0;
 
 function report(error: unknown, message: string) {
@@ -94,6 +95,15 @@ function onSessionMessage(event: MessageEvent) {
   }
 }
 
+function handleSessionExpired() {
+  if (!administrator.value) {
+    return;
+  }
+  clearSession();
+  showHome();
+  sessionChannel?.postMessage("logout");
+}
+
 async function submitLogin() {
   if (
     busy.value ||
@@ -137,14 +147,14 @@ async function submitLogout() {
     await logout();
     clearSession();
     showHome();
-    sessionChannel.postMessage("logout");
+    sessionChannel?.postMessage("logout");
   } catch (error) {
     busy.value = false;
     report(error, "无法确认退出结果，请重试");
     await checkSession();
     if (!administrator.value) {
       showHome();
-      sessionChannel.postMessage("logout");
+      sessionChannel?.postMessage("logout");
       issue.value =
         error instanceof ApiError && error.status === 503
           ? {
@@ -161,6 +171,7 @@ async function submitLogout() {
 onMounted(() => {
   sessionChannel = new BroadcastChannel("campus-bike-session");
   sessionChannel.addEventListener("message", onSessionMessage);
+  setSessionExpiredHandler(handleSessionExpired);
   document.addEventListener("visibilitychange", checkVisibleSession);
   window.addEventListener("focus", checkVisibleSession);
   window.addEventListener("pageshow", checkVisibleSession);
@@ -168,7 +179,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  sessionChannel.close();
+  setSessionExpiredHandler(null);
+  sessionChannel?.close();
   document.removeEventListener("visibilitychange", checkVisibleSession);
   window.removeEventListener("focus", checkVisibleSession);
   window.removeEventListener("pageshow", checkVisibleSession);
@@ -237,52 +249,36 @@ onUnmounted(() => {
 <style>
 :root {
   color-scheme: light;
-  background: #fff;
-  color: #171717;
-  font:
-    14px/22px "PingFang SC",
-    "Microsoft YaHei",
-    "Noto Sans CJK SC",
-    system-ui,
-    sans-serif;
-  font-variant-numeric: tabular-nums;
-  --surface: #f5f5f5;
-  --muted: #525252;
-  --line: #ddd;
 }
 
 * {
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-}
-
 h1,
 h2 {
   margin: 0;
-  font-weight: 600;
+  font-weight: var(--font-weight-strong);
 }
 
 h1 {
-  font-size: 24px;
-  line-height: 32px;
+  font-size: var(--font-size-page-title);
+  line-height: var(--line-height-page-title);
 }
 
 h2 {
-  font-size: 18px;
-  line-height: 26px;
+  font-size: var(--font-size-section-title);
+  line-height: var(--line-height-section-title);
 }
 
 button,
 input {
-  height: 40px;
-  border: 1px solid #8a8a8a;
-  border-radius: 10px;
-  padding: 0 12px;
+  height: var(--control-height);
+  border: 1px solid var(--control-border-color);
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-3);
   color: inherit;
-  background: #fff;
+  background: var(--color-bg);
   font: inherit;
 }
 
@@ -297,46 +293,46 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid #1d4ed8;
-  outline-offset: 2px;
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 
 .primary {
-  color: #fff;
-  background: #171717;
-  border-color: #171717;
+  color: var(--color-bg);
+  background: var(--color-text);
+  border-color: var(--color-text);
 }
 
 .login-page {
   display: grid;
   min-height: 100dvh;
   place-items: center;
-  padding: 24px;
-  background: var(--surface);
+  padding: var(--space-6);
+  background: var(--color-surface);
 }
 
 .login-panel {
   width: min(100%, 400px);
-  padding: 32px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: var(--space-8);
+  background: var(--color-bg);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
 }
 
 .login-form {
   display: grid;
-  gap: 8px;
-  margin-top: 24px;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
 }
 
 .login-form input {
   width: 100%;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .issue {
   margin: 0;
-  color: #b42318;
+  color: var(--color-shortage);
   overflow-wrap: anywhere;
 }
 </style>
