@@ -80,6 +80,38 @@ public interface SimulationRunMapper {
           + " LIMIT #{limit} OFFSET #{offset}")
   List<SimulationRunEntity> listRounds(@Param("offset") int offset, @Param("limit") int limit);
 
+  @Select(
+      """
+      <script>
+      SELECT
+      """
+          + COLUMNS
+          + """
+      FROM simulation_run
+      ORDER BY
+      <choose>
+        <when test="sortField == 'roundId' or sortField == 'id'">id</when>
+        <when test="sortField == 'active'">(active_slot IS NOT NULL)</when>
+        <when test="sortField == 'scenarioVersion'">scene_version</when>
+        <when test="sortField == 'seed'">seed</when>
+        <when test="sortField == 'clock'">clock</when>
+        <when test="sortField == 'simAt'">sim_at</when>
+        <when test="sortField == 'startAt'">start_at</when>
+        <otherwise>created_at</otherwise>
+      </choose>
+      <choose>
+        <when test="ascending">ASC, id ASC</when>
+        <otherwise>DESC, id DESC</otherwise>
+      </choose>
+      LIMIT #{limit} OFFSET #{offset}
+      </script>
+      """)
+  List<SimulationRunEntity> listRoundsSorted(
+      @Param("sortField") String sortField,
+      @Param("ascending") boolean ascending,
+      @Param("offset") long offset,
+      @Param("limit") int limit);
+
   @Select("SELECT COUNT(*) FROM simulation_run")
   long countRounds();
 

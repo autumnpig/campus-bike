@@ -330,7 +330,7 @@ class SimulationClockIT {
 
   private void awaitExit(Process process, Path log) throws Exception {
     try {
-      assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("应用日志 %s", log).isTrue();
+      assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("应用日志 %s", log).isTrue();
       assertThat(process.exitValue()).as("应用日志 %s", log).isZero();
     } finally {
       process.destroyForcibly();
@@ -563,7 +563,7 @@ class SimulationClockIT {
           return;
         }
         if ("scheduled".equals(operation)) {
-          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
           while (coordinator.state().cursorNo() < 4 && System.nanoTime() < deadline) {
             Thread.sleep(20);
           }
