@@ -13,24 +13,20 @@ import cn.campusbike.inventory.persistence.DispatchTruckEntity;
 import cn.campusbike.inventory.persistence.DispatchTruckMapper;
 import cn.campusbike.inventory.persistence.StationInventoryEntity;
 import cn.campusbike.inventory.persistence.StationInventoryMapper;
+import cn.campusbike.simulation.application.TransportVersionCalculator;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.StringJoiner;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -53,13 +49,12 @@ public class DashboardQueryService {
       new DataClassRowMapper<>(DispatchTruckEntity.class);
   private static final DataClassRowMapper<DispatchTaskEntity> TASK_ROW =
       new DataClassRowMapper<>(DispatchTaskEntity.class);
-  private static final DataClassRowMapper<BatchSignature> BATCH_ROW =
-      new DataClassRowMapper<>(BatchSignature.class);
 
   private final SimulationRunMapper runs;
   private final InventoryQueryService inventory;
   private final DispatchTripMapper trips;
   private final StationInventoryMapper inventories;
+  private final TransportVersionCalculator transportVersions;
   private final JdbcTemplate jdbc;
 
   public DashboardQueryService(
@@ -67,11 +62,13 @@ public class DashboardQueryService {
       InventoryQueryService inventory,
       DispatchTripMapper trips,
       StationInventoryMapper inventories,
+      TransportVersionCalculator transportVersions,
       JdbcTemplate jdbc) {
     this.runs = runs;
     this.inventory = inventory;
     this.trips = trips;
     this.inventories = inventories;
+    this.transportVersions = transportVersions;
     this.jdbc = jdbc;
   }
 
@@ -103,22 +100,6 @@ public class DashboardQueryService {
             run.id());
     List<DispatchTaskEntity> tasks = new ArrayList<>(activeTaskRows);
 
-    List<BatchSignature> batchRows =
-        jdbc.query(
-            "SELECT "
-                + " b.id AS id, b.state AS state, b.retry_count AS retryCount,"
-                + " b.version AS version"
-                + " FROM execution_batch b"
-                + " JOIN dispatch_trip t ON t.id = b.trip_id"
-                + " JOIN dispatch_plan p ON p.id = t.plan_id"
-                + " WHERE p.run_id = ?"
-                + " AND b.state IN ('PROCESSING', 'RETRY_WAIT', 'FAILED')"
-                + " ORDER BY b.id ASC",
-            BATCH_ROW,
-            run.id());
-    batchRows = new ArrayList<>(batchRows);
-    batchRows.sort(Comparator.comparingLong(BatchSignature::id));
-
     Map<Long, Long> activeTripByTruck = new HashMap<>();
     for (DispatchTripEntity trip : activeTrips) {
       if (trip.activeTruckId() != null) {
@@ -130,21 +111,17 @@ public class DashboardQueryService {
     long totalGap = stations.stream().mapToLong(StationInventoryItemView::gap).sum();
     long shortageStations = stations.stream().filter(item -> item.gap() > 0).count();
 
-    long blockedTrips = activeTrips.stream().filter(trip -> "BLOCKED".equals(trip.state())).count();
-    long inTransitBikes = truckRows.stream().mapToLong(DispatchTruckEntity::cargo).sum();
-    long blockedBikes =
-        truckRows.stream()
-            .filter(truck -> "BLOCKED".equals(truck.state()))
-            .mapToLong(DispatchTruckEntity::cargo)
-            .sum();
-    long activeReservations =
-        stockRows.stream().mapToLong(row -> (long) row.reservedOut() + row.reservedIn()).sum();
+    TransportVersionCalculator.TransportSnapshot transport =
+        transportVersions.snapshotFromLoaded(
+            run.id(), tasks.size(), activeTrips, truckRows, stockRows);
     TransportSummaryView transportSummary =
         new TransportSummaryView(
-            activeTrips.size(), blockedTrips, inTransitBikes, blockedBikes, activeReservations);
-
-    String transportVersion =
-        transportVersion(run.id(), tasks.size(), activeTrips, truckRows, stockRows, batchRows);
+            transport.activeTrips(),
+            transport.blockedTrips(),
+            transport.inTransitBikes(),
+            transport.blockedBikes(),
+            transport.activeReservations());
+    String transportVersion = transport.transportVersion();
 
     List<TruckItemView> truckViews =
         truckRows.stream()
@@ -235,82 +212,9 @@ public class DashboardQueryService {
         task.resultCode());
   }
 
-  private static String transportVersion(
-      long runId,
-      int activeTaskCount,
-      List<DispatchTripEntity> activeTrips,
-      List<DispatchTruckEntity> truckRows,
-      List<StationInventoryEntity> stockRows,
-      List<BatchSignature> batchRows) {
-    String tripPart =
-        activeTrips.stream()
-            .sorted(Comparator.comparingLong(DispatchTripEntity::id))
-            .map(trip -> trip.id() + ":" + trip.state() + ":" + trip.version())
-            .reduce((left, right) -> left + "," + right)
-            .orElse("");
-    String truckPart =
-        truckRows.stream()
-            .sorted(Comparator.comparingLong(DispatchTruckEntity::id))
-            .map(
-                truck ->
-                    truck.id()
-                        + ":"
-                        + truck.state()
-                        + ":"
-                        + truck.cargo()
-                        + ":"
-                        + truck.enabled()
-                        + ":"
-                        + truck.version())
-            .reduce((left, right) -> left + "," + right)
-            .orElse("");
-    String reservationPart =
-        stockRows.stream()
-            .filter(row -> row.reservedOut() > 0 || row.reservedIn() > 0)
-            .sorted(Comparator.comparingLong(StationInventoryEntity::stationId))
-            .map(row -> row.stationId() + ":" + row.reservedOut() + ":" + row.reservedIn())
-            .reduce((left, right) -> left + "," + right)
-            .orElse("");
-    String batchPart =
-        batchRows.stream()
-            .sorted(Comparator.comparingLong(BatchSignature::id))
-            .map(
-                batch ->
-                    batch.id()
-                        + ":"
-                        + batch.state()
-                        + ":"
-                        + batch.retryCount()
-                        + ":"
-                        + batch.version())
-            .reduce((left, right) -> left + "," + right)
-            .orElse("");
-    StringJoiner canonical = new StringJoiner("|");
-    canonical.add("run=" + runId);
-    canonical.add("tasks=" + activeTaskCount);
-    canonical.add("trips=" + tripPart);
-    canonical.add("trucks=" + truckPart);
-    canonical.add("res=" + reservationPart);
-    canonical.add("batches=" + batchPart);
-    return sha256Prefix(canonical.toString());
-  }
-
-  private static String sha256Prefix(String value) {
-    try {
-      MessageDigest digest = MessageDigest.getInstance("SHA-256");
-      byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
-      return HexFormat.of().formatHex(hash).substring(0, 16);
-    } catch (NoSuchAlgorithmException failure) {
-      throw new IllegalStateException("JVM 缺少 SHA-256 实现", failure);
-    }
-  }
-
   private static String formatTime(LocalDateTime value) {
     return value == null ? null : OFFSET_TIME.format(value.atOffset(ZoneOffset.UTC));
   }
-
-  /** 仅用于 transportVersion 的批次签名行。 */
-  record BatchSignature(long id, String state, int retryCount, long version) {}
 
   public record TransportSummaryView(
       long activeTrips,

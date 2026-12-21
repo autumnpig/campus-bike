@@ -126,7 +126,7 @@
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
   - **验收标准**：真实 MySQL 8 锁超时注入集成测试通过 `EXE-02`、`EXE-03`（仅重试第二站不重复扣来源）、`EXE-04`（0/1/2/3 耗尽后 `BLOCKED` 保留载货与预留）、`EXE-05`、`EXE-07`。
 
-- [ ] T-19 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-15, T-18
+- [x] T-19 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-15, T-18
   - **目标描述**：实现任务/方案撤销与关联原分配反向补偿服务（含合趟单任务撤销与并发防超额补偿），以及场景重建事务（校验 `transportVersion`、归档旧轮次只读、事务外生成新快照、短事务切换 `active_slot`）
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/application/ReversalService.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/RoundRebuildService.java` 及对应集成测试
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
@@ -160,7 +160,7 @@
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
   - **验收标准**：接口测试通过 OpenAPI 校验与 `QUE-01`、`AUTH-04`、`EXE-02`、`EXE-04`、`SAFE-05`，明确区分 `200`/`201`/`202` 状态码与 `Idempotency-Key` 幂等行为。
 
-- [ ] T-24 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-10, T-12, T-18
+- [x] T-24 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-10, T-12, T-18
   - **目标描述**：实现首页一致快照聚合、离线地图、趟次路线回放、方案四项效果归因与脱敏审计/操作追踪只读接口（`GET /dashboard`、`GET /map`、`GET /trips/{id}/route`、`GET /plans/{id}/effects`、`GET /audit-logs`、`GET /operations/{requestId}`）
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/reporting/api/DashboardController.java`, `backend/app/src/main/java/cn/campusbike/reporting/api/MapController.java`, `backend/app/src/main/java/cn/campusbike/reporting/api/ReportingController.java`, `backend/app/src/main/java/cn/campusbike/reporting/application/` 及接口集成测试
   - **必读文档**：`docs/openapi.yaml`, `docs/ARCHITECTURE.md`

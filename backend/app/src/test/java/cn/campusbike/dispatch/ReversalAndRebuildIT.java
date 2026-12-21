@@ -100,6 +100,7 @@ class ReversalAndRebuildIT {
 
   private final List<Long> createdRunIds = new ArrayList<>();
   private final Map<String, Long> stationIds = new HashMap<>();
+  private boolean seededCampus;
   private Long previousActiveRunId;
   private long runId;
   private long adminId;
@@ -116,10 +117,12 @@ class ReversalAndRebuildIT {
       jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", previousActiveRunId);
     }
     if (stations.findByCode("S01") == null) {
+      seededCampus = true;
       long seededRunId = bootstrap.bootstrapIfEmpty();
       createdRunIds.add(seededRunId);
       runId = seededRunId;
     } else {
+      seededCampus = false;
       Instant startAt = OffsetDateTime.parse(catalog.defaultStartAt()).toInstant();
       var snapshot = bootstrap.prepareStandardRound(startAt);
       runId = bootstrap.initializeStandardRound(snapshot);
@@ -148,6 +151,12 @@ class ReversalAndRebuildIT {
             Long.class);
     for (Long extraId : extraRuns) {
       deleteRunCascade(extraId);
+    }
+    if (seededCampus) {
+      jdbc.update("DELETE FROM event_target");
+      jdbc.update("DELETE FROM campus_event");
+      jdbc.update("DELETE FROM station_policy");
+      jdbc.update("DELETE FROM station");
     }
     if (previousActiveRunId != null) {
       jdbc.update("UPDATE simulation_run SET active_slot = 1 WHERE id = ?", previousActiveRunId);

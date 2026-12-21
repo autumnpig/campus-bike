@@ -65,6 +65,16 @@ public class TransportVersionCalculator {
         stocks.findByRunId(runId).stream()
             .sorted(Comparator.comparingLong(StationInventoryEntity::stationId))
             .toList();
+    return snapshotFromLoaded(runId, activeTaskCount, activeTrips, allTrucks, allStocks);
+  }
+
+  /** 基于调用方已在同一只读事务中读取的快照组装在途摘要与 {@code transportVersion}，避免重复查库。 */
+  public TransportSnapshot snapshotFromLoaded(
+      long runId,
+      long activeTaskCount,
+      List<DispatchTripEntity> activeTrips,
+      List<DispatchTruckEntity> allTrucks,
+      List<StationInventoryEntity> allStocks) {
     List<BatchSig> abnormalBatches =
         jdbc.query(
             """
@@ -90,6 +100,7 @@ public class TransportVersionCalculator {
             .collect(Collectors.joining(","));
     String trucksPart =
         allTrucks.stream()
+            .sorted(Comparator.comparingLong(DispatchTruckEntity::id))
             .map(
                 t ->
                     t.id()
@@ -105,10 +116,12 @@ public class TransportVersionCalculator {
     String resPart =
         allStocks.stream()
             .filter(s -> s.reservedOut() > 0 || s.reservedIn() > 0)
+            .sorted(Comparator.comparingLong(StationInventoryEntity::stationId))
             .map(s -> s.stationId() + ":" + s.reservedOut() + ":" + s.reservedIn())
             .collect(Collectors.joining(","));
     String batchesPart =
         abnormalBatches.stream()
+            .sorted(Comparator.comparingLong(BatchSig::id))
             .map(b -> b.id() + ":" + b.state() + ":" + b.retryCount() + ":" + b.version())
             .collect(Collectors.joining(","));
 
@@ -128,22 +141,19 @@ public class TransportVersionCalculator {
 
     String version = sha256Hex16(canonical);
 
-    int activeTripCount = 0;
+    int activeTripCount = activeTrips.size();
     int blockedTripCount = 0;
     for (DispatchTripEntity trip : activeTrips) {
       if ("BLOCKED".equals(trip.state())) {
         blockedTripCount++;
-      } else {
-        activeTripCount++;
       }
     }
     int inTransitBikes = 0;
     int blockedBikes = 0;
     for (DispatchTruckEntity truck : allTrucks) {
+      inTransitBikes += truck.cargo();
       if ("BLOCKED".equals(truck.state())) {
         blockedBikes += truck.cargo();
-      } else {
-        inTransitBikes += truck.cargo();
       }
     }
     int activeReservations = 0;
