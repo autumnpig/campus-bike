@@ -90,18 +90,19 @@ public class InventoryService {
     var movementAt = ledgerTime(simAt);
     require(
         initial.size() == ScenarioCatalog.STANDARD_STATION_COUNT
-            && initial.values().stream().allMatch(quantity -> quantity > 0)
+            && initial.values().stream().allMatch(quantity -> quantity >= 0)
             && initial.values().stream().mapToLong(Integer::longValue).sum() == TOTAL_SCHOOL_BIKES,
         ErrorCode.INVALID_ARGUMENT,
-        "初始库存必须覆盖标准场景站点，每站为正且合计为 720 辆");
+        "初始库存必须覆盖标准场景站点，每站非负且合计为 720 辆");
     var run = lockActiveRun(runId);
     // 加锁读取可见调用方建立一致快照之后提交的流水。
     var previous =
         jdbc.query(
             MOVEMENT_SELECT + "WHERE run_id = ? AND kind = 'INIT' FOR SHARE", MOVEMENT_ROW, runId);
+    long positiveStations = initial.values().stream().filter(quantity -> quantity > 0).count();
     if (!previous.isEmpty()) {
       require(
-          previous.size() == initial.size()
+          previous.size() == positiveStations
               && previous.stream()
                   .allMatch(
                       movement ->
@@ -133,6 +134,9 @@ public class InventoryService {
     inventories.insertBatch(rows);
     for (var station : definitions) {
       int quantity = initial.get(station.id());
+      if (quantity <= 0) {
+        continue;
+      }
       var before = new StationStock(station.capacity(), 0, 0, 0);
       var balance = new StationBalance(station, before, before.change(quantity, 0, 0));
       append(

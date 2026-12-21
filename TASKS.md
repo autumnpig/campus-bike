@@ -102,13 +102,13 @@
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
   - **验收标准**：真实 MySQL 8 集成测试通过 `INV-01`、`INV-02`（720+0 → 712+8 → 720+0）、`INV-03`（拒绝挪用预留与负库存）、`INV-04`（唯一来源键去重），守恒异常时将时钟置 `FAULTED` 并返回 `5002`。
 
-- [ ] T-15 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-05, T-14
+- [x] T-15 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-05, T-14
   - **目标描述**：实现 `simulation` 空库标准场景初始化、单实例仿真时钟协调器（按 `CLOCK→TRANSPORT→RETRY→RIDE→EVENT→DISPATCH→AUDIT` 顺序推进并定义阶段回调 SPI `SimulationPhaseHook`）、可复现骑行生成器（`InventorySource`）、倍速/暂停/单步 60 秒与进程重启断点恢复
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/simulation/domain/`, `backend/app/src/main/java/cn/campusbike/simulation/application/SimulationClockCoordinator.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/SimulationPhaseHook.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/ScenarioBootstrapService.java`, `backend/app/src/main/java/cn/campusbike/simulation/application/RideGeneratorService.java` 及 `SimulationClockIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/SCENARIO.md`
   - **验收标准**：真实 MySQL 8 集成测试通过 `SIM-01`–`SIM-07`（1x 与 60x 轨迹一致、单步后保持 `PAUSED`、无骑行分钟游标推进、中断重启不重放且不折算停机真实时长）。
 
-- [ ] T-16 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-09, T-14
+- [x] T-16 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-09, T-14
   - **目标描述**：实现 `dispatch` 统一需求归并服务，覆盖作息事件提前 30 分钟激活、跨午夜实例与 `(eventInstanceId, demandRound)` 隔离、实时补车 20%/40%/10% 滞回与 10 分钟冷却、事件接管未发车实时需求及积压上报仅标记候选来源
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/domain/`, `backend/app/src/main/java/cn/campusbike/dispatch/application/DemandIntakeService.java` 及 `DemandIntakeIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
@@ -136,7 +136,7 @@
 
 ## 阶段四：常规业务接口
 
-- [ ] T-20 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-08, T-14
+- [x] T-20 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-08, T-14
   - **目标描述**：实现站点、阈值策略与库存相关 REST 接口（`GET/PATCH /stations`、`GET/PATCH /stations/{id}/policy`、`GET /inventory`、`GET /stations/{id}/rides`）及严格容量/阈值联动校验
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/campus/api/StationController.java`, `backend/app/src/main/java/cn/campusbike/campus/application/StationConfigService.java`, `backend/app/src/main/java/cn/campusbike/inventory/api/InventoryController.java` 及接口集成测试
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
