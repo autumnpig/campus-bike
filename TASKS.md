@@ -228,13 +228,13 @@
 
 ## 阶段六：联调测试、验收与交付
 
-- [ ] T-34 | 负责人: [dsh] | 建议配置: DeepSeek V4.1 Flash + 默认/低思考 | 依赖: T-15, T-25
+- [x] T-34 | 负责人: [dsh] | 建议配置: DeepSeek V4.1 Flash + 默认/低思考 | 依赖: T-15, T-25
   - **目标描述**：编写标准场景 6 个时段固定方向对照测试（早课/开馆/下课/午饭/晚饭/闭馆基准组与对照组断言）及后端全量 OpenAPI 契约与端到端异常回归集成测试
   - **涉及路径**：`backend/app/src/test/java/cn/campusbike/scenario/ScenarioDirectionIT.java`, `backend/app/src/test/java/cn/campusbike/acceptance/FullAcceptanceIT.java`
   - **必读文档**：`docs/SCENARIO.md`, `docs/ACCEPTANCE.md`
   - **验收标准**：真实独立 MySQL 8 下 `./mvnw -B clean verify` 全绿；早课基准组全校 90 次请求缺 15 次、对照组缺 0 次，其余 5 个时段流向与守恒断言全部匹配 `SCENARIO.md` 第 5 节。
 
-- [ ] T-35 | 负责人: [dsh] | 建议配置: DeepSeek V4.1 Flash + 默认/低思考 | 依赖: T-25, T-33
+- [x] T-35 | 负责人: [dsh] | 建议配置: DeepSeek V4.1 Flash + 默认/低思考 | 依赖: T-25, T-33
   - **目标描述**：编写并执行 Playwright 浏览器端到端验收套件（连接打包后真实服务与独立 MySQL 8），覆盖登录退出、07:30 预调度自动派车、实时上报补车、模式切换撤销、失败追踪、场景重建及 1366×768 与 1920×1080 双分辨率回归
   - **涉及路径**：`web/tests/dashboard-dispatch.spec.ts`, `web/tests/stations-events.spec.ts`, `web/tests/records-replay.spec.ts`, `web/tests/viewport-offline.spec.ts`
   - **必读文档**：`docs/ACCEPTANCE.md`, `docs/DESIGN.md`
