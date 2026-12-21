@@ -60,7 +60,9 @@ public record PlanningRequest(
     public TruckSnapshot {
       requireText(truckCode, "truckCode");
       requireText(nodeId, "nodeId");
-      requireText(areaCode, "areaCode");
+      if (areaCode != null && areaCode.isBlank()) {
+        throw new IllegalArgumentException("areaCode must not be blank");
+      }
       if (capacity <= 0 || capacity > MAX_TRUCK_CAPACITY || availableAt == null) {
         throw new IllegalArgumentException("Invalid truck configuration: " + truckCode);
       }

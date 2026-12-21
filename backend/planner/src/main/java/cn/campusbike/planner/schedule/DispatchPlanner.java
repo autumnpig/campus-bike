@@ -182,7 +182,9 @@ public final class DispatchPlanner {
               emptyPath,
               loaded,
               List.of(stop));
-      boolean sameArea = vehicle.snapshot.areaCode().equals(demand.destination.snapshot.areaCode());
+      boolean sameArea =
+          vehicle.snapshot.areaCode() != null
+              && vehicle.snapshot.areaCode().equals(pickup.snapshot.areaCode());
       return new Candidate(pickup, vehicle, trip, sameArea);
     }
 

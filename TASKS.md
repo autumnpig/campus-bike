@@ -50,13 +50,13 @@
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
   - **验收标准**：真实 MySQL 8 执行 `./mvnw -pl app test-compile failsafe:integration-test -Dit.test=DatabaseBootstrapIT` 通过；所有表使用 InnoDB、`utf8mb4_0900_ai_ci`、标识符列 `ascii_bin`，`CHECK`/`UQ`/`FK` 与 `DATABASE.md` 4.2–4.8、4.15 一致。
 
-- [ ] T-07 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-06
+- [x] T-07 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-06
   - **目标描述**：编写 Flyway 迁移脚本 `V6` 与 `V7`，创建调度与撤销表（`dispatch_task`、`dispatch_plan`、`dispatch_trip`、`trip_allocation`、`execution_batch`、`batch_failure`、`reversal`），并通过 `ALTER TABLE` 补齐 `operation_log` 缺失业务列、外键及唯一索引（不修改既有 `V3`）
   - **涉及路径**：`backend/app/src/main/resources/db/migration/V6__create_dispatch_and_reversal_tables.sql`, `backend/app/src/main/resources/db/migration/V7__extend_operation_log.sql`
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
   - **验收标准**：空库完整执行 V1–V7 迁移零错误；数据库含全部 17 张表，`operation_log` 具备 `UQ(dedup_key)` 及 `run_id`/`station_id`/`task_id`/`plan_id`/`batch_id` 外键，既有 `AuthEndpointIT` 保持全绿。
 
-- [ ] T-08 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-06
+- [x] T-08 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-06
   - **目标描述**：实现 `campus`、`simulation`、`inventory` 模块的 Persistence Entity 与 MyBatis Mapper，包含按站点编号升序 `FOR UPDATE` 行锁与乐观锁版本条件更新
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/campus/persistence/`, `backend/app/src/main/java/cn/campusbike/simulation/persistence/`, `backend/app/src/main/java/cn/campusbike/inventory/persistence/` 及对应 `PersistenceIT`
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
@@ -90,7 +90,7 @@
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/SCENARIO.md`
   - **验收标准**：`./mvnw -pl planner test` 全绿；覆盖 `PATH-01`（900m vs 300+400m 与单向不可达）、同长字典序稳定性与零 Spring/DB/时钟依赖校验；对应验收 `PATH-01`、`CI-01`。
 
-- [ ] T-13 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-12
+- [x] T-13 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-12
   - **目标描述**：在 `backend/planner` 中实现目标求值、四级优先级排序、15 km/h 与 15 秒/辆装卸时间窗试算、多车多趟贪心选车（完成时间/总距离/本区优先/车号/来源站号）及同源同路合趟引擎
   - **涉及路径**：`backend/planner/src/main/java/cn/campusbike/planner/schedule/`, `backend/planner/src/test/java/cn/campusbike/planner/schedule/`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/ACCEPTANCE.md`
@@ -194,7 +194,7 @@
   - **必读文档**：`docs/DESIGN.md`, `docs/SCENARIO.md`
   - **验收标准**：无任何远程地图/字体/图标外链；Vitest 单测验证坐标等比缩放与 y 轴翻转、暂停冻结插值、减少动态效果按节点跳变、站点直径≥22px 且点击热区≥40px。
 
-- [ ] T-29 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-27, T-28
+- [x] T-29 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-27, T-28
   - **目标描述**：实现调度首页视图（站内/在途/合计/总缺口 KPI、统一任务池独立滚动列表、选中任务联动地图高亮趟次路线、站点侧栏详情、上报/主动巡检/主动发起与撤销操作入口）
   - **涉及路径**：`web/src/views/DispatchDashboardView.vue`, `web/src/components/TaskPoolPanel.vue`, `web/src/components/StationDrawer.vue` 及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
@@ -206,13 +206,13 @@
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：`npm run build` 将 ECharts 本地打包离线可用；非法容量/阈值即时展示后端 `400/1001` 与字段提示；库存栏位严格只读；Vitest 单测通过。
 
-- [ ] T-31 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-30
+- [x] T-31 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-30
   - **目标描述**：实现 `/stations` 页内的作息事件与调度车队配置区块，支持事件列表检索、新增/编辑/启停作息事件（含方向 `SUPPLY`/`DEMAND`、依据说明、绝对/相对目标有效值实时预览与冲突错误反馈）及调度车增改与启停
   - **涉及路径**：`web/src/components/EventsAndTrucksSection.vue`, `web/src/components/EventEditorModal.vue`, `web/src/components/TruckFleetPanel.vue` 及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：Vitest 单测覆盖相对目标 `DELTA` 预览计算、`weekdays` 1–7 选择转换、冲突 `409/2004` 提示及非空闲车辆禁用停用/改容。
 
-- [ ] T-32 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26, T-28
+- [x] T-32 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-26, T-28
   - **目标描述**：实现调度记录、四项效果归因对比与历史轮次回放页，支持按日期/来源/状态筛选、方案→任务→趟次→批次逐级展开、失败重试/撤销补偿操作、基线与终态效果并列展示及历史轮次播放/步进回放
   - **涉及路径**：`web/src/views/DispatchRecordsView.vue`, `web/src/components/PlanEffectsPanel.vue`, `web/src/components/RoundReplayBar.vue` 及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
