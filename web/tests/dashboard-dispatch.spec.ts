@@ -66,30 +66,34 @@ async function rebuildToSevenTwentyNine(page: Page) {
   await expect(confirm).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /我已核对在途/ }).check();
   await expect(confirm).toBeEnabled();
-  const dashboardRefresh = page.waitForResponse(async (response) => {
-    if (
-      response.request().method() !== "GET" ||
-      new URL(response.url()).pathname !== "/api/v1/dashboard" ||
-      response.status() !== 200
-    ) {
-      return false;
-    }
-    try {
-      const body = (await response.json()) as { data?: { roundId?: string } };
-      return (
-        typeof body.data?.roundId === "string" &&
-        body.data.roundId !== "" &&
-        body.data.roundId !== previousRoundId
-      );
-    } catch {
-      return false;
-    }
-  });
+  const rebuildResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/simulation/rounds" &&
+      response.status() === 201,
+  );
   await confirm.click();
+  const rebuildJson = (await (await rebuildResponsePromise).json()) as {
+    data: { roundId: string };
+  };
+  const rebuiltRoundId = rebuildJson.data.roundId;
+  expect(rebuiltRoundId).not.toBe(previousRoundId);
   await expect(dialog).toBeHidden();
-  await expect(runtimeValue(page, "轮次")).not.toHaveText(previousRoundId);
+  await expect(runtimeValue(page, "轮次")).toHaveText(rebuiltRoundId);
   await expect(runtimeValue(page, "仿真时刻")).toHaveText("07:29:00");
-  await dashboardRefresh;
+  await expect
+    .poll(async () => {
+      const response = await page.evaluate(async () => {
+        const res = await fetch("/api/v1/dashboard", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const body = (await res.json()) as { data: { roundId: string } };
+        return body.data.roundId;
+      });
+      return response;
+    })
+    .toBe(rebuiltRoundId);
 }
 
 async function stepOnce(page: Page) {

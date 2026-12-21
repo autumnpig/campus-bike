@@ -101,8 +101,9 @@ class FullAcceptanceIT {
   private final Set<String> validatedOperations = new HashSet<>();
   private final Map<Long, String> stationCodeById = new HashMap<>();
   private String csrf;
-  private Set<Long> preExistingRunIds = Set.of();
+  private Set<Long> preExistingRunIds;
   private Long previousActiveRunId;
+  private Timestamp previousActiveRunUpdatedAt;
   private Long maxOperationLogIdBefore;
   private boolean seededCampus;
   private CampusSnapshot campusSnapshot;
@@ -121,6 +122,9 @@ class FullAcceptanceIT {
     SimulationRunEntity active = runs.findActive();
     if (active != null) {
       previousActiveRunId = active.id();
+      previousActiveRunUpdatedAt =
+          jdbc.queryForObject(
+              "SELECT updated_at FROM simulation_run WHERE id = ?", Timestamp.class, active.id());
       jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", active.id());
     }
     if (stations.findByCode("S01") == null) {
@@ -147,10 +151,13 @@ class FullAcceptanceIT {
   @AfterAll
   void tearDown() {
     batchExecution.setSessionLockWaitTimeoutSeconds(0);
+    if (preExistingRunIds == null) {
+      return;
+    }
     new TransactionTemplate(txManager)
         .executeWithoutResult(
             status -> {
-              // 仅清理本次测试期间新建的轮次，绝不删除测试前已存在的活动或历史归档轮次。
+              // 仅在成功获取初始化前轮次快照后，删除本次测试期间新建的轮次，绝不误删已有活动或归档轮次。
               List<Long> allRuns = jdbc.queryForList("SELECT id FROM simulation_run", Long.class);
               for (Long runId : allRuns) {
                 if (!preExistingRunIds.contains(runId)) {
@@ -172,7 +179,8 @@ class FullAcceptanceIT {
                 SimulationRunEntity previous = runs.findById(previousActiveRunId);
                 if (previous != null) {
                   jdbc.update(
-                      "UPDATE simulation_run SET active_slot = 1 WHERE id = ?",
+                      "UPDATE simulation_run SET active_slot = 1, updated_at = ? WHERE id = ?",
+                      previousActiveRunUpdatedAt,
                       previousActiveRunId);
                 }
               }
@@ -1211,26 +1219,42 @@ class FullAcceptanceIT {
     assertThat(failedBatch.path("failures")).isNotEmpty();
     Instant retryAt = Instant.parse(failedBatch.path("retryAt").asText());
 
-    // 先确保 speed=1（后台调度间隔 1000ms），在退避到期前 ~200ms 启动时钟（onResume 跳过未到期重试），
-    // 到期后 ~30ms 立即发起人工重试（距下一次 1000ms 后台 tick 仍有 ~770ms 安全窗口）。
+    // 先确保 speed=1（后台调度间隔 1000ms）并预先获取 configVersion（避免睡醒后再多发一次 GET），
+    // 在退避到期前 ~600ms 一步提交 POST /simulation/start（onResume 跳过未到期重试，下次 1000ms tick 位于 retryAt+400ms），
+    // 到期后 ~20ms 立即发起人工重试，稳妥落入安全窗口。
     JsonNode simBeforeRetry =
         data(call(http, "GET", "/api/v1/simulation", null, Map.of(), 200, 0, true));
-    data(
-        call(
-            http,
-            "PATCH",
-            "/api/v1/simulation/config",
-            "{\"speed\":1}",
-            Map.of("If-Match", "\"" + simBeforeRetry.path("configVersion").asText() + "\""),
-            200,
-            0,
-            true));
-    long preStartMs = retryAt.toEpochMilli() - Instant.now().toEpochMilli() - 200L;
+    JsonNode speedSet =
+        data(
+            call(
+                http,
+                "PATCH",
+                "/api/v1/simulation/config",
+                "{\"speed\":1}",
+                Map.of("If-Match", "\"" + simBeforeRetry.path("configVersion").asText() + "\""),
+                200,
+                0,
+                true));
+    long startConfigVersion = speedSet.path("configVersion").asLong();
+    long preStartMs = retryAt.toEpochMilli() - Instant.now().toEpochMilli() - 600L;
     if (preStartMs > 0) {
       Thread.sleep(preStartMs);
     }
-    startClock();
-    long untilRetryMs = retryAt.toEpochMilli() - Instant.now().toEpochMilli() + 30L;
+    data(
+        call(
+            http,
+            "POST",
+            "/api/v1/simulation/start",
+            null,
+            Map.of(
+                "If-Match",
+                "\"" + startConfigVersion + "\"",
+                "Idempotency-Key",
+                UUID.randomUUID().toString()),
+            200,
+            0,
+            true));
+    long untilRetryMs = retryAt.toEpochMilli() - Instant.now().toEpochMilli() + 20L;
     if (untilRetryMs > 0) {
       Thread.sleep(untilRetryMs);
     }

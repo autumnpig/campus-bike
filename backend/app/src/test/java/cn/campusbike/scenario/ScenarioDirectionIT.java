@@ -88,6 +88,7 @@ class ScenarioDirectionIT {
 
   private final List<Long> createdRuns = new ArrayList<>();
   private Long previousActiveRunId;
+  private Timestamp previousActiveRunUpdatedAt;
   private boolean seededCampus;
   private CampusSnapshot campusSnapshot;
   private long adminId;
@@ -104,6 +105,9 @@ class ScenarioDirectionIT {
     SimulationRunEntity active = runs.findActive();
     if (active != null) {
       previousActiveRunId = active.id();
+      previousActiveRunUpdatedAt =
+          jdbc.queryForObject(
+              "SELECT updated_at FROM simulation_run WHERE id = ?", Timestamp.class, active.id());
       jdbc.update("UPDATE simulation_run SET active_slot = NULL WHERE id = ?", previousActiveRunId);
     }
     if (stations.findByCode("S01") == null) {
@@ -149,7 +153,9 @@ class ScenarioDirectionIT {
               }
               if (previousActiveRunId != null) {
                 jdbc.update(
-                    "UPDATE simulation_run SET active_slot = 1 WHERE id = ?", previousActiveRunId);
+                    "UPDATE simulation_run SET active_slot = 1, updated_at = ? WHERE id = ?",
+                    previousActiveRunUpdatedAt,
+                    previousActiveRunId);
               }
             });
     if (!seededCampus && campusSnapshot != null) {
@@ -300,13 +306,28 @@ class ScenarioDirectionIT {
       assertThat(ctrlClosing.destinationCount(area, 2)).as("%s 闭馆 k2 收到", area).isEqualTo(15);
     }
 
-    // 逐窗口核对两组应用的是完全相同的 OD 输入，且成功 OD + 未满足 OD 精确等于预期 OD 配对集合。
-    for (String code : List.of("E1", "E2", "E3", "E4", "E5", "E6")) {
-      WindowSnapshot b = baselineWindows.get(code);
-      WindowSnapshot c = controlWindows.get(code);
+    // 逐窗口按 SCENARIO.md §3 独立公式计算预期 OD 配对集合（不依赖 StandardRideFlow 实现），
+    // 验证对照组成功 OD 与基准组（成功 + 未满足）OD 均精确等于规范公式推导结果。
+    List<ExpectedWindowFormula> formulas =
+        List.of(
+            new ExpectedWindowFormula("E1", 0, 30, "2222222111", "3333333344"),
+            new ExpectedWindowFormula("E2", 1, 10, "1111122222", "5555555555"),
+            new ExpectedWindowFormula("E3", 2, 30, "3333333344", "6666666666"),
+            new ExpectedWindowFormula("E4", 3, 30, "6666666666", "1111222255"),
+            new ExpectedWindowFormula("E5", 4, 20, "3333444477", "6666666666"),
+            new ExpectedWindowFormula("E6", 5, 30, "5555555566", "1111122222"));
+    for (ExpectedWindowFormula f : formulas) {
+      Map<String, Long> independentExpected =
+          independentExpectedOdPairs(
+              catalog.seed(), f.profileIndex(), f.minutes(), f.originSeq(), f.destSeq());
+      WindowSnapshot b = baselineWindows.get(f.code());
+      WindowSnapshot c = controlWindows.get(f.code());
+      assertThat(c.odPairs())
+          .as("%s 对照组 OD 配对必须精确匹配 SCENARIO.md §3 独立公式", f.code())
+          .isEqualTo(independentExpected);
       assertThat(mergeMaps(b.odPairs(), b.unmetOdPairs()))
-          .as("%s 基准组（成功 + 未满足）OD 配对等于对照组预期 OD 输入", code)
-          .isEqualTo(c.odPairs());
+          .as("%s 基准组（成功 + 未满足）OD 配对必须精确匹配 SCENARIO.md §3 独立公式", f.code())
+          .isEqualTo(independentExpected);
     }
   }
 
@@ -618,6 +639,9 @@ class ScenarioDirectionIT {
             "SELECT kind, quantity, balances FROM inventory_movement WHERE run_id = ? ORDER BY id",
             roundId);
     assertThat(rows).isNotEmpty();
+    Map<Long, Integer> runningStationOnHand = new LinkedHashMap<>();
+    Map<Long, Integer> runningTruckCargo = new LinkedHashMap<>();
+    boolean initialized = false;
     for (Map<String, Object> row : rows) {
       String kind = (String) row.get("kind");
       int qty = ((Number) row.get("quantity")).intValue();
@@ -644,6 +668,7 @@ class ScenarioDirectionIT {
               .as("stationId=%d %s reservedIn", sid, side)
               .isBetween(0, cap - onHand);
         }
+        runningStationOnHand.put(sid, station.path("after").path("onHand").asInt());
       }
       JsonNode truck = detail.path("truck");
       if ("LOAD".equals(kind) || "UNLOAD".equals(kind)) {
@@ -657,12 +682,49 @@ class ScenarioDirectionIT {
         } else {
           assertThat(before - after).as("UNLOAD 车载减量等于批量").isEqualTo(qty);
         }
+        runningTruckCargo.put(truck.path("truckId").asLong(), after);
       } else {
         assertThat(truck.isMissingNode() || truck.isNull()).as("%s 流水不应包含 truck 字段", kind).isTrue();
       }
+      if (!"INIT".equals(kind)) {
+        initialized = true;
+      }
+      if (initialized) {
+        long runningTotal =
+            runningStationOnHand.values().stream().mapToLong(Integer::longValue).sum()
+                + runningTruckCargo.values().stream().mapToLong(Integer::longValue).sum();
+        assertThat(runningTotal).as("单笔 %s 流水后全校守恒总量 = 720", kind).isEqualTo(720);
+      }
     }
+    long finalTotal =
+        runningStationOnHand.values().stream().mapToLong(Integer::longValue).sum()
+            + runningTruckCargo.values().stream().mapToLong(Integer::longValue).sum();
+    assertThat(finalTotal).as("流水重放终态全校总量 = 720").isEqualTo(720);
     assertConservation(roundId);
   }
+
+  private static Map<String, Long> independentExpectedOdPairs(
+      long seed, int profileIndex, int minutes, String originSeq, String destSeq) {
+    Map<String, Long> pairs = new LinkedHashMap<>();
+    int s = Math.floorMod(seed, 10);
+    for (int j = 0; j < minutes; j++) {
+      int destIdx = (s + 7 * j + 3 * profileIndex + (j / 10)) % 10;
+      boolean cross = ((s + 7 * j + profileIndex) % 10) >= 8;
+      int destK = Character.digit(destSeq.charAt(destIdx), 10);
+      for (int z = 0; z < 3; z++) {
+        int origIdx = (s + 3 * j + z + 7 * profileIndex) % 10;
+        int origK = Character.digit(originSeq.charAt(origIdx), 10);
+        int destAreaIdx = cross ? (z + 1) % 3 : z;
+        String pair =
+            stationCode(AREAS.get(z), origK) + "->" + stationCode(AREAS.get(destAreaIdx), destK);
+        pairs.merge(pair, 1L, Long::sum);
+      }
+    }
+    return pairs;
+  }
+
+  private record ExpectedWindowFormula(
+      String code, int profileIndex, int minutes, String originSeq, String destSeq) {}
 
   private static Map<String, Long> mergeMaps(Map<String, Long> a, Map<String, Long> b) {
     Map<String, Long> merged = new LinkedHashMap<>(a);

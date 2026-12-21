@@ -606,12 +606,25 @@ test("真实锁等待超时触发批次失败追踪、操作编号核实与重�
   await expect(failedBatch).toBeVisible();
   await expect(failedBatch).toContainText("等待重试");
   await expect(failedBatch).toContainText("重试额度 0/3");
-  await expect(failedBatch).toContainText(/下次重试 \d{4}-\d{2}-\d{2}/);
+  await expect(failedBatch).toContainText(
+    /下次重试 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/,
+  );
   await expect(
-    planDetail
-      .getByText("仅等待重试（RETRY_WAIT）的失败批次可人工重试。")
-      .first(),
-  ).toBeVisible();
+    failedBatch.getByRole("button", { name: "人工重试" }),
+  ).toBeEnabled();
+  await expect(failedBatch).not.toContainText(
+    "仅等待重试（RETRY_WAIT）的失败批次可人工重试。",
+  );
+  const nonRetryableBatch = planDetail
+    .locator(".batch")
+    .filter({ hasText: "待执行" })
+    .first();
+  await expect(nonRetryableBatch).toContainText(
+    "仅等待重试（RETRY_WAIT）的失败批次可人工重试。",
+  );
+  await expect(
+    nonRetryableBatch.getByRole("button", { name: "人工重试" }),
+  ).toBeDisabled();
   await failedBatch.getByRole("button", { name: "展开批次详情" }).click();
   await expect(failedBatch).toContainText("脱敏失败尝试历史，共 1 次。");
   const failureRow = failedBatch.locator("table.inner-table tbody tr").first();
@@ -662,7 +675,7 @@ test("真实锁等待超时触发批次失败追踪、操作编号核实与重�
     page.locator(
       `g.truck[data-truck-code="${snapshotDuringFailure.truckCode}"]`,
     ),
-  ).toContainText("0");
+  ).toHaveAttribute("aria-label", /载货 0 辆/);
 
   // 通过审计表找到真实失败批次的操作编号，在“操作结果核实”中追查到失败记录（NF-03）。
   await page.locator('input[name="auditPlanId"]').fill(targetBatch!.planId);
