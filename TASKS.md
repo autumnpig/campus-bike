@@ -62,13 +62,13 @@
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
   - **验收标准**：MySQL 8 集成测试验证 `station`/`station_policy`/`campus_event`/`event_target`/`simulation_run`/`station_inventory`/`dispatch_truck`/`inventory_movement` 的增查改、乐观锁冲突返回 0 行与 `UQ(active_slot)` 约束。
 
-- [ ] T-09 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-07
+- [x] T-09 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-07
   - **目标描述**：实现 `dispatch` 模块的 Persistence Entity 与 MyBatis Mapper（任务池、方案、趟次、分配、执行批次、失败尝试、撤销补偿），覆盖原子认领条件更新与到期批次领取 SQL
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/dispatch/persistence/` 及对应 `DispatchPersistenceIT`
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
   - **验收标准**：MySQL 8 集成测试验证 `UQ(active_truck_id)`、`UQ(active_task_id)`、`UQ(run_id, cycle_no)`、`UQ(trip_id, stage, stop_no)` 与任务池按 `(priority, deadline)` 排序检索。
 
-- [ ] T-10 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-07
+- [x] T-10 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-07
   - **目标描述**：实现 `reporting` 只读查询 Mapper 与扩展后的 `operation_log` 审计/幂等 Mapper，支持单站 `RIDE` 曲线聚合、方案效果双端归因查询及多条件审计分页
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/reporting/persistence/`, `backend/app/src/main/java/cn/campusbike/http/OperationLogMapper.java` 及对应集成测试
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
@@ -96,7 +96,7 @@
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/ACCEPTANCE.md`
   - **验收标准**：纯 Java 单测覆盖 `PRE-02`、`PRE-03`、`PRE-08`、`SUR-02`、`SUR-03`、`QUE-02`、`QUE-04`、`QUE-06`、`PATH-02`、`PATH-03`（8 辆 600s 准时 / 9 辆 630s 拒排）、`PATH-04`、`SAFE-01` 及双次同快照输出完全一致。
 
-- [ ] T-14 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-08
+- [x] T-14 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-08
   - **目标描述**：实现 `inventory` 核心库存守恒服务（`InventoryService`），作为 `INIT`/`RIDE`/`LOAD`/`UNLOAD` 唯一实物写入口，强制执行取送预留边界、禁止负库存/超容及每次提交后 `站内 + 车载 = 720` 守恒断言
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/inventory/domain/`, `backend/app/src/main/java/cn/campusbike/inventory/application/InventoryService.java` 及 `InventoryServiceIT.java`
   - **必读文档**：`docs/ARCHITECTURE.md`, `docs/DATABASE.md`
@@ -142,7 +142,7 @@
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
   - **验收标准**：接口测试通过 OpenAPI 校验与 `CFG-01`（基础目标 23 拒返回 `400/1001`、24 成功、旧 `If-Match` 返回 `409/2001`）、`INV-05`（拒绝 `onHand` 字段）、`SIM-05`。
 
-- [ ] T-21 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-08
+- [x] T-21 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-04, T-08
   - **目标描述**：实现校园作息事件与调度车队 REST 接口（`GET/POST/PATCH /events`、`GET/POST/PATCH /trucks`），包含 `weekdays` 位掩码↔数组转换、同站同日同截止启用冲突校验及仅空闲空载可改容/停用校验
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/campus/api/EventController.java`, `backend/app/src/main/java/cn/campusbike/campus/api/TruckController.java`, `backend/app/src/main/java/cn/campusbike/campus/application/EventConfigService.java`, `backend/app/src/main/java/cn/campusbike/campus/application/TruckConfigService.java` 及对应接口集成测试
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
