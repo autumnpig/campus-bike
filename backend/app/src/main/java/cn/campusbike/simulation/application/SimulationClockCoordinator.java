@@ -264,10 +264,20 @@ public class SimulationClockCoordinator {
         status -> {
           var run = editable(expectedVersion);
           Mode targetMode = mode == null ? mode(run) : mode;
-          long epoch =
-              targetMode == mode(run) ? run.modeEpoch() : Math.incrementExact(run.modeEpoch());
+          boolean modeChanged = targetMode != mode(run);
+          long epoch = modeChanged ? Math.incrementExact(run.modeEpoch()) : run.modeEpoch();
           updateControl(run, clock(run), targetMode, epoch, speed == null ? run.speed() : speed);
           var after = activeForUpdate();
+          if (modeChanged) {
+            for (var hook : hooks) {
+              hook.onModeChanged(
+                  after.id(),
+                  after.modeEpoch(),
+                  after.simAt(),
+                  operator.adminId(),
+                  operator.requestId());
+            }
+          }
           var result = stateOf(after);
           log(
               after,

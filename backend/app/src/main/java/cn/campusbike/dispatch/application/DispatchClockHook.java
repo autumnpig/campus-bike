@@ -28,16 +28,19 @@ public class DispatchClockHook implements SimulationPhaseHook {
   private final BatchRetryService batchRetry;
   private final DemandIntakeService demandIntake;
   private final DispatchSchedulingService scheduling;
+  private final ReversalService reversal;
 
   public DispatchClockHook(
       BatchExecutionService batchExecution,
       BatchRetryService batchRetry,
       DemandIntakeService demandIntake,
-      DispatchSchedulingService scheduling) {
+      DispatchSchedulingService scheduling,
+      ReversalService reversal) {
     this.batchExecution = batchExecution;
     this.batchRetry = batchRetry;
     this.demandIntake = demandIntake;
     this.scheduling = scheduling;
+    this.reversal = reversal;
   }
 
   @Override
@@ -81,6 +84,12 @@ public class DispatchClockHook implements SimulationPhaseHook {
     batchExecution.recoverProcessingBatches(
         context.roundId(), context.simAtUtc(), context.realAt());
     batchRetry.processDueRetries(context.roundId(), context.simAtUtc(), context.realAt());
+  }
+
+  @Override
+  public void onModeChanged(
+      long roundId, long newModeEpoch, LocalDateTime simAtUtc, Long adminId, String requestId) {
+    reversal.invalidateUnDepartedOnModeChange(roundId, newModeEpoch, simAtUtc, adminId, requestId);
   }
 
   private static long cycleOf(LocalDateTime simAtUtc) {

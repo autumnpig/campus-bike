@@ -21,6 +21,10 @@ public interface SimulationPhaseHook {
   /** 恢复时立即核对到期重试。 */
   default void onResume(Context context) {}
 
+  /** 模式切换递增 modeEpoch 时在同事务内失效旧授权下的未发车趟次并释放预留。 */
+  default void onModeChanged(
+      long roundId, long newModeEpoch, LocalDateTime simAtUtc, Long adminId, String requestId) {}
+
   record Context(
       long roundId,
       LocalDateTime simAtUtc,
