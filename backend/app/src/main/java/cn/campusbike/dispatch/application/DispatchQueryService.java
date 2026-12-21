@@ -17,7 +17,6 @@ import cn.campusbike.dispatch.persistence.DispatchTripEntity;
 import cn.campusbike.dispatch.persistence.DispatchTripMapper;
 import cn.campusbike.dispatch.persistence.ExecutionBatchEntity;
 import cn.campusbike.dispatch.persistence.ExecutionBatchMapper;
-import cn.campusbike.dispatch.persistence.TripAllocationEntity;
 import cn.campusbike.dispatch.persistence.TripAllocationMapper;
 import cn.campusbike.http.ApiException;
 import cn.campusbike.http.ErrorCode;
@@ -295,7 +294,7 @@ public class DispatchQueryService {
         tripViews);
   }
 
-  /** 查询方案进度：区分已卸车送达量与仍在途待卸量。 */
+  /** 查询方案进度：仅统计已装车且尚未卸车的实际车载在途量，不把未装车预留计入在途。 */
   @Transactional(readOnly = true)
   public PlanProgressView getPlanProgress(long planId) {
     DispatchPlanEntity plan = plans.findById(planId);
@@ -305,15 +304,21 @@ public class DispatchQueryService {
     int inTransit = 0;
     List<TripProgressView> tripViews = new java.util.ArrayList<>();
     for (DispatchTripEntity trip : trips.findByPlanId(planId)) {
-      if (ACTIVE_TRIP_STATES.contains(trip.state())) {
-        for (TripAllocationEntity allocation : allocations.findByTripId(trip.id())) {
-          if (allocation.activeTaskId() != null) {
-            inTransit += Math.max(0, allocation.quantity() - allocation.delivered());
+      List<ExecutionBatchEntity> tripBatches = batches.findByTripId(trip.id());
+      int loadedOnTrip = 0;
+      int unloadedOnTrip = 0;
+      for (ExecutionBatchEntity batch : tripBatches) {
+        if ("SUCCESS".equals(batch.state())) {
+          if ("LOAD".equals(batch.stage())) {
+            loadedOnTrip += batch.quantity();
+          } else if ("UNLOAD".equals(batch.stage())) {
+            unloadedOnTrip += batch.quantity();
           }
         }
       }
+      inTransit += Math.max(0, loadedOnTrip - unloadedOnTrip);
       List<BatchSummaryView> batchViews =
-          batches.findByTripId(trip.id()).stream().map(DispatchQueryService::batchSummary).toList();
+          tripBatches.stream().map(DispatchQueryService::batchSummary).toList();
       tripViews.add(
           new TripProgressView(
               Long.toString(trip.id()), trip.state(), Long.toString(trip.truckId()), batchViews));

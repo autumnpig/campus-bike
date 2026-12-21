@@ -8,13 +8,12 @@ import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-/** 仿真轮次只读查询，向上层提供分页视图而非持久化实体。 */
+/** 仿真轮次只读查询，在单一只读事务内完成数据库端白名单排序与分页，向上层提供视图而非持久化实体。 */
 @Service
 public class SimulationQueryService {
   /** 轮次列表允许的排序字段，与 {@code SimulationRoundItem} 的公开字段及 {@code id} 对齐。 */
@@ -30,24 +29,16 @@ public class SimulationQueryService {
     this.runs = runs;
   }
 
+  @Transactional(readOnly = true)
   public PageResult<SimulationRoundItemView> list(PageRequest page) {
     long total = runs.countRounds();
-    List<SimulationRunEntity> slice;
-    if (page.sort() == null) {
-      long offset = page.offset();
-      if (offset > Integer.MAX_VALUE) {
-        slice = List.of();
-      } else {
-        slice = runs.listRounds((int) offset, page.size());
-      }
-    } else {
-      List<SimulationRunEntity> all = new ArrayList<>(runs.listRounds(0, Integer.MAX_VALUE));
-      all.sort(comparator(page.sort()));
-      long offset = page.offset();
-      int from = offset > all.size() ? all.size() : (int) offset;
-      int to = Math.min(all.size(), from + page.size());
-      slice = all.subList(from, to);
+    if (total == 0 || page.offset() >= total) {
+      return PageResult.of(page, total, List.of());
     }
+    String sortField = page.sort() == null ? "createdAt" : page.sort().field();
+    boolean ascending = page.sort() != null && page.sort().direction() == PageRequest.Direction.ASC;
+    List<SimulationRunEntity> slice =
+        runs.listRoundsSorted(sortField, ascending, page.offset(), page.size());
     List<SimulationRoundItemView> items = slice.stream().map(SimulationQueryService::view).toList();
     return PageResult.of(page, total, items);
   }
@@ -66,23 +57,6 @@ public class SimulationQueryService {
 
   private static String formatTime(LocalDateTime value) {
     return value == null ? null : OFFSET_TIME.format(value.atOffset(UTC));
-  }
-
-  private static Comparator<SimulationRunEntity> comparator(PageRequest.Sort sort) {
-    Comparator<SimulationRunEntity> comparator =
-        switch (sort.field()) {
-          case "roundId", "id" -> Comparator.comparingLong(SimulationRunEntity::id);
-          case "active" -> Comparator.comparingInt(run -> run.activeSlot() != null ? 1 : 0);
-          case "scenarioVersion" -> Comparator.comparing(SimulationRunEntity::sceneVersion);
-          case "seed" -> Comparator.comparingLong(SimulationRunEntity::seed);
-          case "clock" -> Comparator.comparing(SimulationRunEntity::clock);
-          case "simAt" -> Comparator.comparing(SimulationRunEntity::simAt);
-          case "startAt" -> Comparator.comparing(SimulationRunEntity::startAt);
-          case "createdAt" -> Comparator.comparing(SimulationRunEntity::createdAt);
-          default -> throw new IllegalArgumentException("未支持的仿真轮次排序字段 " + sort.field());
-        };
-    comparator = comparator.thenComparingLong(SimulationRunEntity::id);
-    return sort.direction() == PageRequest.Direction.DESC ? comparator.reversed() : comparator;
   }
 
   public record SimulationRoundItemView(

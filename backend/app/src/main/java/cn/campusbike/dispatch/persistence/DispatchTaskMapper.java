@@ -152,17 +152,51 @@ public interface DispatchTaskMapper {
           + """
       ORDER BY
       <choose>
-        <when test="query.sortColumn.name() == 'DEADLINE'">deadline</when>
-        <when test="query.sortColumn.name() == 'CREATED_AT'">created_at</when>
-        <when test="query.sortColumn.name() == 'UPDATED_AT'">updated_at</when>
-        <when test="query.sortColumn.name() == 'ID'">id</when>
-        <otherwise>priority</otherwise>
+        <when test="query.sortColumn.name() == 'DEADLINE'">
+          (deadline IS NULL) ASC, deadline
+          <choose>
+            <when test="query.sortAscending">ASC</when>
+            <otherwise>DESC</otherwise>
+          </choose>,
+          id ASC
+        </when>
+        <when test="query.sortColumn.name() == 'CREATED_AT'">
+          created_at
+          <choose>
+            <when test="query.sortAscending">ASC</when>
+            <otherwise>DESC</otherwise>
+          </choose>,
+          id ASC
+        </when>
+        <when test="query.sortColumn.name() == 'UPDATED_AT'">
+          updated_at
+          <choose>
+            <when test="query.sortAscending">ASC</when>
+            <otherwise>DESC</otherwise>
+          </choose>,
+          id ASC
+        </when>
+        <when test="query.sortColumn.name() == 'ID'">
+          id
+          <choose>
+            <when test="query.sortAscending">ASC</when>
+            <otherwise>DESC</otherwise>
+          </choose>
+        </when>
+        <otherwise>
+          priority
+          <choose>
+            <when test="query.sortAscending">ASC</when>
+            <otherwise>DESC</otherwise>
+          </choose>,
+          (deadline IS NULL) ASC,
+          deadline ASC,
+          (CAST(quantity AS SIGNED) - CAST(claimed_pending AS SIGNED)
+            - CAST(delivered AS SIGNED)) DESC,
+          created_at ASC,
+          id ASC
+        </otherwise>
       </choose>
-      <choose>
-        <when test="query.sortAscending">ASC</when>
-        <otherwise>DESC</otherwise>
-      </choose>,
-      id ASC
       LIMIT #{query.limit} OFFSET #{query.offset}
       </script>
       """)

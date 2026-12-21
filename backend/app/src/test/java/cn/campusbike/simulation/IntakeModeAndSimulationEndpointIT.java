@@ -231,7 +231,23 @@ class IntakeModeAndSimulationEndpointIT {
   @Test
   @Order(3)
   void simulationSupportsStartStopRestartAndSingleStep() throws Exception {
-    JsonNode started = control("start", currentState());
+    JsonNode initial = currentState();
+    // 无请求体控制接口必须拒绝额外 JSON 正文，且不改变时钟状态。
+    call(
+        http,
+        "POST",
+        "/api/v1/simulation/start",
+        "{\"unexpected\":true}",
+        Map.of(
+            "If-Match",
+            "\"" + initial.path("configVersion").asLong() + "\"",
+            "Idempotency-Key",
+            UUID.randomUUID().toString()),
+        400,
+        1001);
+    assertThat(currentState().path("clock").asText()).isEqualTo("PAUSED");
+
+    JsonNode started = control("start", initial);
     assertThat(started.path("clock").asText()).isEqualTo("RUNNING");
     assertThat(started.path("roundId").asText()).isEqualTo(Long.toString(runId));
     long afterStart = started.path("configVersion").asLong();
@@ -261,6 +277,9 @@ class IntakeModeAndSimulationEndpointIT {
     long movementsBefore =
         jdbc.queryForObject(
             "SELECT COUNT(*) FROM inventory_movement WHERE run_id = ?", Long.class, runId);
+
+    // 显式传 {"stationId":null} 必须被 400/1001 拒绝，不得静默扩大为全校巡检。
+    call(http, "POST", "/api/v1/inspections", "{\"stationId\":null}", Map.of(), 400, 1001);
 
     JsonNode first =
         call(

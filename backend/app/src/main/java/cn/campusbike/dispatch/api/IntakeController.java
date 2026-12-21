@@ -75,9 +75,8 @@ public class IntakeController {
         throw new ApiException(ErrorCode.INVALID_ARGUMENT, "请求体必须为 JSON 对象");
       }
       requireOnlyFields(body, INSPECTION_FIELDS);
-      JsonNode stationNode = body.get("stationId");
-      if (stationNode != null && !stationNode.isNull()) {
-        stationId = parseId(stationNode, "stationId");
+      if (body.has("stationId")) {
+        stationId = parseId(body.get("stationId"), "stationId");
       }
     }
     InspectionResult result = intake.inspect(stationId, admin.id(), requestId);

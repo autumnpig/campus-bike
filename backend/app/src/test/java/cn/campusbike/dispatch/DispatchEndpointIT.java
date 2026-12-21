@@ -708,7 +708,8 @@ class DispatchEndpointIT {
     assertThat(pendingData.path("state").asText()).isEqualTo("PENDING");
     assertThat(pendingData.path("claimed").asInt()).isEqualTo(4);
     assertThat(pendingData.path("delivered").asInt()).isZero();
-    assertThat(pendingData.path("inTransit").asInt()).isEqualTo(4);
+    // 尚未装车的 RESERVED 趟次只计入 remaining，不得计入实际在途量 inTransit。
+    assertThat(pendingData.path("inTransit").asInt()).isZero();
     assertThat(pendingData.path("remaining").asInt()).isEqualTo(4);
     assertThat(pendingData.path("cancelRequested").asBoolean()).isFalse();
     assertThat(pendingData.path("trips")).hasSize(1);
@@ -813,6 +814,15 @@ class DispatchEndpointIT {
   @Test
   @Order(5)
   void manualRetryIsAcceptedExactlyOnceAndRejectsExhaustedOrReplayedBatches() throws Exception {
+    // 无请求体写接口必须拒绝非空正文，不改变批次状态。
+    call(
+        "POST",
+        "/api/v1/batches/" + retryLoadBatch + "/retry",
+        "{\"unexpected\":true}",
+        Map.of("Idempotency-Key", key("retry-extra-body")),
+        400,
+        1001);
+
     String retryKey = key("retry-ok");
     JsonNode accepted =
         call(
@@ -824,9 +834,25 @@ class DispatchEndpointIT {
             0);
     JsonNode acceptedData = accepted.path("data");
     assertThat(acceptedData.path("id").asText()).isEqualTo(Long.toString(retryLoadBatch));
-    assertThat(acceptedData.path("state").asText()).isEqualTo("SUCCESS");
+    assertThat(acceptedData.path("state").asText()).isEqualTo("PROCESSING");
     assertThat(acceptedData.path("retryCount").asInt()).isEqualTo(2);
 
+    // 等待后台异步重试提交装车完成。
+    JsonNode loaded = null;
+    long deadlineNanos = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+    while (System.nanoTime() < deadlineNanos) {
+      loaded = call("GET", "/api/v1/batches/" + retryLoadBatch, null, Map.of(), 200, 0);
+      if ("SUCCESS".equals(loaded.path("data").path("state").asText())) {
+        break;
+      }
+      Thread.sleep(30);
+    }
+    assertThat(loaded).isNotNull();
+    assertThat(loaded.path("data").path("state").asText()).isEqualTo("SUCCESS");
+    assertThat(loaded.path("data").path("retryCount").asInt()).isEqualTo(2);
+    assertThat(loaded.path("data").path("finishAt").isNull()).isFalse();
+
+    // 即使批次已完成，同键重放仍必须返回原始 202 PROCESSING 受理快照与原尝试序号。
     JsonNode replay =
         call(
             "POST",
@@ -836,6 +862,7 @@ class DispatchEndpointIT {
             202,
             0);
     assertThat(replay.path("data").path("id").asText()).isEqualTo(Long.toString(retryLoadBatch));
+    assertThat(replay.path("data").path("state").asText()).isEqualTo("PROCESSING");
     assertThat(replay.path("data").path("retryCount").asInt()).isEqualTo(2);
 
     JsonNode progress =
@@ -846,11 +873,6 @@ class DispatchEndpointIT {
     assertThat(progress.path("data").path("remaining").asInt()).isEqualTo(4);
     assertThat(progress.path("data").path("trips").get(0).path("state").asText())
         .isEqualTo("DEPARTED");
-
-    JsonNode loaded = call("GET", "/api/v1/batches/" + retryLoadBatch, null, Map.of(), 200, 0);
-    assertThat(loaded.path("data").path("state").asText()).isEqualTo("SUCCESS");
-    assertThat(loaded.path("data").path("retryCount").asInt()).isEqualTo(2);
-    assertThat(loaded.path("data").path("finishAt").isNull()).isFalse();
 
     call(
         "POST",

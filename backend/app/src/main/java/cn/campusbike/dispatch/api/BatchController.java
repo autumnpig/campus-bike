@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -48,16 +49,20 @@ public class BatchController {
       @AuthenticationPrincipal AdminPrincipal admin,
       @PathVariable("id") String id,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      @RequestBody(required = false) String rawBody,
       @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    if (rawBody != null && !rawBody.isBlank()) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "批次重试接口不接受请求体");
+    }
     long batchId = parseId(id, "id");
-    var outcome =
-        retries.retryManually(batchId, admin.id(), requestId, idempotencyKey, Instant.now());
+    var accepted =
+        retries.acceptManualRetry(batchId, admin.id(), requestId, idempotencyKey, Instant.now());
     return new ApiResponse<>(
         0,
         "已受理批次重试",
         requestId,
         new BatchRetryAcceptedView(
-            Long.toString(outcome.batchId()), outcome.batchState(), outcome.retryCount()));
+            Long.toString(accepted.batchId()), accepted.state(), accepted.retryCount()));
   }
 
   private static long parseId(String value, String field) {

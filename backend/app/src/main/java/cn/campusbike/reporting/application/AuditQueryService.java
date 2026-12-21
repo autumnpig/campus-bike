@@ -7,6 +7,8 @@ import cn.campusbike.http.OperationLogMapper;
 import cn.campusbike.http.OperationLogMapper.OperationLogQuery;
 import cn.campusbike.http.PageRequest;
 import cn.campusbike.http.PageResult;
+import cn.campusbike.simulation.persistence.SimulationRunEntity;
+import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,14 +57,16 @@ public class AuditQueryService {
   private static final int MAX_ACTION_LENGTH = 64;
 
   private final OperationLogMapper logs;
+  private final SimulationRunMapper runs;
   private final ObjectMapper json;
 
-  public AuditQueryService(OperationLogMapper logs, ObjectMapper json) {
+  public AuditQueryService(OperationLogMapper logs, SimulationRunMapper runs, ObjectMapper json) {
     this.logs = logs;
+    this.runs = runs;
     this.json = json;
   }
 
-  /** 按条件分页查询脱敏审计记录。 */
+  /** 按条件分页查询脱敏审计记录；省略 {@code roundId} 时默认限定当前活动轮次。 */
   @Transactional(readOnly = true)
   public PageResult<AuditLogItemView> auditLogs(
       Long roundId,
@@ -78,9 +82,16 @@ public class AuditQueryService {
     if (from != null && to != null && from.isAfter(to)) {
       throw new ApiException(ErrorCode.INVALID_ARGUMENT, "from 不能晚于 to");
     }
+    Long effectiveRoundId = roundId;
+    if (effectiveRoundId == null) {
+      SimulationRunEntity active = runs.findActive();
+      if (active != null) {
+        effectiveRoundId = active.id();
+      }
+    }
     OperationLogQuery query =
         new OperationLogQuery(
-            roundId, planId, taskId, normalizedRequestId, normalizedAction, from, to);
+            effectiveRoundId, planId, taskId, normalizedRequestId, normalizedAction, from, to);
     long total = logs.count(query);
     String sortField = page.sort() == null ? "createdAt" : page.sort().field();
     boolean ascending = page.sort() != null && page.sort().direction() == PageRequest.Direction.ASC;

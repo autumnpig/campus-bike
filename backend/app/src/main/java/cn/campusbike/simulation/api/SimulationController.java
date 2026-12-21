@@ -87,7 +87,9 @@ public class SimulationController {
       @AuthenticationPrincipal AdminPrincipal admin,
       @RequestHeader(name = "If-Match", required = false) String ifMatch,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      @RequestBody(required = false) String rawBody,
       @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    requireEmptyBody(rawBody);
     long expectedVersion = IfMatchHeader.parse(ifMatch);
     requireKey(idempotencyKey);
     SimulationState state =
@@ -101,7 +103,9 @@ public class SimulationController {
       @AuthenticationPrincipal AdminPrincipal admin,
       @RequestHeader(name = "If-Match", required = false) String ifMatch,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      @RequestBody(required = false) String rawBody,
       @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    requireEmptyBody(rawBody);
     long expectedVersion = IfMatchHeader.parse(ifMatch);
     requireKey(idempotencyKey);
     SimulationState state =
@@ -115,7 +119,9 @@ public class SimulationController {
       @AuthenticationPrincipal AdminPrincipal admin,
       @RequestHeader(name = "If-Match", required = false) String ifMatch,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      @RequestBody(required = false) String rawBody,
       @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    requireEmptyBody(rawBody);
     long expectedVersion = IfMatchHeader.parse(ifMatch);
     requireKey(idempotencyKey);
     SimulationState state =
@@ -129,13 +135,21 @@ public class SimulationController {
       @AuthenticationPrincipal AdminPrincipal admin,
       @RequestHeader(name = "If-Match", required = false) String ifMatch,
       @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+      @RequestBody(required = false) String rawBody,
       @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    requireEmptyBody(rawBody);
     long expectedVersion = IfMatchHeader.parse(ifMatch);
     requireKey(idempotencyKey);
     SimulationState state =
         clock.step(
             expectedVersion, new Command(new Operator(admin.id(), requestId), idempotencyKey));
     return new ApiResponse<>(0, "已单步推进仿真", requestId, view(state));
+  }
+
+  private static void requireEmptyBody(String rawBody) {
+    if (rawBody != null && !rawBody.isBlank()) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "该仿真控制接口不接受请求体");
+    }
   }
 
   @GetMapping("/rounds")
