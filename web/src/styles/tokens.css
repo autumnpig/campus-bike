@@ -1,0 +1,105 @@
+/**
+ * 校骑潮汐设计 Token，对齐 docs/DESIGN.md 第 2 节。
+ * 全部资源本机可用，不引用远程字体、CDN 或地图贴图。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 基础色 */
+  --color-bg: #ffffff;
+  --color-surface: #f5f5f5;
+  --color-text: #171717;
+  --color-text-muted: #525252;
+  --color-divider: #dddddd;
+
+  /* 语义色：缺车 / 正常 / 积压候选 / 在途 / 故障 */
+  --color-shortage: #b42318;
+  --color-normal: #166534;
+  --color-backlog: #92400e;
+  --color-transit: #1d4ed8;
+  --color-fault: #86198f;
+
+  /* 语义色别名 */
+  --color-danger: var(--color-shortage);
+  --color-ok: var(--color-normal);
+  --color-warning: var(--color-backlog);
+  --color-info: var(--color-transit);
+
+  /* 本机中文字体栈 */
+  --font-family-base:
+    "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-family-number: var(--font-family-base);
+
+  /* 字号 / 行高 */
+  --font-size-page-title: 24px;
+  --line-height-page-title: 32px;
+  --font-size-section-title: 18px;
+  --line-height-section-title: 26px;
+  --font-size-body: 14px;
+  --line-height-body: 22px;
+  --font-size-caption: 12px;
+  --line-height-caption: 18px;
+  --font-size-metric: 28px;
+  --line-height-metric: 34px;
+
+  --font-weight-regular: 400;
+  --font-weight-strong: 600;
+
+  /* 间距：4、8、12、16、24、32 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* 圆角 */
+  --radius-control: 10px;
+  --radius-tag: 16px;
+
+  /* 控件与表格 */
+  --control-height: 40px;
+  --control-border-color: #8a8a8a;
+  --table-row-height: 44px;
+
+  /* 键盘焦点 */
+  --focus-outline-width: 2px;
+  --focus-outline-color: var(--color-transit);
+  --focus-outline: var(--focus-outline-width) solid var(--focus-outline-color);
+  --focus-outline-offset: 2px;
+
+  /* 兼容既有变量名 */
+  --surface: var(--color-surface);
+  --muted: var(--color-text-muted);
+  --line: var(--color-divider);
+}
+
+html {
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-variant-numeric: tabular-nums;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 数字默认等宽，避免刷新时数字跳动 */
+.numeric,
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}

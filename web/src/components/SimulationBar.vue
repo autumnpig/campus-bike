@@ -1,0 +1,55 @@
+<script setup lang="ts">
+/**
+ * 顶部常驻仿真栏占位。
+ * T-27 将在此实现轮次、仿真时刻、运行状态、倍速与自动/手动模式，
+ * 以及仿真控制条和场景重建确认弹窗；根壳不再改动。
+ */
+const runtime = [
+  { label: "轮次", value: "暂无轮次" },
+  { label: "仿真时刻", value: "—" },
+  { label: "运行状态", value: "尚未初始化" },
+  { label: "倍速", value: "—" },
+  { label: "调度模式", value: "—" },
+] as const;
+</script>
+
+<template>
+  <dl class="runtime" aria-label="仿真运行状态">
+    <div v-for="item in runtime" :key="item.label">
+      <dt>{{ item.label }}</dt>
+      <dd class="numeric">{{ item.value }}</dd>
+    </div>
+  </dl>
+</template>
+
+<style scoped>
+.runtime {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-6);
+  margin: 0;
+  padding: var(--space-2) 20px;
+  border-top: 1px solid var(--color-divider);
+  background: var(--color-surface);
+}
+
+.runtime div {
+  display: flex;
+  gap: var(--space-2);
+}
+
+dt {
+  color: var(--color-text-muted);
+}
+
+dd {
+  margin: 0;
+}
+
+@media (min-width: 1600px) {
+  .runtime {
+    gap: var(--space-1) var(--space-6);
+    padding: var(--space-2) 32px;
+  }
+}
+</style>
