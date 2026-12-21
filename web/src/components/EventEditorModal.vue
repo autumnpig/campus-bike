@@ -272,6 +272,9 @@ function toErrorInfo(error: unknown): UiError {
   return { message: "请求失败", requestId: "", fields: {} };
 }
 
+/** 模块级保存未核实超时的新增事件幂等键，关闭并重开弹窗填入同参数时仍复用原键。 */
+const pendingCreateTimeoutKeys = new Map<string, string>();
+
 function nextIdempotencyKey(): string {
   if (
     typeof crypto !== "undefined" &&
@@ -481,7 +484,13 @@ async function submit() {
     return;
   }
   const payload = buildPayload();
-  const signature = errorSignature(pendingTimeoutKey.value?.key ?? "__new__");
+  const payloadKey = JSON.stringify(payload);
+  const persistedKey = !props.eventId
+    ? pendingCreateTimeoutKeys.get(payloadKey)
+    : undefined;
+  const signature = errorSignature(
+    pendingTimeoutKey.value?.key ?? persistedKey ?? "__new__",
+  );
   if (
     pendingTimeoutKey.value &&
     pendingTimeoutKey.value.signature !== signature
@@ -518,13 +527,14 @@ async function submit() {
       }
     } else {
       const idempotencyKey =
-        pendingTimeoutKey.value?.key ?? nextIdempotencyKey();
+        pendingTimeoutKey.value?.key ?? persistedKey ?? nextIdempotencyKey();
       const created = await guard.guard(
         token,
         createEvent(payload, { idempotencyKey }),
       );
       if (created) {
         pendingTimeoutKey.value = null;
+        pendingCreateTimeoutKeys.delete(payloadKey);
         restoreFocus();
         emit("saved", created);
       }
@@ -532,12 +542,16 @@ async function submit() {
   } catch (error) {
     if (guard.isCurrent(token)) {
       if (error instanceof ApiTimeoutError && !props.eventId) {
+        const timeoutKey = error.idempotencyKey ?? "";
+        if (timeoutKey) {
+          pendingCreateTimeoutKeys.set(payloadKey, timeoutKey);
+        }
         pendingTimeoutKey.value = {
           signature: JSON.stringify({
-            idempotencyKey: error.idempotencyKey ?? "",
+            idempotencyKey: timeoutKey,
             payload,
           }),
-          key: error.idempotencyKey ?? "",
+          key: timeoutKey,
         };
       }
       const info = toErrorInfo(error);

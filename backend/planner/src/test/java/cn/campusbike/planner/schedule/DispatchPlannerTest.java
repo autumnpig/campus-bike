@@ -403,6 +403,47 @@ class DispatchPlannerTest {
         plan.estimatedTrips().getFirst().stops().stream().map(DispatchPlan.Stop::taskId).toList());
   }
 
+  @Test
+  void mergesCompatibleTasksTargetingTheSameStationIntoOneUnload() {
+    var distances = matrix(List.of("P", "D"), edge("P", "D", 100));
+    var stations = List.of(station("P", 20, 0), station("D", 0, 10));
+    var tasks =
+        List.of(
+            task("t1", "D", PRE_DISPATCH, 3, NOW.plusSeconds(300), "auto"),
+            task("t2", "D", PRE_DISPATCH, 4, NOW.plusSeconds(300), "auto"));
+
+    var plan = plan(distances, stations, tasks, List.of(truck("T1", "P", "east", 20)), 120);
+
+    assertEquals(1, plan.claimableTrips().size());
+    assertTrue(plan.estimatedTrips().isEmpty());
+    var trip = plan.claimableTrips().getFirst();
+    assertEquals(7, trip.quantity());
+    assertEquals(
+        List.of("t2", "t1"), trip.stops().stream().map(DispatchPlan.Stop::taskId).toList());
+    assertEquals(List.of(4, 3), trip.stops().stream().map(DispatchPlan.Stop::quantity).toList());
+  }
+
+  @Test
+  void prefersTruckMatchingPickupStationAreaPerRuleA4AndSupportsNullCampusArea() {
+    var distances = matrix(List.of("P", "D"), edge("P", "D", 100));
+    var pickup = new StationSnapshot("P", "P", "WEST", 20, 0, 0, 0, 60);
+    var dest = new StationSnapshot("D", "D", "EAST", 0, 0, 0, 4, 60);
+    var tasks = List.of(task("t1", "D", HIGH, 4, null, "auto"));
+    var destAreaTruck = truck("A", "P", "EAST", 20);
+    var campusWideTruck = truck("B", "P", null, 20);
+    var pickupAreaTruck = truck("Z", "P", "WEST", 20);
+
+    var plan =
+        plan(
+            distances,
+            List.of(pickup, dest),
+            tasks,
+            List.of(destAreaTruck, campusWideTruck, pickupAreaTruck),
+            120);
+
+    assertEquals("Z", plan.claimableTrips().getFirst().truckCode());
+  }
+
   private DispatchPlan plan(
       DistanceMatrix distances,
       List<StationSnapshot> stations,

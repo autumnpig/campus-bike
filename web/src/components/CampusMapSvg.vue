@@ -67,11 +67,12 @@ const emit = defineEmits<{
 type StationSemantics = "SHORTAGE" | "NORMAL" | "BACKLOG";
 
 /**
- * 在 1366×768（地图宽 970px，扣除 48px 外留白后内宽 922px，比例 ≈ 0.371）与 1920×1080 两种投影尺寸下，
- * 按最紧缩放比反算 SVG 单位尺寸，保证实际屏幕像素满足标记直径 ≥ 22px、点击热区直径 ≥ 40px。
+ * 在 1366×768（970px 面板扣除内边距/边框后 SVG 内宽约 888px，比例 ≈ 0.357）与 1920×1080 两种投影尺寸下，
+ * 按最紧缩放比反算 SVG 单位尺寸，保证实际屏幕像素满足标记直径 ≥ 22px（64×0.357≈22.8px）、
+ * 点击热区直径 ≥ 40px（114×0.357≈40.7px）。
  */
-const STATION_RADIUS = 30;
-const STATION_HIT_RADIUS = 54;
+const STATION_RADIUS = 32;
+const STATION_HIT_RADIUS = 57;
 const ROUTE_LOADED_WIDTH = 4;
 const ROUTE_EMPTY_WIDTH = 3;
 const ROAD_MAIN_WIDTH = 4;
@@ -614,10 +615,22 @@ const svgStyle = computed(() => ({
   aspectRatio: `${projection.value.viewWidth} / ${projection.value.viewHeight}`,
 }));
 
-/** 取 ISO 8601 时间中的时:分:秒，用于标注最后确认时刻。 */
+const CAMPUS_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+/** 按校园时区 Asia/Shanghai 格式化 ISO 8601 时刻为 HH:mm:ss，用于标注最后确认时刻。 */
 function confirmedTimeLabel(iso: string | null): string | null {
   if (!iso) {
     return null;
+  }
+  const parsed = new Date(iso);
+  if (!Number.isNaN(parsed.getTime())) {
+    return CAMPUS_TIME_FORMATTER.format(parsed);
   }
   const match = /T(\d{2}:\d{2}:\d{2})/.exec(iso);
   return match ? match[1] : iso;

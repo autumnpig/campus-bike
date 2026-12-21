@@ -255,10 +255,26 @@ const routeGuard = createRoundGuard();
 const auditGuard = createRoundGuard();
 const operationGuard = createRoundGuard();
 const reversalGuard = createRoundGuard();
-const retryGuard = createRoundGuard();
 const revokeGuard = createRoundGuard();
 const roundsGuard = createRoundGuard();
 const batchGuards = new Map<EntityId, LatestGuard>();
+/** 按批次独立的重试守卫，避免连续重试不同批次互相作废响应。 */
+const retryGuards = new Map<EntityId, LatestGuard>();
+/** 模块级持久化超时待核实幂等键，收起并重新展开方案时不丢失原键。 */
+const persistedBatchRetryKeys = new Map<EntityId, string>();
+const persistedPlanRevokeKeys = new Map<string, string>();
+
+const REPLAY_TRUCK_SPEED_MPS = 15 / 3.6;
+
+function retryGuardFor(batchId: EntityId): LatestGuard {
+  const existing = retryGuards.get(batchId);
+  if (existing) {
+    return existing;
+  }
+  const guard = createRoundGuard();
+  retryGuards.set(batchId, guard);
+  return guard;
+}
 
 function batchGuardFor(batchId: EntityId): LatestGuard {
   const existing = batchGuards.get(batchId);
@@ -493,8 +509,10 @@ function invalidateExpandedGuards() {
   effectsGuard.begin();
   routeGuard.begin();
   reversalGuard.begin();
-  retryGuard.begin();
   revokeGuard.begin();
+  for (const guard of retryGuards.values()) {
+    guard.begin();
+  }
   for (const guard of batchGuards.values()) {
     guard.begin();
   }
@@ -867,25 +885,28 @@ async function onRetryBatch(batch: BatchSummary) {
     return;
   }
   const existing = retryState(batch.id);
+  const persistedKey = persistedBatchRetryKeys.get(batch.id);
   const idempotencyKey =
-    existing.awaitingTimeout && existing.idempotencyKey
-      ? existing.idempotencyKey
-      : nextIdempotencyKey();
+    (existing.awaitingTimeout && existing.idempotencyKey) ||
+    persistedKey ||
+    nextIdempotencyKey();
   patchRetryState(batch.id, {
     busy: true,
     error: null,
     success: "",
     idempotencyKey,
   });
-  const token = retryGuard.begin();
+  const guard = retryGuardFor(batch.id);
+  const token = guard.begin();
   try {
-    const result = await retryGuard.guard(
+    const result = await guard.guard(
       token,
       retryBatch(batch.id, { idempotencyKey }),
     );
     if (result === undefined) {
       return;
     }
+    persistedBatchRetryKeys.delete(batch.id);
     patchRetryState(batch.id, {
       busy: false,
       awaitingTimeout: false,
@@ -899,10 +920,11 @@ async function onRetryBatch(batch: BatchSummary) {
       void loadBatchDetail(batch.id);
     }
   } catch (error) {
-    if (!retryGuard.isCurrent(token)) {
+    if (!guard.isCurrent(token)) {
       return;
     }
     if (error instanceof ApiTimeoutError) {
+      persistedBatchRetryKeys.set(batch.id, idempotencyKey);
       patchRetryState(batch.id, {
         busy: false,
         awaitingTimeout: true,
@@ -910,6 +932,7 @@ async function onRetryBatch(batch: BatchSummary) {
         error: `${briefError(toErrorInfo(error))} 已保留原幂等键，重试将复用原键，禁止更换新键。`,
       });
     } else {
+      persistedBatchRetryKeys.delete(batch.id);
       patchRetryState(batch.id, {
         busy: false,
         awaitingTimeout: false,
@@ -984,10 +1007,12 @@ async function submitRevoke() {
     return;
   }
   const existing = revokeUi.value;
+  const revokeSig = `${plan.id}|${reasonText}|${revokeCompensate.value}`;
+  const persistedRevokeKey = persistedPlanRevokeKeys.get(revokeSig);
   const idempotencyKey =
-    existing.awaitingTimeout && existing.idempotencyKey
-      ? existing.idempotencyKey
-      : nextIdempotencyKey();
+    (existing.awaitingTimeout && existing.idempotencyKey) ||
+    persistedRevokeKey ||
+    nextIdempotencyKey();
   patchRevokeUi({
     busy: true,
     error: null,
@@ -1007,6 +1032,7 @@ async function submitRevoke() {
     if (summary === undefined) {
       return;
     }
+    persistedPlanRevokeKeys.delete(revokeSig);
     patchRevokeUi({
       busy: false,
       awaitingTimeout: false,
@@ -1022,6 +1048,7 @@ async function submitRevoke() {
       return;
     }
     if (error instanceof ApiTimeoutError) {
+      persistedPlanRevokeKeys.set(revokeSig, idempotencyKey);
       patchRevokeUi({
         busy: false,
         awaitingTimeout: true,
@@ -1074,7 +1101,52 @@ const routeError = ref<string | null>(null);
 const routeCapturedAt = ref<string | null>(null);
 
 const mapStations = computed(() => dashboard.value?.stations ?? []);
-const mapTrucks = computed(() => dashboard.value?.trucks ?? []);
+const mapTrucks = computed(() => {
+  const baseTrucks = dashboard.value?.trucks ?? [];
+  const route = selectedTripRoute.value;
+  if (!isReplay.value || !route) {
+    return baseTrucks;
+  }
+  const trip = planDetail.value?.trips.find((item) => item.id === route.tripId);
+  if (!trip) {
+    return baseTrucks;
+  }
+  const startNode = route.nodeIds[0] ?? "";
+  let matched = false;
+  const mapped = baseTrucks.map((truck) => {
+    if (truck.id !== trip.truckId) {
+      return truck;
+    }
+    matched = true;
+    return {
+      ...truck,
+      state: "IN_TRANSIT" as const,
+      cargo: trip.quantity,
+      nodeCode: startNode || truck.nodeCode,
+      activeTripId: trip.id,
+    };
+  });
+  if (!matched && startNode) {
+    mapped.push({
+      id: trip.truckId,
+      roundId: replayRoundId.value ?? dashboard.value?.roundId ?? "0",
+      code: trip.truckCode ?? `T-${trip.truckId}`,
+      area: null,
+      capacity: Math.max(trip.quantity, 20),
+      enabled: true,
+      state: "IN_TRANSIT",
+      nodeCode: startNode,
+      cargo: trip.quantity,
+      availableAt: trip.eta,
+      activeTripId: trip.id,
+      version: 0,
+    });
+  }
+  return mapped;
+});
+const mapTruckSpeedMps = computed(() =>
+  isReplay.value && selectedTripRoute.value ? REPLAY_TRUCK_SPEED_MPS : 0,
+);
 const blockedTrucks = computed(() =>
   mapTrucks.value.filter((truck) => truck.state === "BLOCKED"),
 );
@@ -1246,9 +1318,11 @@ async function queryAuditLogs() {
 /* ------------------------------ 轮次切换清理 ------------------------------ */
 
 function clearAuditAndOperation() {
+  operationLoading.value = false;
   operationResult.value = null;
   operationError.value = null;
   operationChecked.value = false;
+  auditLoading.value = false;
   auditItems.value = [];
   auditError.value = null;
   auditChecked.value = false;
@@ -1380,7 +1454,7 @@ onBeforeUnmount(() => {
         :sim-at="mapSimAt"
         :paused="mapPaused"
         :route-captured-at="routeCapturedAt"
-        :truck-speed-mps="0"
+        :truck-speed-mps="mapTruckSpeedMps"
         @select-station="onSelectMapStation"
       />
     </section>

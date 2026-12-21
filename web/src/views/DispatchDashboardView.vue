@@ -230,15 +230,16 @@ function openStationDrawer(stationId: EntityId) {
   if (typeof document === "undefined") {
     returnFocusTo.value = null;
   } else {
+    const marker = document.querySelector<HTMLElement>(
+      `[data-station-id="${stationId.replace(/"/g, '\\"')}"]`,
+    );
     const active =
       document.activeElement instanceof HTMLElement &&
       document.activeElement !== document.body
         ? document.activeElement
         : null;
-    const marker = document.querySelector<HTMLElement>(
-      `[data-station-id="${stationId.replace(/"/g, '\\"')}"]`,
-    );
-    returnFocusTo.value = active ?? marker;
+    // 优先恢复至被选中的地图站点标记，避免指针点击地图后关闭侧栏焦点跳回无关按钮。
+    returnFocusTo.value = marker ?? active;
   }
   selectedStationId.value = stationId;
   drawerOpen.value = true;
@@ -311,9 +312,17 @@ watch(
   { immediate: true },
 );
 
+function onSimulationUpdated() {
+  void loadDashboardData(true);
+}
+
 onMounted(() => {
   syncReducedMotion();
   document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener(
+    "campus-bike:simulation-updated",
+    onSimulationUpdated,
+  );
   syncPolling();
   void loadDashboardData();
 });
@@ -324,6 +333,10 @@ onBeforeUnmount(() => {
     pollTimer = null;
   }
   document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener(
+    "campus-bike:simulation-updated",
+    onSimulationUpdated,
+  );
   dataGuard.reset();
   routeGuard.reset();
 });

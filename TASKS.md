@@ -218,7 +218,7 @@
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
   - **验收标准**：明确区分受理状态与送达状态；失败批次展示 `retryCount`/3 额度与冻结载货；退出历史回放时强制刷新当前轮次且不混用不同轮次响应；Vitest 与 `npm run build` 通过。
 
-- [ ] T-33 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + Medium | 依赖: T-27, T-28, T-29, T-30, T-31, T-32
+- [x] T-33 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + Medium | 依赖: T-27, T-28, T-29, T-30, T-31, T-32
   - **目标描述**：执行阶段五异构 Code Review，对照 `DESIGN.md` 与 `ACCEPTANCE.md` 审查全部前端视图与组件的状态一致性、断网离线资源完整性、无障碍焦点/非颜色提示及权限红线
   - **涉及路径**：审查 `web/src/` 与 `web/package.json`（只读审查并输出缺陷清单）
   - **必读文档**：`docs/DESIGN.md`, `docs/ACCEPTANCE.md`

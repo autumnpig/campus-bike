@@ -242,20 +242,24 @@ public final class DispatchPlanner {
         return null;
       }
 
-      Map<Integer, Drop> drops = new TreeMap<>();
-      drops.put(nextIndex, new Drop(next, quantity));
+      // 同一目的站的多个兼容任务允许合为一次卸车，沿途按节点顺序分组累加卸车时长。
+      Map<Integer, List<Drop>> drops = new TreeMap<>();
       for (Stop stop : trip.stops()) {
         Demand prior = demands.get(stop.taskId());
-        int priorIndex = route.nodeIds().indexOf(prior.destination.nodeId());
-        if (drops.putIfAbsent(priorIndex, new Drop(prior, stop.quantity())) != null) {
+        if (prior.task.taskId().equals(next.task.taskId())) {
           return null;
         }
+        int priorIndex = route.nodeIds().indexOf(prior.destination.nodeId());
+        drops
+            .computeIfAbsent(priorIndex, ignored -> new ArrayList<>())
+            .add(new Drop(prior, stop.quantity()));
       }
+      drops.computeIfAbsent(nextIndex, ignored -> new ArrayList<>()).add(new Drop(next, quantity));
       return timeStops(trip, route, drops, quantity);
     }
 
     private Trip timeStops(
-        Trip trip, ShortestPath route, Map<Integer, Drop> drops, int addedQuantity) {
+        Trip trip, ShortestPath route, Map<Integer, List<Drop>> drops, int addedQuantity) {
       Instant time =
           trip.departAt()
               .plusSeconds(travel.drivingSeconds(trip.deadheadPath().distanceM()))
@@ -268,15 +272,26 @@ public final class DispatchPlanner {
         for (int edge = previousIndex; edge < index; edge++) {
           segmentM += route.edgeLengthsM().get(edge);
         }
-        Drop drop = entry.getValue();
         Instant arriveAt = time.plusSeconds(travel.drivingSeconds(segmentM));
-        time = arriveAt.plusSeconds(travel.unloadSeconds(drop.quantity));
-        DispatchTask task = drop.demand.task;
-        if (task.deadline() != null && time.isAfter(task.deadline())) {
-          return null;
+        int nodeUnloadQuantity = 0;
+        for (Drop drop : entry.getValue()) {
+          nodeUnloadQuantity += drop.quantity;
         }
-        stops.add(
-            new Stop(task.taskId(), drop.demand.destination.code(), drop.quantity, arriveAt, time));
+        Instant finishAt = arriveAt.plusSeconds(travel.unloadSeconds(nodeUnloadQuantity));
+        for (Drop drop : entry.getValue()) {
+          DispatchTask task = drop.demand.task;
+          if (task.deadline() != null && finishAt.isAfter(task.deadline())) {
+            return null;
+          }
+          stops.add(
+              new Stop(
+                  task.taskId(),
+                  drop.demand.destination.code(),
+                  drop.quantity,
+                  arriveAt,
+                  finishAt));
+        }
+        time = finishAt;
         previousIndex = index;
       }
       return new Trip(
