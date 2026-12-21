@@ -28,7 +28,7 @@
   - **必读文档**：`docs/API.md`, `docs/DATABASE.md`
   - **验收标准**：OpenAPI 3.0.3 语法校验无错误；`swagger-request-validator` 可完整解析；覆盖 `PRD.md` F01–F08 全部路径、请求头（`If-Match`/`Idempotency-Key`/`X-CSRF-TOKEN`）、状态码与错误码 `0`、`1001`–`5003`。
 
-- [ ] T-04 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-03
+- [x] T-04 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + High | 依赖: T-03
   - **目标描述**：构建后端公共 HTTP 基础设施，包括统一错误码枚举、全局异常处理映射、分页与排序白名单解析、`If-Match` 乐观锁版本解析及基于 `operation_log.dedup_key` 的高风险写请求幂等拦截器
   - **涉及路径**：`backend/app/src/main/java/cn/campusbike/http/`（新增 `ErrorCode.java`, `GlobalExceptionHandler.java`, `PageRequest.java`, `PageResult.java`, `IfMatchHeader.java`, `IdempotencyGuard.java`）及对应单测
   - **必读文档**：`docs/openapi.yaml`, `docs/DATABASE.md`
@@ -38,7 +38,7 @@
 
 ## 阶段二：后端数据层
 
-- [ ] T-05 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-03
+- [x] T-05 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-03
   - **目标描述**：落地标准校园场景 `nuist-pukou-v1` 的本地版本化静态资源（24 站坐标/容量/初始量、24 建筑、15 路口、3 车库、双向道路、6 组工作日作息事件与 6 时段 OD 序列）及启动加载校验器
   - **涉及路径**：`backend/app/src/main/resources/scenarios/nuist-pukou-v1.json`, `backend/app/src/main/java/cn/campusbike/campus/domain/ScenarioCatalog.java`, `backend/app/src/test/java/cn/campusbike/campus/ScenarioCatalogTest.java`
   - **必读文档**：`docs/SCENARIO.md`, `docs/DATABASE.md`
@@ -176,7 +176,7 @@
 
 ## 阶段五：前端页面与交互
 
-- [ ] T-26 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-03
+- [x] T-26 | 负责人: [Claude] | 建议配置: deepseek-v4-flash + 关闭/低思考 | 依赖: T-03
   - **目标描述**：扩展前端 `web/src/api/` 全量类型化客户端（支持 `If-Match`、`Idempotency-Key`、轮次/请求序号过期丢弃、写请求超 5 秒提示先查 `/operations/{requestId}`）与 `DESIGN.md` 视觉 Token，并在 `AdminLayout.vue`/`CampusBikeApp.vue` 一次性挂载顶栏插槽与三大业务页占位路由（下游 `T-27`–`T-32` 严禁再改根壳文件）
   - **涉及路径**：`web/src/api/`, `web/src/styles/tokens.css`, `web/src/AdminLayout.vue`, `web/src/CampusBikeApp.vue`, `web/src/components/SimulationBar.vue`（空占位）, `web/src/views/DispatchDashboardView.vue`（空占位）, `web/src/views/StationManagementView.vue`（空占位）, `web/src/views/DispatchRecordsView.vue`（空占位）及对应 Vitest 单测
   - **必读文档**：`docs/DESIGN.md`, `docs/openapi.yaml`
