@@ -50,15 +50,20 @@ const totalIn = computed(() =>
   sortedPoints.value.reduce((sum, point) => sum + point.in, 0),
 );
 
-/** 把 ISO 仿真时刻格式化为 HH:mm，保留等宽数字。 */
+const CAMPUS_MINUTE_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Shanghai",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+/** 按校园时区 Asia/Shanghai 把 ISO 仿真时刻格式化为 HH:mm，保留等宽数字。 */
 function formatRideMinute(simAt: string): string {
   const date = new Date(simAt);
   if (Number.isNaN(date.getTime())) {
     return simAt;
   }
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  return CAMPUS_MINUTE_FORMATTER.format(date);
 }
 
 function buildOption(points: StationRidePoint[]): EChartsCoreOption {

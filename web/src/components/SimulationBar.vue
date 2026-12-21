@@ -5,7 +5,14 @@
  * 展开后以绝对定位浮层呈现启动/恢复、暂停、停止、单步、倍速与模式切换，
  * 不撑高 56/64px 顶栏；场景重建由独立确认弹窗完成。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import { ApiError, ApiTimeoutError, createLatestGuard } from "../api/client";
 import { updateDispatchMode } from "../api/dispatch";
 import {
@@ -57,10 +64,18 @@ interface UiError {
 const simulation = ref<SimulationState | null>(null);
 const panelOpen = ref(false);
 const busy = ref(false);
+const polling = ref(false);
 const error = ref<UiError | null>(null);
 const lastSuccessAt = ref("");
 const rebuildOpen = ref(false);
 const rebuildReturnTarget = shallowRef<HTMLElement | null>(null);
+/** 超时待核实的写操作原幂等键，防止再次点击用新键重复提交。 */
+const pendingTimeoutAction = ref<{
+  actionKey: string;
+  idempotencyKey: string;
+} | null>(null);
+const POLL_INTERVAL_MS = 1_000;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
 const guard = createLatestGuard();
 
 const clock = computed<Clock | null>(() => simulation.value?.clock ?? null);
@@ -186,21 +201,57 @@ function applyState(next: SimulationState) {
   simulation.value = next;
   lastSuccessAt.value = formatRealTime(new Date());
   error.value = null;
+  pendingTimeoutAction.value = null;
 }
 
-async function loadSimulation() {
+async function loadSimulation(silent = true) {
+  if (polling.value || busy.value) {
+    return;
+  }
+  polling.value = true;
   const token = guard.begin();
   try {
     const next = await guard.guard(token, getSimulation());
     if (next) {
       simulation.value = next;
+      lastSuccessAt.value = formatRealTime(new Date());
+      if (!silent) {
+        error.value = null;
+        pendingTimeoutAction.value = null;
+      }
     }
   } catch {
-    // 初始加载失败时保持占位状态，不抛未捕获异常。
+    // 初始或轮询加载失败时保留最后已知状态，不抛未捕获异常。
+  } finally {
+    polling.value = false;
   }
 }
 
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function syncPolling() {
+  stopPolling();
+  if (simulation.value?.clock !== "RUNNING") {
+    return;
+  }
+  pollTimer = setInterval(() => {
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden"
+    ) {
+      return;
+    }
+    void loadSimulation(true);
+  }, POLL_INTERVAL_MS);
+}
+
 async function runMutation(
+  actionKey: string,
   run: (
     current: SimulationState,
     idempotencyKey: string,
@@ -210,8 +261,12 @@ async function runMutation(
   if (!current || busy.value) {
     return;
   }
+  const existing = pendingTimeoutAction.value;
+  if (existing && existing.actionKey !== actionKey) {
+    return;
+  }
   const token = guard.begin(current.roundId);
-  const idempotencyKey = nextIdempotencyKey();
+  const idempotencyKey = existing?.idempotencyKey ?? nextIdempotencyKey();
   busy.value = true;
   try {
     const next = await guard.guard(token, run(current, idempotencyKey));
@@ -220,6 +275,9 @@ async function runMutation(
     }
   } catch (cause) {
     if (guard.isCurrent(token)) {
+      if (cause instanceof ApiTimeoutError) {
+        pendingTimeoutAction.value = { actionKey, idempotencyKey };
+      }
       error.value = describeError(cause);
     }
   } finally {
@@ -232,7 +290,7 @@ function onToggle(event: Event) {
 }
 
 function onStart() {
-  void runMutation((current, idempotencyKey) =>
+  void runMutation("start", (current, idempotencyKey) =>
     startSimulation({
       ifMatch: current.configVersion,
       idempotencyKey,
@@ -241,7 +299,7 @@ function onStart() {
 }
 
 function onPause() {
-  void runMutation((current, idempotencyKey) =>
+  void runMutation("pause", (current, idempotencyKey) =>
     pauseSimulation({
       ifMatch: current.configVersion,
       idempotencyKey,
@@ -250,7 +308,7 @@ function onPause() {
 }
 
 function onStop() {
-  void runMutation((current, idempotencyKey) =>
+  void runMutation("stop", (current, idempotencyKey) =>
     stopSimulation({
       ifMatch: current.configVersion,
       idempotencyKey,
@@ -262,7 +320,7 @@ function onStep() {
   if (stepBlockedByClock.value) {
     return;
   }
-  void runMutation((current, idempotencyKey) =>
+  void runMutation("step", (current, idempotencyKey) =>
     stepSimulation({
       ifMatch: current.configVersion,
       idempotencyKey,
@@ -275,13 +333,13 @@ function onSpeedChange(event: Event) {
   if (!simulation.value || !Number.isFinite(speed) || speed <= 0) {
     return;
   }
-  void runMutation((current) =>
+  void runMutation("speed", (current) =>
     updateSimulationConfig({ speed }, { ifMatch: current.configVersion }),
   );
 }
 
 function onToggleMode() {
-  void runMutation(async (current) => {
+  void runMutation("mode", async (current) => {
     const mode: Mode = current.mode === "AUTO" ? "MANUAL" : "AUTO";
     const next = await updateDispatchMode(
       { mode },
@@ -294,6 +352,10 @@ function onToggleMode() {
       configVersion: next.configVersion,
     };
   });
+}
+
+function onVerifyPending() {
+  void loadSimulation(false);
 }
 
 function onOpenRebuild(event: MouseEvent) {
@@ -311,11 +373,19 @@ function onRebuilt(next: SimulationState) {
   applyState(next);
 }
 
+watch(
+  () => simulation.value?.clock,
+  () => {
+    syncPolling();
+  },
+);
+
 onMounted(() => {
-  void loadSimulation();
+  void loadSimulation(true);
 });
 
 onBeforeUnmount(() => {
+  stopPolling();
   guard.reset();
 });
 </script>
@@ -413,6 +483,15 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="error" class="error" role="alert">
           {{ errorText(error) }}
+          <button
+            v-if="pendingTimeoutAction"
+            type="button"
+            class="verify-btn"
+            :disabled="busy"
+            @click="onVerifyPending"
+          >
+            刷新核实状态
+          </button>
         </p>
       </div>
     </details>

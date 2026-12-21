@@ -50,6 +50,8 @@ const confirmed = ref(false);
 const date = ref(STANDARD_DATE);
 const time = ref(STANDARD_START_TIME);
 const lastSuccessAt = ref("");
+/** 超时待核实的重建原幂等键与载荷签名，防止再次点击用新键重复提交。 */
+const pendingTimeoutKey = ref<{ signature: string; key: string } | null>(null);
 const guard = createLatestGuard();
 let focusTarget: HTMLElement | null = null;
 let activated = false;
@@ -199,7 +201,43 @@ function close() {
 }
 
 function retryLoad() {
+  pendingTimeoutKey.value = null;
   void loadSnapshot();
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  const selector =
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+  return Array.from(container.querySelectorAll<HTMLElement>(selector));
+}
+
+function onDialogKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    close();
+    return;
+  }
+  if (event.key !== "Tab" || !dialogRef.value) {
+    return;
+  }
+  const focusables = getFocusableElements(dialogRef.value);
+  if (focusables.length === 0) {
+    event.preventDefault();
+    dialogRef.value.focus();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || active === dialogRef.value) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 async function submit() {
@@ -214,10 +252,22 @@ async function submit() {
   ) {
     return;
   }
+  const signature = `${current.roundId}|${current.configVersion}|${current.transportVersion}|${startAt}`;
+  if (
+    pendingTimeoutKey.value &&
+    pendingTimeoutKey.value.signature !== signature
+  ) {
+    submitError.value = {
+      message:
+        "上一次重建请求仍在核实中，请先点击重新读取摘要确认当前轮次后再修改参数。",
+      requestId: "",
+    };
+    return;
+  }
   submitting.value = true;
   submitError.value = null;
   const token = guard.begin(current.roundId);
-  const idempotencyKey = nextIdempotencyKey();
+  const idempotencyKey = pendingTimeoutKey.value?.key ?? nextIdempotencyKey();
   try {
     const next = await guard.guard(
       token,
@@ -236,12 +286,16 @@ async function submit() {
       ),
     );
     if (next) {
+      pendingTimeoutKey.value = null;
       lastSuccessAt.value = next.simAt;
       restoreFocus();
       emit("rebuilt", next);
     }
   } catch (cause) {
     if (guard.isCurrent(token)) {
+      if (cause instanceof ApiTimeoutError) {
+        pendingTimeoutKey.value = { signature, key: idempotencyKey };
+      }
       submitError.value = describeError(cause);
     }
   } finally {
@@ -283,7 +337,7 @@ onBeforeUnmount(() => {
         aria-labelledby="rebuild-round-title"
         aria-describedby="rebuild-round-desc"
         tabindex="-1"
-        @keydown.esc.stop="close"
+        @keydown="onDialogKeydown"
       >
         <header class="dialog-header">
           <h2 id="rebuild-round-title">重建场景轮次</h2>

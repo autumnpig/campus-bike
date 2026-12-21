@@ -260,8 +260,14 @@ export function stageDistanceRange(
       return { startM: pickupM, endM: pickupM, fixedNodeIndex: pickupIndex };
     case "LOADED": {
       const afterPickup = stops.filter((stop) => stop.nodeIndex >= pickupIndex);
+      // 合趟载货时最多推进至当前尚未到达的下一卸车站，绝不越过未卸车的中间站。
+      const nextStop = afterPickup.find((stop) => stop.distanceM > traveledM);
       const lastStop = afterPickup[afterPickup.length - 1];
-      const endM = lastStop ? lastStop.distanceM : path.totalM;
+      const endM = nextStop
+        ? nextStop.distanceM
+        : lastStop
+          ? lastStop.distanceM
+          : path.totalM;
       return {
         startM: pickupM,
         endM: Math.max(pickupM, endM),

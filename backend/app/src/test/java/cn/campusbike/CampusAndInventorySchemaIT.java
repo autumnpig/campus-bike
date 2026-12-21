@@ -45,9 +45,10 @@ class CampusAndInventorySchemaIT {
 
   @Test
   void constrainsSimulationRunColumns() {
-    assertThat(column("simulation_run", "active_slot"))
-        .containsEntry("IS_NULLABLE", "YES")
-        .containsEntry("COLUMN_TYPE", "tinyint unsigned");
+    var activeSlot = column("simulation_run", "active_slot");
+    assertThat(activeSlot).containsEntry("IS_NULLABLE", "YES");
+    assertThat(String.valueOf(activeSlot.get("COLUMN_TYPE")))
+        .matches("^tinyint(\\(\\d+\\))? unsigned$");
     assertThat(column("simulation_run", "clock"))
         .containsEntry("COLUMN_DEFAULT", "STOPPED")
         .containsEntry("IS_NULLABLE", "NO");
@@ -62,9 +63,10 @@ class CampusAndInventorySchemaIT {
         .containsEntry("IS_NULLABLE", "YES")
         .containsEntry("CHARACTER_SET_NAME", "ascii")
         .containsEntry("COLLATION_NAME", "ascii_bin");
-    assertThat(column("inventory_movement", "batch_id"))
-        .containsEntry("IS_NULLABLE", "YES")
-        .containsEntry("COLUMN_TYPE", "bigint unsigned");
+    var batchId = column("inventory_movement", "batch_id");
+    assertThat(batchId).containsEntry("IS_NULLABLE", "YES");
+    assertThat(String.valueOf(batchId.get("COLUMN_TYPE")))
+        .matches("^bigint(\\(\\d+\\))? unsigned$");
   }
 
   @Test

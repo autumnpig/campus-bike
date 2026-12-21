@@ -66,8 +66,12 @@ const emit = defineEmits<{
 
 type StationSemantics = "SHORTAGE" | "NORMAL" | "BACKLOG";
 
-const STATION_RADIUS = 11;
-const STATION_HIT_RADIUS = 20;
+/**
+ * 在 1366×768（地图宽 970px，扣除 48px 外留白后内宽 922px，比例 ≈ 0.371）与 1920×1080 两种投影尺寸下，
+ * 按最紧缩放比反算 SVG 单位尺寸，保证实际屏幕像素满足标记直径 ≥ 22px、点击热区直径 ≥ 40px。
+ */
+const STATION_RADIUS = 30;
+const STATION_HIT_RADIUS = 54;
 const ROUTE_LOADED_WIDTH = 4;
 const ROUTE_EMPTY_WIDTH = 3;
 const ROAD_MAIN_WIDTH = 4;
@@ -446,6 +450,9 @@ const routeView = computed<RouteView | null>(() => {
   if (!route || !props.map) {
     return null;
   }
+  if (route.scenarioVersion !== props.map.scenarioVersion) {
+    return null;
+  }
   const nodes = nodesById.value;
   const points: { x: number; y: number }[] = [];
   for (const nodeId of route.nodeIds) {
@@ -539,6 +546,7 @@ const truckViews = computed<TruckView[]>(() => {
 
     const followsRoute =
       route !== null &&
+      route.scenarioVersion === props.map.scenarioVersion &&
       truck.activeTripId !== null &&
       truck.activeTripId !== undefined &&
       truck.activeTripId === route.tripId;
@@ -788,25 +796,25 @@ function arrowTransform(arrow: RouteArrow): string {
           <path
             v-else-if="station.semantics === 'SHORTAGE'"
             class="station-shape station-shape--shortage"
-            :d="`M ${station.x} ${station.y + STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y - 8} L ${station.x + STATION_RADIUS} ${station.y - 8} Z`"
+            :d="`M ${station.x} ${station.y + STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} Z`"
             :fill="station.color"
             stroke="#FFFFFF"
-            stroke-width="2"
+            stroke-width="3"
           />
           <path
             v-else
             class="station-shape station-shape--backlog"
-            :d="`M ${station.x} ${station.y - STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y + 8} L ${station.x + STATION_RADIUS} ${station.y + 8} Z`"
+            :d="`M ${station.x} ${station.y - STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} Z`"
             :fill="station.color"
             stroke="#FFFFFF"
-            stroke-width="2"
+            stroke-width="3"
           />
           <circle
             v-if="station.selected"
             class="station-selection-ring"
             :cx="station.x"
             :cy="station.y"
-            r="15"
+            :r="STATION_RADIUS + 8"
             fill="none"
             stroke="#171717"
             stroke-width="2"
@@ -957,6 +965,8 @@ function arrowTransform(arrow: RouteArrow): string {
 .campus-map {
   width: 100%;
   min-width: 0;
+  padding: 24px;
+  box-sizing: border-box;
   background: var(--color-bg);
   border-radius: var(--radius-control);
   overflow: hidden;

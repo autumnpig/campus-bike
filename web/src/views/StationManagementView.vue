@@ -171,6 +171,10 @@ function inventoryValue(
 }
 
 function applyInventory(snapshot: InventorySnapshot) {
+  const previousRoundId = inventoryRoundId.value;
+  const previousDay = inventorySimAt.value
+    ? campusDateKey(inventorySimAt.value)
+    : null;
   const next: Record<string, StationInventoryItem> = {};
   for (const item of snapshot.items) {
     next[item.stationId] = item;
@@ -178,6 +182,14 @@ function applyInventory(snapshot: InventorySnapshot) {
   inventoryByStation.value = next;
   inventoryRoundId.value = snapshot.roundId;
   inventorySimAt.value = snapshot.simAt;
+  const nextDay = campusDateKey(snapshot.simAt);
+  if (
+    selectedId.value &&
+    ((previousRoundId !== null && previousRoundId !== snapshot.roundId) ||
+      (previousDay !== null && previousDay !== nextDay))
+  ) {
+    void loadRides(selectedId.value);
+  }
 }
 
 async function loadPolicies(
@@ -298,14 +310,32 @@ const rides = ref<StationRidePoint[]>([]);
 const ridesLoading = ref(false);
 const ridesError = ref<string | null>(null);
 
-function simDayRange(simAt: string | null): { simFrom: string; simTo: string } {
+const CAMPUS_TIMEZONE = "Asia/Shanghai";
+
+function campusDateKey(simAt: string | null): string {
   const base = simAt ? new Date(simAt) : new Date();
   const valid = Number.isNaN(base.getTime()) ? new Date() : base;
-  const start = new Date(valid);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  return { simFrom: start.toISOString(), simTo: end.toISOString() };
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: CAMPUS_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(valid);
+}
+
+function nextCampusDateKey(dateKey: string): string {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
+}
+
+function simDayRange(simAt: string | null): { simFrom: string; simTo: string } {
+  const today = campusDateKey(simAt);
+  const tomorrow = nextCampusDateKey(today);
+  return {
+    simFrom: `${today}T00:00:00+08:00`,
+    simTo: `${tomorrow}T00:00:00+08:00`,
+  };
 }
 
 async function loadPolicy(id: EntityId) {
