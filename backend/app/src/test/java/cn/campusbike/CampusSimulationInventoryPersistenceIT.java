@@ -278,12 +278,14 @@ class CampusSimulationInventoryPersistenceIT {
     assertThat(simulationRunMapper.updateProgress(runId, SIM_AT, 8, "READY", null, null, 0, 1))
         .isZero();
 
-    assertThat(simulationRunMapper.archiveActive("{\"archived\":true}")).isEqualTo(1);
+    assertThat(simulationRunMapper.archiveActive(runId, "{\"archived\":true}", 1)).isZero();
+    assertThat(simulationRunMapper.archiveActive(runId, "{\"archived\":true}", 2)).isEqualTo(1);
     assertThat(simulationRunMapper.findActive()).isNull();
     SimulationRunEntity archived = simulationRunMapper.findById(runId);
     assertThat(archived.activeSlot()).isNull();
+    assertThat(archived.version()).isEqualTo(3);
     assertThat(archived.sceneSnapshot()).isEqualTo("{\"archived\": true}");
-    assertThat(simulationRunMapper.archiveActive("{}")).isZero();
+    assertThat(simulationRunMapper.archiveActive(runId, "{}", 3)).isZero();
 
     createRun(1);
     assertThatThrownBy(() -> createRun(1)).isInstanceOf(DataAccessException.class);

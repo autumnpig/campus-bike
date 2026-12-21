@@ -62,6 +62,9 @@ public interface DispatchTruckMapper {
   @Select("SELECT " + COLUMNS + " FROM dispatch_truck WHERE id = #{id}")
   DispatchTruckEntity findById(@Param("id") long id);
 
+  @Select("SELECT " + COLUMNS + " FROM dispatch_truck WHERE id = #{id} FOR SHARE")
+  DispatchTruckEntity findByIdForShare(@Param("id") long id);
+
   @Select("SELECT " + COLUMNS + " FROM dispatch_truck WHERE id = #{id} FOR UPDATE")
   DispatchTruckEntity findByIdForUpdate(@Param("id") long id);
 
@@ -159,4 +162,12 @@ public interface DispatchTruckMapper {
 
   @Select("SELECT COUNT(*) FROM dispatch_truck WHERE run_id = #{runId} AND enabled = 1")
   long countEnabledByRunId(@Param("runId") long runId);
+
+  @Select("SELECT COUNT(*) FROM dispatch_truck WHERE run_id = #{runId} AND enabled = 1 FOR SHARE")
+  long countEnabledByRunIdForShare(@Param("runId") long runId);
+
+  @Select(
+      "SELECT COUNT(*) FROM dispatch_truck"
+          + " WHERE run_id = #{runId} AND code = #{code} FOR SHARE")
+  long countByRunIdAndCodeForShare(@Param("runId") long runId, @Param("code") String code);
 }

@@ -87,10 +87,14 @@ public interface SimulationRunMapper {
       """
       UPDATE simulation_run
       SET active_slot = NULL,
-          scene_snapshot = #{sceneSnapshot}
-      WHERE active_slot = 1
+          scene_snapshot = #{sceneSnapshot},
+          version = version + 1
+      WHERE id = #{id} AND active_slot = 1 AND version = #{expectedVersion}
       """)
-  int archiveActive(@Param("sceneSnapshot") String sceneSnapshot);
+  int archiveActive(
+      @Param("id") long id,
+      @Param("sceneSnapshot") String sceneSnapshot,
+      @Param("expectedVersion") long expectedVersion);
 
   @Update(
       """

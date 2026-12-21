@@ -61,6 +61,13 @@ public interface EventTargetMapper {
   List<EventTargetEntity> findByEventId(@Param("eventId") long eventId);
 
   @Select(
+      "SELECT "
+          + COLUMNS
+          + " FROM event_target WHERE event_id = #{eventId}"
+          + " ORDER BY station_id ASC, id ASC FOR SHARE")
+  List<EventTargetEntity> findByEventIdForShare(@Param("eventId") long eventId);
+
+  @Select(
       """
       <script>
       SELECT
