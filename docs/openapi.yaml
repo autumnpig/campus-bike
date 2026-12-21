@@ -1774,7 +1774,8 @@ paths:
               properties:
                 speed:
                   type: number
-                  exclusiveMinimum: 0
+                  minimum: 0
+                  exclusiveMinimum: true
                   maximum: 3600
                   description: 仿真秒与真实秒之比，正数且最多两位小数
       responses:
@@ -1803,6 +1804,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/simulation/start:
     post:
@@ -1881,6 +1884,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/simulation/stop:
     post:
@@ -1919,6 +1924,8 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/v1/simulation/step:
     post:
@@ -2372,9 +2379,17 @@ components:
     EntityId:
       type: string
       pattern: '^[1-9][0-9]*$'
+    NullableEntityId:
+      type: string
+      pattern: '^[1-9][0-9]*$'
+      nullable: true
     AdminId:
       type: string
       pattern: '^[1-9][0-9]*$'
+    NullableAdminId:
+      type: string
+      pattern: '^[1-9][0-9]*$'
+      nullable: true
     RequestId:
       type: string
       format: uuid
@@ -2384,6 +2399,10 @@ components:
     DateTime:
       type: string
       format: date-time
+    NullableDateTime:
+      type: string
+      format: date-time
+      nullable: true
     LocalDate:
       type: string
       format: date
@@ -2421,6 +2440,10 @@ components:
     Source:
       type: string
       enum: [EVENT, PATROL, REPORT, MANUAL, COMPENSATION]
+    NullableSource:
+      type: string
+      nullable: true
+      enum: [EVENT, PATROL, REPORT, MANUAL, COMPENSATION, null]
     TaskType:
       type: string
       enum: [PRE_DISPATCH, REPLENISH, COMPENSATE]
@@ -2435,6 +2458,19 @@ components:
         - MANUAL_INSPECTION
         - EVENT_RERUN
         - REVERSAL
+    NullableReason:
+      type: string
+      nullable: true
+      enum:
+        - EVENT_WINDOW
+        - THRESHOLD
+        - SHORTAGE_REPORT
+        - SURPLUS_REPORT
+        - MANUAL_TASK
+        - MANUAL_INSPECTION
+        - EVENT_RERUN
+        - REVERSAL
+        - null
     ReportReason:
       type: string
       enum: [SHORTAGE_REPORT, SURPLUS_REPORT]
@@ -2746,8 +2782,7 @@ components:
           type: string
           enum: [BASE, EVENT]
         activeEventId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         gap:
           type: integer
           minimum: 0
@@ -2762,8 +2797,7 @@ components:
           type: integer
           minimum: 0
         cooldownUntil:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         simAt:
           $ref: "#/components/schemas/DateTime"
     InventorySnapshot:
@@ -3010,8 +3044,7 @@ components:
         availableAt:
           $ref: "#/components/schemas/DateTime"
         activeTripId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         version:
           type: integer
           minimum: 0
@@ -3043,8 +3076,7 @@ components:
       required: [taskId, disposition, resultCode, detail]
       properties:
         taskId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         disposition:
           $ref: "#/components/schemas/ReportDisposition"
         resultCode:
@@ -3119,8 +3151,7 @@ components:
         taskType:
           $ref: "#/components/schemas/TaskType"
         eventId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         eventInstanceId:
           type: string
           nullable: true
@@ -3132,15 +3163,13 @@ components:
         stationId:
           $ref: "#/components/schemas/EntityId"
         pickupId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         priority:
           $ref: "#/components/schemas/Priority"
         urgency:
           $ref: "#/components/schemas/Urgency"
         deadline:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         simAt:
           $ref: "#/components/schemas/DateTime"
         createdAt:
@@ -3161,8 +3190,7 @@ components:
           minimum: 0
           description: 派生字段：终态为 0，否则 quantity - claimedPending - delivered
         truckId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         cancelRequested:
           type: boolean
         resultCode:
@@ -3212,19 +3240,92 @@ components:
         eta:
           $ref: "#/components/schemas/DateTime"
     TaskDetail:
-      allOf:
-        - $ref: "#/components/schemas/TaskItem"
-        - type: object
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - roundId
+        - source
+        - taskType
+        - eventInstanceId
+        - demandRound
+        - reason
+        - stationId
+        - pickupId
+        - priority
+        - urgency
+        - deadline
+        - simAt
+        - createdAt
+        - state
+        - quantity
+        - claimedPending
+        - delivered
+        - claimable
+        - truckId
+        - cancelRequested
+        - resultCode
+        - allocations
+      properties:
+        id:
+          $ref: "#/components/schemas/EntityId"
+        roundId:
+          $ref: "#/components/schemas/EntityId"
+        source:
+          $ref: "#/components/schemas/Source"
+        taskType:
+          $ref: "#/components/schemas/TaskType"
+        eventId:
+          $ref: "#/components/schemas/NullableEntityId"
+        eventInstanceId:
+          type: string
+          nullable: true
+        demandRound:
+          type: integer
+          minimum: 1
+        reason:
+          $ref: "#/components/schemas/Reason"
+        stationId:
+          $ref: "#/components/schemas/EntityId"
+        pickupId:
+          $ref: "#/components/schemas/NullableEntityId"
+        priority:
+          $ref: "#/components/schemas/Priority"
+        urgency:
+          $ref: "#/components/schemas/Urgency"
+        deadline:
+          $ref: "#/components/schemas/NullableDateTime"
+        simAt:
+          $ref: "#/components/schemas/DateTime"
+        createdAt:
+          $ref: "#/components/schemas/DateTime"
+        state:
+          $ref: "#/components/schemas/TaskState"
+        quantity:
+          type: integer
+          minimum: 1
+        claimedPending:
+          type: integer
+          minimum: 0
+        delivered:
+          type: integer
+          minimum: 0
+        claimable:
+          type: integer
+          minimum: 0
+        truckId:
+          $ref: "#/components/schemas/NullableEntityId"
+        cancelRequested:
+          type: boolean
+        resultCode:
+          $ref: "#/components/schemas/ResultCode"
+        allocations:
+          type: array
+          items:
+            $ref: "#/components/schemas/TaskAllocationItem"
+        snapshot:
+          type: object
           additionalProperties: true
-          required: [allocations]
-          properties:
-            allocations:
-              type: array
-              items:
-                $ref: "#/components/schemas/TaskAllocationItem"
-            snapshot:
-              type: object
-              additionalProperties: true
     BatchFailureItem:
       type: object
       additionalProperties: false
@@ -3272,24 +3373,48 @@ components:
           minimum: 0
           maximum: 3
         retryAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         resultCode:
           $ref: "#/components/schemas/ResultCode"
         finishAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
     BatchDetail:
-      allOf:
-        - $ref: "#/components/schemas/BatchSummary"
-        - type: object
-          additionalProperties: true
-          required: [failures]
-          properties:
-            failures:
-              type: array
-              items:
-                $ref: "#/components/schemas/BatchFailureItem"
+      type: object
+      additionalProperties: false
+      required: [id, tripId, stage, stopNo, stationId, quantity, dueAt, state, retryCount, resultCode, failures]
+      properties:
+        id:
+          $ref: "#/components/schemas/EntityId"
+        tripId:
+          $ref: "#/components/schemas/EntityId"
+        stage:
+          $ref: "#/components/schemas/Stage"
+        stopNo:
+          type: integer
+          minimum: 0
+        stationId:
+          $ref: "#/components/schemas/EntityId"
+        quantity:
+          type: integer
+          minimum: 1
+        dueAt:
+          $ref: "#/components/schemas/DateTime"
+        state:
+          $ref: "#/components/schemas/BatchState"
+        retryCount:
+          type: integer
+          minimum: 0
+          maximum: 3
+        retryAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        resultCode:
+          $ref: "#/components/schemas/ResultCode"
+        finishAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        failures:
+          type: array
+          items:
+            $ref: "#/components/schemas/BatchFailureItem"
     BatchRetryAccepted:
       type: object
       additionalProperties: false
@@ -3331,8 +3456,7 @@ components:
         simAt:
           $ref: "#/components/schemas/DateTime"
         finishAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         cancelRequested:
           type: boolean
         resultCode:
@@ -3406,13 +3530,11 @@ components:
           minimum: 1
           maximum: 30
         departAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         eta:
           $ref: "#/components/schemas/DateTime"
         finishAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         distanceM:
           type: integer
           minimum: 0
@@ -3424,16 +3546,44 @@ components:
           items:
             $ref: "#/components/schemas/TripAllocationSummary"
     PlanDetail:
-      allOf:
-        - $ref: "#/components/schemas/PlanSummary"
-        - type: object
-          additionalProperties: true
-          required: [trips]
-          properties:
-            trips:
-              type: array
-              items:
-                $ref: "#/components/schemas/TripDetail"
+      type: object
+      additionalProperties: false
+      required: [id, roundId, executionKey, cycleNo, source, state, claimed, delivered, simAt, cancelRequested, resultCode, createdAt, trips]
+      properties:
+        id:
+          $ref: "#/components/schemas/EntityId"
+        roundId:
+          $ref: "#/components/schemas/EntityId"
+        executionKey:
+          type: string
+        cycleNo:
+          type: integer
+          minimum: 0
+        source:
+          $ref: "#/components/schemas/Source"
+        state:
+          $ref: "#/components/schemas/PlanState"
+        claimed:
+          type: integer
+          minimum: 1
+          maximum: 120
+        delivered:
+          type: integer
+          minimum: 0
+        simAt:
+          $ref: "#/components/schemas/DateTime"
+        finishAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        cancelRequested:
+          type: boolean
+        resultCode:
+          $ref: "#/components/schemas/ResultCode"
+        createdAt:
+          $ref: "#/components/schemas/DateTime"
+        trips:
+          type: array
+          items:
+            $ref: "#/components/schemas/TripDetail"
     TripProgressItem:
       type: object
       additionalProperties: false
@@ -3502,8 +3652,7 @@ components:
                 type: integer
                 minimum: 1
               taskId:
-                $ref: "#/components/schemas/EntityId"
-                nullable: true
+                $ref: "#/components/schemas/NullableEntityId"
               resultCode:
                 $ref: "#/components/schemas/ResultCode"
     ReversalRequest:
@@ -3539,11 +3688,9 @@ components:
           type: integer
           minimum: 1
         allocationId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         compensationTaskId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         state:
           $ref: "#/components/schemas/ReverseState"
         quantity:
@@ -3562,11 +3709,9 @@ components:
         requestKey:
           type: string
         planId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         taskId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         reasonText:
           type: string
         lines:
@@ -3601,7 +3746,8 @@ components:
           $ref: "#/components/schemas/DateTime"
         speed:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
+          exclusiveMinimum: true
         tickSeconds:
           type: integer
           enum: [60]
@@ -3614,8 +3760,7 @@ components:
           type: integer
           minimum: 0
         stepTargetSimAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         lastCode:
           $ref: "#/components/schemas/ResultCode"
     SimulationRoundItem:
@@ -3674,8 +3819,7 @@ components:
           minLength: 1
           maxLength: 64
         startAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         confirmed:
           type: boolean
     TransportSummary:
@@ -3739,7 +3883,8 @@ components:
           $ref: "#/components/schemas/DateTime"
         speed:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
+          exclusiveMinimum: true
         configVersion:
           type: integer
           minimum: 0
@@ -4046,40 +4191,31 @@ components:
         id:
           $ref: "#/components/schemas/EntityId"
         roundId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         adminId:
-          $ref: "#/components/schemas/AdminId"
-          nullable: true
+          $ref: "#/components/schemas/NullableAdminId"
         requestId:
           type: string
         action:
           type: string
         source:
-          $ref: "#/components/schemas/Source"
-          nullable: true
+          $ref: "#/components/schemas/NullableSource"
         reason:
-          $ref: "#/components/schemas/Reason"
-          nullable: true
+          $ref: "#/components/schemas/NullableReason"
         stationId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         taskId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         planId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         batchId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         state:
           $ref: "#/components/schemas/OpState"
         resultCode:
           $ref: "#/components/schemas/ResultCode"
         simAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         createdAt:
           $ref: "#/components/schemas/DateTime"
         detail:
@@ -4117,20 +4253,15 @@ components:
         resultCode:
           $ref: "#/components/schemas/ResultCode"
         roundId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         taskId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         planId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         batchId:
-          $ref: "#/components/schemas/EntityId"
-          nullable: true
+          $ref: "#/components/schemas/NullableEntityId"
         simAt:
-          $ref: "#/components/schemas/DateTime"
-          nullable: true
+          $ref: "#/components/schemas/NullableDateTime"
         createdAt:
           $ref: "#/components/schemas/DateTime"
         detail:

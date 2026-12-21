@@ -7,14 +7,11 @@ import com.atlassian.oai.validator.model.Request;
 import com.atlassian.oai.validator.model.SimpleResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -38,7 +35,6 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
-import org.yaml.snakeyaml.Yaml;
 
 /**
  * 统一任务池、方案进度、执行批次重试与撤销补偿接口集成验证。
@@ -67,7 +63,8 @@ class DispatchEndpointIT {
 
   private final CookieManager cookies = new CookieManager();
   private final HttpClient http = HttpClient.newBuilder().cookieHandler(cookies).build();
-  private final OpenApiInteractionValidator contract = normalizedContract();
+  private final OpenApiInteractionValidator contract =
+      OpenApiInteractionValidator.createFor("../../docs/openapi.yaml").build();
 
   private String csrf;
   private Long previousActiveRunId;
@@ -1508,126 +1505,6 @@ class DispatchEndpointIT {
         retryable,
         detail,
         request);
-  }
-
-  /**
-   * 构造契约校验器。
-   *
-   * <p>OpenAPI 3.0.3 规范中与 {@code $ref} 并列的 {@code nullable: true} 会被常规解析器忽略，且组件内 {@code allOf}
-   * 组合同时声明 {@code additionalProperties: false/true} 时，严格校验会拒绝扩展属性；此处按文档语义将可空引用按目标结构内联并保留 {@code
-   * nullable}，同时合并组件级 {@code allOf} 的属性约束后交给官方校验器，不改变任何字段约束。
-   */
-  @SuppressWarnings("unchecked")
-  private static OpenApiInteractionValidator normalizedContract() {
-    try {
-      String source = Files.readString(Path.of("../../docs/openapi.yaml"));
-      Map<String, Object> root = new LinkedHashMap<>((Map<String, Object>) new Yaml().load(source));
-      Map<String, Object> components = (Map<String, Object>) root.get("components");
-      Map<String, Object> schemas = (Map<String, Object>) components.get("schemas");
-      for (String name : new ArrayList<>(schemas.keySet())) {
-        flattenAllOf(schemas, name, new HashSet<>());
-      }
-      Map<String, Object> normalized = (Map<String, Object>) normalizeNullable(root, schemas);
-      return OpenApiInteractionValidator.createForInlineApiSpecification(
-              new Yaml().dump(normalized))
-          .build();
-    } catch (IOException failure) {
-      throw new IllegalStateException("无法读取 OpenAPI 契约", failure);
-    }
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Map<String, Object> flattenAllOf(
-      Map<String, Object> schemas, String name, Set<String> visiting) {
-    Object raw = schemas.get(name);
-    if (!(raw instanceof Map<?, ?> rawSchema)) {
-      return null;
-    }
-    Map<String, Object> schema = (Map<String, Object>) rawSchema;
-    Object allOf = schema.get("allOf");
-    if (!(allOf instanceof List<?> parts) || !visiting.add(name)) {
-      return schema;
-    }
-    Map<String, Object> merged = new LinkedHashMap<>();
-    merged.put("type", "object");
-    Map<String, Object> properties = new LinkedHashMap<>();
-    List<Object> required = new ArrayList<>();
-    boolean additional = false;
-    for (Object part : parts) {
-      if (!(part instanceof Map<?, ?> partRaw)) {
-        continue;
-      }
-      Map<String, Object> resolved = (Map<String, Object>) partRaw;
-      if (resolved.get("$ref") instanceof String ref && ref.startsWith("#/components/schemas/")) {
-        String baseName = ref.substring("#/components/schemas/".length());
-        Object base = schemas.get(baseName);
-        if (base instanceof Map<?, ?> baseRaw && ((Map<?, ?>) baseRaw).get("allOf") != null) {
-          resolved = flattenAllOf(schemas, baseName, visiting);
-        } else if (base instanceof Map<?, ?> baseRaw) {
-          resolved = (Map<String, Object>) baseRaw;
-        }
-      }
-      if (resolved == null) {
-        continue;
-      }
-      if (resolved.get("properties") instanceof Map<?, ?> props) {
-        properties.putAll((Map<String, Object>) props);
-      }
-      if (resolved.get("required") instanceof List<?> req) {
-        for (Object item : req) {
-          if (!required.contains(item)) {
-            required.add(item);
-          }
-        }
-      }
-      Object additionalProperties = resolved.get("additionalProperties");
-      if (Boolean.TRUE.equals(additionalProperties) || additionalProperties instanceof Map<?, ?>) {
-        additional = true;
-      }
-    }
-    merged.put("properties", properties);
-    if (!required.isEmpty()) {
-      merged.put("required", required);
-    }
-    merged.put("additionalProperties", additional);
-    if (schema.get("description") != null) {
-      merged.put("description", schema.get("description"));
-    }
-    schemas.put(name, merged);
-    return merged;
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Object normalizeNullable(Object node, Map<String, Object> schemas) {
-    if (node instanceof Map<?, ?> raw) {
-      Map<String, Object> map = new LinkedHashMap<>();
-      for (Map.Entry<?, ?> entry : raw.entrySet()) {
-        map.put(String.valueOf(entry.getKey()), normalizeNullable(entry.getValue(), schemas));
-      }
-      if (map.get("$ref") instanceof String ref
-          && Boolean.TRUE.equals(map.get("nullable"))
-          && ref.startsWith("#/components/schemas/")) {
-        Object nullable = map.remove("nullable");
-        map.remove("$ref");
-        Object target = schemas.get(ref.substring("#/components/schemas/".length()));
-        if (target instanceof Map<?, ?> targetRaw) {
-          Map<String, Object> inlined =
-              new LinkedHashMap<>((Map<String, Object>) normalizeNullable(targetRaw, schemas));
-          inlined.putAll(map);
-          inlined.put("nullable", nullable);
-          return inlined;
-        }
-      }
-      return map;
-    }
-    if (node instanceof List<?> list) {
-      List<Object> normalized = new ArrayList<>();
-      for (Object item : list) {
-        normalized.add(normalizeNullable(item, schemas));
-      }
-      return normalized;
-    }
-    return node;
   }
 
   private String route(List<Integer> edgeLengths) throws Exception {

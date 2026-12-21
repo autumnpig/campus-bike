@@ -166,7 +166,7 @@
   - **必读文档**：`docs/openapi.yaml`, `docs/ARCHITECTURE.md`
   - **验收标准**：接口测试通过 OpenAPI 校验与 `MET-01`（基线/终态缺口、仅本方案归因变化、`RIDE` 净变化、完成率、去重里程）、`SAFE-06`（脱敏审计不泄露密码/Cookie/CSRF）、`UI-01`（地图边长之和等于路线总长）。
 
-- [ ] T-25 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + Medium | 依赖: T-20, T-21, T-22, T-23, T-24
+- [x] T-25 | 负责人: [Codex] | 建议配置: GPT-6.2 Sol + Medium | 依赖: T-20, T-21, T-22, T-23, T-24
   - **目标描述**：执行阶段四异构 Code Review，逐接口核对 Controller 分层边界（禁止直连 Repository 或返回 Entity）、`openapi.yaml` 一致性、CSRF/鉴权、版本与幂等防重及业务红线
   - **涉及路径**：审查 `backend/app/src/main/java/cn/campusbike/*/api/` 与接口测试（只读审查并输出缺陷清单）
   - **必读文档**：`docs/ACCEPTANCE.md`, `docs/openapi.yaml`

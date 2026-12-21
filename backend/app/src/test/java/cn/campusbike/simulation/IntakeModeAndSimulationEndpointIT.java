@@ -955,40 +955,9 @@ class IntakeModeAndSimulationEndpointIT {
                 .withHeader("X-Request-Id", requestId)
                 .withBody(response.body())
                 .build());
-    if (report.hasErrors() && !onlyNullableTaskIdViolation(method, pathOnly, report)) {
+    if (report.hasErrors()) {
       throw new AssertionError("%s %s 契约校验失败: %s".formatted(method, path, report));
     }
-  }
-
-  /**
-   * OpenAPI 3.0 中 ReportResult.taskId 以 {@code $ref + nullable: true} 声明，校验器忽略 {@code $ref}
-   * 兄弟关键字而拒绝 null；积压上报仅登记候选来源，按契约语义必须返回 null taskId。此处仅豁免该已知契约缺陷， 其余所有字段仍由校验器检查。
-   */
-  private static boolean onlyNullableTaskIdViolation(
-      String method, String pathOnly, com.atlassian.oai.validator.report.ValidationReport report) {
-    if (!"POST".equals(method) || !"/api/v1/reports".equals(pathOnly)) {
-      return false;
-    }
-    return report.getMessages().stream()
-        .flatMap(message -> flatten(message).stream())
-        .filter(
-            message ->
-                message.getLevel()
-                    == com.atlassian.oai.validator.report.ValidationReport.Level.ERROR)
-        .allMatch(
-            message ->
-                message.getMessage().contains("/data/taskId")
-                    || message.getMessage().contains("matched only 1 out of 2"));
-  }
-
-  private static List<com.atlassian.oai.validator.report.ValidationReport.Message> flatten(
-      com.atlassian.oai.validator.report.ValidationReport.Message message) {
-    List<com.atlassian.oai.validator.report.ValidationReport.Message> all = new ArrayList<>();
-    all.add(message);
-    for (var nested : message.getNestedMessages()) {
-      all.addAll(flatten(nested));
-    }
-    return all;
   }
 
   private HttpResponse<String> send(
