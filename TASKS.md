@@ -22,7 +22,7 @@
   - **必读文档**：`docs/DATABASE.md`, `docs/openapi.yaml`
   - **验收标准**：`AuthEndpointIT` 与 `web/tests/auth.spec.ts` 全部通过；匿名访问受保护接口返回 `401/1002`，缺 CSRF 写请求返回 `403/1003`；对应验收 `AUTH-01`、`AUTH-02`。
 
-- [ ] T-03 | 负责人: [Antigravity] | 建议配置: Gemini 4 Neon + High | 依赖: T-02
+- [x] T-03 | 负责人: [Antigravity] | 建议配置: Gemini 4 Neon + High | 依赖: T-02
   - **目标描述**：经人工确认文档审计结论后，将 `docs/openapi.yaml` 从 5 个认证/健康接口补全为覆盖全部 48+ 个业务接口的 v1.0 唯一契约真相源（含历史轮次列表接口、完整错误码枚举、`effects`/`reports` 明细 Schema 与全局 `roundId?` 参数）
   - **涉及路径**：`docs/openapi.yaml`（同步微调 `docs/API.md` 与 `docs/DATABASE.md` 已确认项）
   - **必读文档**：`docs/API.md`, `docs/DATABASE.md`

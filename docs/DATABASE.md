@@ -87,7 +87,7 @@ M 包含 R。R+S 表示同时引入两组。每张表均有 id 主键。下文�
 
 | 字段名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
-| username | V(64) | 非空白 | 必填 | 登录名 |
+| username | V(64) | 非空白，固定为 admin | 必填 | 登录名 |
 | password_hash | V(255) | 非空 | 必填 | 密码摘要，禁止输出 |
 | role | E(Role) | 固定角色 | ADMIN | 管理与调度共用 |
 | enabled | B | 非空 | 1 | 允许登录 |
@@ -149,7 +149,7 @@ UQ(event_id,station_id)，IX(station_id,event_id)。随父事件版本整体更�
 | 字段名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | active_slot | B | 可空，仅允许 1 或 NULL | NULL | 当前轮次占用 1，历史置空 |
-| clock | E(Clock) | 非空 | STOPPED | 业务时钟 |
+| clock | E(Clock) | 非空 | STOPPED | 业务时钟（表列默认 STOPPED，标准场景初始化与重建落库写入 PAUSED） |
 | mode | E(Mode) | 非空 | AUTO | 自动派车总开关 |
 | mode_epoch | ID | 单调递增 | 0 | 切换时使旧发车授权过期 |
 | sim_at | T | 非空 | 必填 | 已处理的仿真时刻 |
@@ -162,9 +162,11 @@ UQ(event_id,station_id)，IX(station_id,event_id)。随父事件版本整体更�
 | cursor_no | ID | 单调递增 | 0 | 最后提交的有序输入 |
 | phase | E(Phase) | 非空 | READY | 同秒恢复点，见第 6 节 |
 | config_version | ID | 单调递增 | 0 | 配置修改版本，与时钟进度分离 |
+| step_target_sim_at | T | 可空 | NULL | 未完成单步的目标仿真时刻，推进完成后置空 |
+| step_request_id | V(64) | 可空 | NULL | 未完成单步的操作编号，推进完成后置空 |
 | last_code | N | 第 3.1 节 | 0 | 最近故障 |
 
-UQ(active_slot)，IX(created_at)。只维护一条当前运行记录，停止保留原轮次。假设初始倍速为 1。模式、倍速、启动、暂停、停止与单步共用 config_version，控制变化或单步完成后递增。普通定时推进只递增 version。单步受理时保存目标仿真时刻与操作编号；异常恢复后推进到该目标即停，不重新增加 60 秒。
+UQ(active_slot)，IX(created_at)。只维护一条当前运行记录，停止保留原轮次。假设初始倍速为 1。模式、倍速、启动、暂停、停止与单步共用 config_version，控制变化或单步完成后递增。普通定时推进只递增 version。单步受理时将目标仿真时刻与操作编号写入 `step_target_sim_at`、`step_request_id`（`operation_log.detail` 同步留存审计副本）；异常恢复后推进到该目标即停并置空，不重新增加 60 秒。
 
 ### 4.7 station_inventory · 当前库存与告警（M+S）
 
