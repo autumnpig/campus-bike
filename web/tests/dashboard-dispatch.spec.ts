@@ -48,6 +48,7 @@ async function closeControls(page: Page) {
 }
 
 async function rebuildToSevenTwentyNine(page: Page) {
+  const previousRoundId = (await runtimeValue(page, "轮次").innerText()).trim();
   await openControls(page);
   await page.getByRole("button", { name: "场景重建…" }).click();
   const dialog = page.getByRole("dialog", { name: "重建场景轮次" });
@@ -65,9 +66,30 @@ async function rebuildToSevenTwentyNine(page: Page) {
   await expect(confirm).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /我已核对在途/ }).check();
   await expect(confirm).toBeEnabled();
+  const dashboardRefresh = page.waitForResponse(async (response) => {
+    if (
+      response.request().method() !== "GET" ||
+      new URL(response.url()).pathname !== "/api/v1/dashboard" ||
+      response.status() !== 200
+    ) {
+      return false;
+    }
+    try {
+      const body = (await response.json()) as { data?: { roundId?: string } };
+      return (
+        typeof body.data?.roundId === "string" &&
+        body.data.roundId !== "" &&
+        body.data.roundId !== previousRoundId
+      );
+    } catch {
+      return false;
+    }
+  });
   await confirm.click();
   await expect(dialog).toBeHidden();
+  await expect(runtimeValue(page, "轮次")).not.toHaveText(previousRoundId);
   await expect(runtimeValue(page, "仿真时刻")).toHaveText("07:29:00");
+  await dashboardRefresh;
 }
 
 async function stepOnce(page: Page) {

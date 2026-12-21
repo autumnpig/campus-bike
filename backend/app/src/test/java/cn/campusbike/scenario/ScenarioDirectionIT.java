@@ -153,9 +153,9 @@ class ScenarioDirectionIT {
               }
             });
     if (!seededCampus && campusSnapshot != null) {
-      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_target", Long.class))
-          .as("清理后原有 event_target 必须完整保留")
-          .isEqualTo(campusSnapshot.eventTargets().size());
+      assertThat(captureCampusSnapshot())
+          .as("清理后校园配置（含时间戳与 event_target）必须逐行与测试前完全一致")
+          .isEqualTo(campusSnapshot);
     }
   }
 
@@ -230,11 +230,20 @@ class ScenarioDirectionIT {
       assertThat(ctrlOpen.destinationCount(area, 5)).as("%s 对照开馆 k5 接收", area).isEqualTo(10);
     }
 
-    // 窗口 2：下课 (11:40–12:10) — 每苑 k3/k4 分别流出 24/6，三苑食堂收到 30 辆且全部达到容量 60。
+    // 窗口 2：下课 (11:40–12:10) — 对照组每苑 k3/k4 分别流出 24/6，三苑食堂收到 30 辆且全部达到容量 60；
+    // 同步核对基准组后四个时段的精确流量与 OD 配对。
+    WindowSnapshot baseClassEnd = baselineWindows.get("E3");
     WindowSnapshot ctrlClassEnd = controlWindows.get("E3");
+    assertThat(baseClassEnd.successes()).isEqualTo(90);
+    assertThat(baseClassEnd.unmet()).isZero();
+    assertThat(baseClassEnd.odPairs()).isEqualTo(ctrlClassEnd.odPairs());
     assertThat(ctrlClassEnd.successes()).isEqualTo(90);
     assertThat(ctrlClassEnd.unmet()).isZero();
     for (String area : AREAS) {
+      assertThat(baseClassEnd.originCount(area, 3)).as("%s 基准下课 k3 流出", area).isEqualTo(24);
+      assertThat(baseClassEnd.originCount(area, 4)).as("%s 基准下课 k4 流出", area).isEqualTo(6);
+      assertThat(baseClassEnd.destinationCount(area, 6)).as("%s 基准下课食堂收到", area).isEqualTo(30);
+
       assertThat(ctrlClassEnd.originCount(area, 3)).as("%s 下课 k3 流出", area).isEqualTo(24);
       assertThat(ctrlClassEnd.originCount(area, 4)).as("%s 下课 k4 流出", area).isEqualTo(6);
       assertThat(ctrlClassEnd.destinationCount(area, 6)).as("%s 下课食堂收到", area).isEqualTo(30);
@@ -245,7 +254,11 @@ class ScenarioDirectionIT {
     }
 
     // 窗口 3：午饭结束 (12:40–13:10) — 每苑食堂流出 30，两宿舍各流入 12，自习区流入 6。
+    WindowSnapshot baseLunchEnd = baselineWindows.get("E4");
     WindowSnapshot ctrlLunchEnd = controlWindows.get("E4");
+    assertThat(baseLunchEnd.successes()).isEqualTo(90);
+    assertThat(baseLunchEnd.unmet()).isZero();
+    assertThat(baseLunchEnd.odPairs()).isEqualTo(ctrlLunchEnd.odPairs());
     assertThat(ctrlLunchEnd.successes()).isEqualTo(90);
     assertThat(ctrlLunchEnd.unmet()).isZero();
     for (String area : AREAS) {
@@ -256,7 +269,11 @@ class ScenarioDirectionIT {
     }
 
     // 窗口 4：晚饭 (17:40–18:00) — 每苑教学区和场馆合计流出 20，食堂流入 20。
+    WindowSnapshot baseDinner = baselineWindows.get("E5");
     WindowSnapshot ctrlDinner = controlWindows.get("E5");
+    assertThat(baseDinner.successes()).isEqualTo(60);
+    assertThat(baseDinner.unmet()).isZero();
+    assertThat(baseDinner.odPairs()).isEqualTo(ctrlDinner.odPairs());
     assertThat(ctrlDinner.successes()).isEqualTo(60);
     assertThat(ctrlDinner.unmet()).isZero();
     for (String area : AREAS) {
@@ -269,7 +286,11 @@ class ScenarioDirectionIT {
     }
 
     // 窗口 5：闭馆 (21:40–22:10) — 每苑 k5/k6 流出 24/6，两宿舍各收到 15。
+    WindowSnapshot baseClosing = baselineWindows.get("E6");
     WindowSnapshot ctrlClosing = controlWindows.get("E6");
+    assertThat(baseClosing.successes()).isEqualTo(90);
+    assertThat(baseClosing.unmet()).isZero();
+    assertThat(baseClosing.odPairs()).isEqualTo(ctrlClosing.odPairs());
     assertThat(ctrlClosing.successes()).isEqualTo(90);
     assertThat(ctrlClosing.unmet()).isZero();
     for (String area : AREAS) {
@@ -277,6 +298,15 @@ class ScenarioDirectionIT {
       assertThat(ctrlClosing.originCount(area, 6)).as("%s 闭馆 k6 流出", area).isEqualTo(6);
       assertThat(ctrlClosing.destinationCount(area, 1)).as("%s 闭馆 k1 收到", area).isEqualTo(15);
       assertThat(ctrlClosing.destinationCount(area, 2)).as("%s 闭馆 k2 收到", area).isEqualTo(15);
+    }
+
+    // 逐窗口核对两组应用的是完全相同的 OD 输入，且成功 OD + 未满足 OD 精确等于预期 OD 配对集合。
+    for (String code : List.of("E1", "E2", "E3", "E4", "E5", "E6")) {
+      WindowSnapshot b = baselineWindows.get(code);
+      WindowSnapshot c = controlWindows.get(code);
+      assertThat(mergeMaps(b.odPairs(), b.unmetOdPairs()))
+          .as("%s 基准组（成功 + 未满足）OD 配对等于对照组预期 OD 输入", code)
+          .isEqualTo(c.odPairs());
     }
   }
 
@@ -364,6 +394,8 @@ class ScenarioDirectionIT {
       Map<String, Long> originsByCode = new LinkedHashMap<>();
       Map<String, Long> destinationsByCode = new LinkedHashMap<>();
       Map<String, Long> unmetByCode = new LinkedHashMap<>();
+      Map<String, Long> odPairs = new LinkedHashMap<>();
+      Map<String, Long> unmetOdPairs = new LinkedHashMap<>();
       Instant start = localStart(DEMO_DATE, spec.start());
       Instant end = localStart(DEMO_DATE, spec.end());
       for (Instant t = start; t.isBefore(end); t = t.plusSeconds(60)) {
@@ -372,6 +404,7 @@ class ScenarioDirectionIT {
         int ordinal = 0;
         for (Ride ride : rides) {
           String key = "RIDE:" + prefix + ":" + spec.code() + ":" + cursor + ":" + ordinal++;
+          String pair = ride.fromStationCode() + "->" + ride.toStationCode();
           MovementResult result =
               inventory.applyRide(
                   roundId,
@@ -386,9 +419,11 @@ class ScenarioDirectionIT {
           if (result == MovementResult.APPLIED) {
             originsByCode.merge(ride.fromStationCode(), 1L, Long::sum);
             destinationsByCode.merge(ride.toStationCode(), 1L, Long::sum);
+            odPairs.merge(pair, 1L, Long::sum);
           } else {
             assertThat(result).isEqualTo(MovementResult.INSUFFICIENT_RESOURCES);
             unmetByCode.merge(ride.fromStationCode(), 1L, Long::sum);
+            unmetOdPairs.merge(pair, 1L, Long::sum);
           }
         }
         cursor++;
@@ -403,6 +438,8 @@ class ScenarioDirectionIT {
               originsByCode,
               destinationsByCode,
               unmetByCode,
+              odPairs,
+              unmetOdPairs,
               queryOnHand(roundId)));
     }
   }
@@ -576,15 +613,23 @@ class ScenarioDirectionIT {
   }
 
   private void assertEveryMovementBoundsAndConservation(long roundId) throws Exception {
-    List<String> details =
+    List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT balances FROM inventory_movement WHERE run_id = ? ORDER BY id",
-            String.class,
+            "SELECT kind, quantity, balances FROM inventory_movement WHERE run_id = ? ORDER BY id",
             roundId);
-    assertThat(details).isNotEmpty();
-    for (String raw : details) {
-      JsonNode detail = json.readTree(raw);
-      for (JsonNode station : detail.path("stations")) {
+    assertThat(rows).isNotEmpty();
+    for (Map<String, Object> row : rows) {
+      String kind = (String) row.get("kind");
+      int qty = ((Number) row.get("quantity")).intValue();
+      JsonNode detail = json.readTree((String) row.get("balances"));
+      JsonNode stationNodes = detail.path("stations");
+      assertThat(stationNodes.isArray()).as("%s 流水必须包含 stations 数组", kind).isTrue();
+      if ("RIDE".equals(kind)) {
+        assertThat(stationNodes).as("RIDE 流水必须记录起终两站").hasSize(2);
+      } else {
+        assertThat(stationNodes).as("%s 流水必须记录 1 个站点", kind).hasSize(1);
+      }
+      for (JsonNode station : stationNodes) {
         long sid = station.path("stationId").asLong();
         for (String side : List.of("before", "after")) {
           JsonNode stock = station.path(side);
@@ -600,15 +645,29 @@ class ScenarioDirectionIT {
               .isBetween(0, cap - onHand);
         }
       }
-      if (!detail.path("truck").isMissingNode() && !detail.path("truck").isNull()) {
-        JsonNode truck = detail.path("truck");
+      JsonNode truck = detail.path("truck");
+      if ("LOAD".equals(kind) || "UNLOAD".equals(kind)) {
+        assertThat(truck.isObject()).as("%s 流水必须包含 truck 审计字段", kind).isTrue();
         int before = truck.path("cargoBefore").asInt();
         int after = truck.path("cargoAfter").asInt();
         assertThat(before).isBetween(0, 30);
         assertThat(after).isBetween(0, 30);
+        if ("LOAD".equals(kind)) {
+          assertThat(after - before).as("LOAD 车载增量等于批量").isEqualTo(qty);
+        } else {
+          assertThat(before - after).as("UNLOAD 车载减量等于批量").isEqualTo(qty);
+        }
+      } else {
+        assertThat(truck.isMissingNode() || truck.isNull()).as("%s 流水不应包含 truck 字段", kind).isTrue();
       }
     }
     assertConservation(roundId);
+  }
+
+  private static Map<String, Long> mergeMaps(Map<String, Long> a, Map<String, Long> b) {
+    Map<String, Long> merged = new LinkedHashMap<>(a);
+    b.forEach((k, v) -> merged.merge(k, v, Long::sum));
+    return merged;
   }
 
   private long countDispatchMovements(long roundId) {
@@ -690,7 +749,14 @@ class ScenarioDirectionIT {
     long successes = originsByCode.values().stream().mapToLong(Long::longValue).sum();
     long unmet = unmetByCode.values().stream().mapToLong(Long::longValue).sum();
     return new WindowSnapshot(
-        successes, unmet, originsByCode, destinationsByCode, unmetByCode, queryOnHand(roundId));
+        successes,
+        unmet,
+        originsByCode,
+        destinationsByCode,
+        unmetByCode,
+        Map.of(),
+        Map.of(),
+        queryOnHand(roundId));
   }
 
   private Map<String, Integer> queryOnHand(long roundId) {
@@ -804,7 +870,8 @@ class ScenarioDirectionIT {
   private CampusSnapshot captureCampusSnapshot() {
     List<StationSnap> st =
         jdbc.query(
-            "SELECT id, code, name, area, node_code, capacity, version FROM station ORDER BY id",
+            "SELECT id, code, name, area, node_code, capacity, created_at, updated_at, version"
+                + " FROM station ORDER BY id",
             (rs, row) ->
                 new StationSnap(
                     rs.getLong("id"),
@@ -813,11 +880,13 @@ class ScenarioDirectionIT {
                     rs.getString("area"),
                     rs.getString("node_code"),
                     rs.getInt("capacity"),
+                    rs.getTimestamp("created_at"),
+                    rs.getTimestamp("updated_at"),
                     rs.getLong("version")));
     List<PolicySnap> pol =
         jdbc.query(
             "SELECT id, station_id, base_target, urgent_pct, trigger_pct, clear_pct,"
-                + " cooldown_minutes, version FROM station_policy ORDER BY id",
+                + " cooldown_minutes, created_at, updated_at, version FROM station_policy ORDER BY id",
             (rs, row) ->
                 new PolicySnap(
                     rs.getLong("id"),
@@ -827,10 +896,12 @@ class ScenarioDirectionIT {
                     rs.getInt("trigger_pct"),
                     rs.getInt("clear_pct"),
                     rs.getInt("cooldown_minutes"),
+                    rs.getTimestamp("created_at"),
+                    rs.getTimestamp("updated_at"),
                     rs.getLong("version")));
     List<EventSnap> ev =
         jdbc.query(
-            "SELECT id, name, kind, local_time, weekdays, enabled, version"
+            "SELECT id, name, kind, local_time, weekdays, enabled, created_at, updated_at, version"
                 + " FROM campus_event ORDER BY id",
             (rs, row) ->
                 new EventSnap(
@@ -840,11 +911,13 @@ class ScenarioDirectionIT {
                     rs.getTime("local_time"),
                     rs.getInt("weekdays"),
                     rs.getInt("enabled"),
+                    rs.getTimestamp("created_at"),
+                    rs.getTimestamp("updated_at"),
                     rs.getLong("version")));
     List<TargetSnap> tgt =
         jdbc.query(
-            "SELECT id, event_id, station_id, target_mode, target_value, direction, rationale"
-                + " FROM event_target ORDER BY id",
+            "SELECT id, event_id, station_id, target_mode, target_value, direction, rationale,"
+                + " created_at FROM event_target ORDER BY id",
             (rs, row) ->
                 new TargetSnap(
                     rs.getLong("id"),
@@ -853,7 +926,8 @@ class ScenarioDirectionIT {
                     rs.getString("target_mode"),
                     rs.getInt("target_value"),
                     rs.getString("direction"),
-                    rs.getString("rationale")));
+                    rs.getString("rationale"),
+                    rs.getTimestamp("created_at")));
     return new CampusSnapshot(st, pol, ev, tgt);
   }
 
@@ -868,25 +942,29 @@ class ScenarioDirectionIT {
     }
     for (StationSnap s : snapshot.stations()) {
       jdbc.update(
-          "UPDATE station SET code=?, name=?, area=?, node_code=?, capacity=?, version=?"
-              + " WHERE id=?",
+          "UPDATE station SET code=?, name=?, area=?, node_code=?, capacity=?, created_at=?,"
+              + " updated_at=?, version=? WHERE id=?",
           s.code(),
           s.name(),
           s.area(),
           s.nodeCode(),
           s.capacity(),
+          s.createdAt(),
+          s.updatedAt(),
           s.version(),
           s.id());
     }
     for (PolicySnap p : snapshot.policies()) {
       jdbc.update(
           "UPDATE station_policy SET base_target=?, urgent_pct=?, trigger_pct=?, clear_pct=?,"
-              + " cooldown_minutes=?, version=? WHERE id=?",
+              + " cooldown_minutes=?, created_at=?, updated_at=?, version=? WHERE id=?",
           p.baseTarget(),
           p.urgentPct(),
           p.triggerPct(),
           p.clearPct(),
           p.cooldownMinutes(),
+          p.createdAt(),
+          p.updatedAt(),
           p.version(),
           p.id());
     }
@@ -894,38 +972,43 @@ class ScenarioDirectionIT {
       int updated =
           jdbc.update(
               "UPDATE campus_event SET name=?, kind=?, local_time=?, weekdays=?, enabled=?,"
-                  + " version=? WHERE id=?",
+                  + " created_at=?, updated_at=?, version=? WHERE id=?",
               e.name(),
               e.kind(),
               e.localTime(),
               e.weekdays(),
               e.enabled(),
+              e.createdAt(),
+              e.updatedAt(),
               e.version(),
               e.id());
       if (updated == 0) {
         jdbc.update(
-            "INSERT INTO campus_event (id, name, kind, local_time, weekdays, enabled, version)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO campus_event (id, name, kind, local_time, weekdays, enabled, created_at,"
+                + " updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             e.id(),
             e.name(),
             e.kind(),
             e.localTime(),
             e.weekdays(),
             e.enabled(),
+            e.createdAt(),
+            e.updatedAt(),
             e.version());
       }
     }
     for (TargetSnap t : snapshot.eventTargets()) {
       jdbc.update(
           "INSERT INTO event_target (id, event_id, station_id, target_mode, target_value,"
-              + " direction, rationale) VALUES (?, ?, ?, ?, ?, ?, ?)",
+              + " direction, rationale, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
           t.id(),
           t.eventId(),
           t.stationId(),
           t.targetMode(),
           t.targetValue(),
           t.direction(),
-          t.rationale());
+          t.rationale(),
+          t.createdAt());
     }
   }
 
@@ -980,6 +1063,8 @@ class ScenarioDirectionIT {
       Map<String, Long> originsByCode,
       Map<String, Long> destinationsByCode,
       Map<String, Long> unmetByCode,
+      Map<String, Long> odPairs,
+      Map<String, Long> unmetOdPairs,
       Map<String, Integer> onHandByCode) {
     long originCount(String area, int k) {
       return originsByCode.getOrDefault(stationCode(area, k), 0L);
@@ -1016,6 +1101,8 @@ class ScenarioDirectionIT {
       String area,
       String nodeCode,
       int capacity,
+      Timestamp createdAt,
+      Timestamp updatedAt,
       long version) {}
 
   private record PolicySnap(
@@ -1026,10 +1113,20 @@ class ScenarioDirectionIT {
       int triggerPct,
       int clearPct,
       int cooldownMinutes,
+      Timestamp createdAt,
+      Timestamp updatedAt,
       long version) {}
 
   private record EventSnap(
-      long id, String name, String kind, Time localTime, int weekdays, int enabled, long version) {}
+      long id,
+      String name,
+      String kind,
+      Time localTime,
+      int weekdays,
+      int enabled,
+      Timestamp createdAt,
+      Timestamp updatedAt,
+      long version) {}
 
   private record TargetSnap(
       long id,
@@ -1038,7 +1135,8 @@ class ScenarioDirectionIT {
       String targetMode,
       int targetValue,
       String direction,
-      String rationale) {}
+      String rationale,
+      Timestamp createdAt) {}
 
   private record CampusSnapshot(
       List<StationSnap> stations,

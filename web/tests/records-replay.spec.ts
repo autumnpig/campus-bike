@@ -606,6 +606,12 @@ test("真实锁等待超时触发批次失败追踪、操作编号核实与重�
   await expect(failedBatch).toBeVisible();
   await expect(failedBatch).toContainText("等待重试");
   await expect(failedBatch).toContainText("重试额度 0/3");
+  await expect(failedBatch).toContainText(/下次重试 \d{4}-\d{2}-\d{2}/);
+  await expect(
+    planDetail
+      .getByText("仅等待重试（RETRY_WAIT）的失败批次可人工重试。")
+      .first(),
+  ).toBeVisible();
   await failedBatch.getByRole("button", { name: "展开批次详情" }).click();
   await expect(failedBatch).toContainText("脱敏失败尝试历史，共 1 次。");
   const failureRow = failedBatch.locator("table.inner-table tbody tr").first();
@@ -619,23 +625,44 @@ test("真实锁等待超时触发批次失败追踪、操作编号核实与重�
   ).trim();
   expect(failedBatchRequestId).toBe(`batch-${targetBatch!.batchId}-a0`);
 
-  // 暂停状态下发起人工重试被后端明确拒绝，同时核对载货量与全校 720 守恒。
+  // 暂停状态下发起人工重试被后端明确拒绝，同时核对故障车辆实际载货（装车未提交故为 0）与全校 720 守恒。
   await failedBatch.getByRole("button", { name: "人工重试" }).click();
   await expect(failedBatch).toContainText(/仅运行中允许人工重试|状态冲突/);
-  const inventoryDuringFailure = await page.evaluate(async () => {
-    const res = await fetch("/api/v1/inventory", {
-      credentials: "same-origin",
-      cache: "no-store",
-    });
-    const body = (await res.json()) as {
+  const snapshotDuringFailure = await page.evaluate(async (truckId: string) => {
+    const [invRes, truckRes] = await Promise.all([
+      fetch("/api/v1/inventory", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }),
+      fetch("/api/v1/trucks", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }),
+    ]);
+    const invBody = (await invRes.json()) as {
       data: { total: number; atStation: number; inTransit: number };
     };
-    return body.data;
-  });
-  expect(inventoryDuringFailure.total).toBe(720);
+    const truckBody = (await truckRes.json()) as {
+      data: { items: Array<{ id: string; code: string; cargo: number }> };
+    };
+    const truck = truckBody.data.items.find((item) => item.id === truckId);
+    return {
+      inventory: invBody.data,
+      truckCargo: truck?.cargo ?? -1,
+      truckCode: truck?.code ?? "",
+    };
+  }, targetBatch!.truckId);
+  expect(snapshotDuringFailure.inventory.total).toBe(720);
   expect(
-    inventoryDuringFailure.atStation + inventoryDuringFailure.inTransit,
+    snapshotDuringFailure.inventory.atStation +
+      snapshotDuringFailure.inventory.inTransit,
   ).toBe(720);
+  expect(snapshotDuringFailure.truckCargo).toBe(0);
+  await expect(
+    page.locator(
+      `g.truck[data-truck-code="${snapshotDuringFailure.truckCode}"]`,
+    ),
+  ).toContainText("0");
 
   // 通过审计表找到真实失败批次的操作编号，在“操作结果核实”中追查到失败记录（NF-03）。
   await page.locator('input[name="auditPlanId"]').fill(targetBatch!.planId);
