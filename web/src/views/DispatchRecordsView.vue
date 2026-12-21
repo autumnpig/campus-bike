@@ -1360,7 +1360,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="dispatch-records">
     <section class="panel filters" aria-label="调度记录筛选">
-      <h2>调度记录筛选</h2>
+      <h2>筛选条件</h2>
       <form
         class="filter-form"
         aria-label="调度记录筛选"
