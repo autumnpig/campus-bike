@@ -264,10 +264,13 @@ public class DispatchSchedulingService {
             body,
             () -> {
               var run = runs.findActiveForUpdate();
-              if (run == null
-                  || run.id() != runId
-                  || run.modeEpoch() != modeEpoch
-                  || !"RUNNING".equals(run.clock())) {
+              if (run == null || run.id() != runId || run.modeEpoch() != modeEpoch) {
+                throw new ApiException(ErrorCode.STATE_CONFLICT);
+              }
+              if ("FAULTED".equals(run.clock())) {
+                throw new ApiException(ErrorCode.INVARIANT_VIOLATION);
+              }
+              if (!"RUNNING".equals(run.clock())) {
                 throw new ApiException(ErrorCode.STATE_CONFLICT);
               }
               audit(
@@ -399,20 +402,21 @@ public class DispatchSchedulingService {
                 MAX_CYCLE_BIKES,
                 TRAVEL));
     var prepared = plan.claimableTrips().stream().map(trip -> prepare(snapshot, trip)).toList();
+    var unmetReasons = new LinkedHashMap<Long, Integer>();
+    for (var outcome : plan.taskOutcomes()) {
+      if (outcome.reason() != null) {
+        unmetReasons.put(Long.parseLong(outcome.taskId()), outcome.reason().code());
+      }
+    }
     int code =
-        plan.taskOutcomes().stream()
-            .map(DispatchPlan.TaskOutcome::reason)
-            .filter(Objects::nonNull)
-            .mapToInt(reason -> reason.code())
-            .findFirst()
-            .orElse(ErrorCode.INSUFFICIENT_CAPACITY.code());
+        unmetReasons.values().stream().findFirst().orElse(ErrorCode.INSUFFICIENT_CAPACITY.code());
     if (prepared.isEmpty()
         && planningTasks.isEmpty()
         && snapshot.waiting().stream()
             .anyMatch(task -> task.deadline() != null && !task.deadline().isAfter(cycle.simAt()))) {
       code = ErrorCode.INSUFFICIENT_TIME.code();
     }
-    return new Proposal(prepared, eligible, code);
+    return new Proposal(prepared, eligible, Map.copyOf(unmetReasons), code);
   }
 
   private Result claim(Cycle cycle, Snapshot snapshot, Proposal proposal) {
@@ -446,9 +450,12 @@ public class DispatchSchedulingService {
           "MANUAL".equals(run.mode()) && pending.isEmpty() && proposal.tasks().isEmpty()
               ? ErrorCode.STATE_CONFLICT.code()
               : proposal.resultCode();
+      recordUnmetReasons(proposal.unmetReasons(), proposal.tasks(), Map.of());
       var empty = new Result(null, 0, code);
-      finishRequests(cycle, pending, Map.of(), empty);
-      auditCycle(cycle, run.id(), "PATROL", empty);
+      finishRequests(cycle, pending, Map.of(), proposal.unmetReasons(), empty);
+      if (!snapshot.waiting().isEmpty() || !pending.isEmpty()) {
+        auditCycle(cycle, run.id(), "PATROL", empty);
+      }
       return empty;
     }
 
@@ -513,8 +520,9 @@ public class DispatchSchedulingService {
         != STANDARD_TOTAL_INITIAL_BIKES) {
       inventory.verifyConservation(run.id());
     }
+    recordUnmetReasons(proposal.unmetReasons(), proposal.tasks(), claimedTasks);
     var result = new Result(planId, claimed, 0);
-    finishRequests(cycle, pending, claimedTasks, result);
+    finishRequests(cycle, pending, claimedTasks, proposal.unmetReasons(), result);
     auditCycle(cycle, run.id(), source, result);
     return result;
   }
@@ -665,6 +673,16 @@ public class DispatchSchedulingService {
         changed(
             tasks.updateClaimedPending(
                 task.id(), task.claimedPending() + drop.quantity(), task.version() + 1));
+        long nextVersion = task.version() + 2;
+        if (task.resultCode() != 0) {
+          changed(
+              jdbc.update(
+                  "UPDATE dispatch_task SET result_code = 0, version = version + 1"
+                      + " WHERE id = ? AND version = ?",
+                  task.id(),
+                  nextVersion));
+          nextVersion++;
+        }
         if (isManual(trip) && !hasManualAuthorization(task, cycle.modeEpoch())) {
           changed(
               jdbc.update(
@@ -676,7 +694,7 @@ public class DispatchSchedulingService {
               """,
                   cycle.modeEpoch(),
                   task.id(),
-                  task.version() + 2));
+                  nextVersion));
         }
         claimedTasks.put(task.id(), task);
       }
@@ -767,14 +785,26 @@ public class DispatchSchedulingService {
     trip.deadheadPath().edgeLengthsM().forEach(edges::add);
     trip.loadedPath().edgeLengthsM().forEach(edges::add);
     var stopNodes = route.putArray("stops");
+    int pickupNodeIndex = trip.deadheadPath().nodeIds().size() - 1;
+    var loadedNodes = trip.loadedPath().nodeIds();
+    int searchFrom = 0;
     for (var stop : stops) {
       var station = stop.station().station();
+      int stopNodeIndex = pickupNodeIndex;
+      for (int i = searchFrom; i < loadedNodes.size(); i++) {
+        if (loadedNodes.get(i).equals(station.nodeCode())) {
+          stopNodeIndex = pickupNodeIndex + i;
+          searchFrom = i;
+          break;
+        }
+      }
       stopNodes
           .addObject()
           .put("stopNo", stop.number())
           .put("stationId", station.id())
           .put("stationName", station.name())
           .put("nodeId", station.nodeCode())
+          .put("nodeIndex", stopNodeIndex)
           .put("quantity", stop.quantity())
           .put("arriveAt", stop.arriveAt().toString())
           .put("unloadFinishAt", stop.finishAt().toString());
@@ -827,25 +857,67 @@ public class DispatchSchedulingService {
         MANUAL_RESULT);
   }
 
+  private void recordUnmetReasons(
+      Map<Long, Integer> unmetReasons,
+      Map<Long, DispatchTaskEntity> eligibleTasks,
+      Map<Long, DispatchTaskEntity> claimedTasks) {
+    if (unmetReasons.isEmpty()) {
+      return;
+    }
+    var ids = new TreeSet<Long>();
+    for (var entry : unmetReasons.entrySet()) {
+      long taskId = entry.getKey();
+      if (!claimedTasks.containsKey(taskId)) {
+        var before = eligibleTasks.get(taskId);
+        if (before != null && before.resultCode() != entry.getValue()) {
+          ids.add(taskId);
+        }
+      }
+    }
+    for (long taskId : ids) {
+      int reasonCode = unmetReasons.get(taskId);
+      var current = tasks.findByIdForUpdate(taskId);
+      if (current != null
+          && "WAITING".equals(current.state())
+          && current.resultCode() != reasonCode) {
+        jdbc.update(
+            "UPDATE dispatch_task SET result_code = ?, version = version + 1"
+                + " WHERE id = ? AND version = ?",
+            reasonCode,
+            taskId,
+            current.version());
+      }
+    }
+  }
+
   private void finishRequests(
       Cycle cycle,
       List<ManualRequest> pending,
       Map<Long, DispatchTaskEntity> claimed,
+      Map<Long, Integer> unmetReasons,
       Result result) {
     for (var request : pending) {
       boolean matched =
           request.modeEpoch() == cycle.modeEpoch()
               && claimed.values().stream().anyMatch(request::matches);
+      Integer specificReason =
+          request.taskIds().stream()
+              .map(unmetReasons::get)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
       int code =
           matched
               ? 0
               : request.modeEpoch() != cycle.modeEpoch()
                   ? ErrorCode.STATE_CONFLICT.code()
-                  : result.claimed() == MAX_CYCLE_BIKES
-                      ? ErrorCode.QUOTA_EXHAUSTED.code()
-                      : result.resultCode() == 0
-                          ? ErrorCode.INSUFFICIENT_CAPACITY.code()
-                          : result.resultCode();
+                  : specificReason != null
+                      ? specificReason
+                      : result.claimed() == MAX_CYCLE_BIKES
+                          ? ErrorCode.QUOTA_EXHAUSTED.code()
+                          : result.resultCode() == 0
+                              ? ErrorCode.INSUFFICIENT_CAPACITY.code()
+                              : result.resultCode();
       audit(
           cycle.runId(),
           cycle.simAt(),
@@ -1099,7 +1171,10 @@ public class DispatchSchedulingService {
   }
 
   private record Proposal(
-      List<PreparedTrip> trips, Map<Long, DispatchTaskEntity> tasks, int resultCode) {}
+      List<PreparedTrip> trips,
+      Map<Long, DispatchTaskEntity> tasks,
+      Map<Long, Integer> unmetReasons,
+      int resultCode) {}
 
   private record PreparedTrip(
       DispatchPlan.Trip trip,

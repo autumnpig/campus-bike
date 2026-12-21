@@ -363,6 +363,9 @@ class DispatchClaimConcurrencyIT {
     }
     assertThat(path.size()).isEqualTo(lengths.size() + 1);
     assertThat(total).isEqualTo(trip.distanceM());
+    var stopNode = route.required("stops").get(0);
+    assertThat(path.get(stopNode.required("nodeIndex").asInt()).asText())
+        .isEqualTo(stopNode.required("nodeId").asText());
     var execution = batches.findByTripId(trip.id());
     assertThat(execution).hasSize(2);
     assertThat(execution.getFirst().stopNo()).isZero();
@@ -386,10 +389,12 @@ class DispatchClaimConcurrencyIT {
     assertThat(planCount()).isEqualTo(1);
     assertThat(tasks.findById(remainder).state()).isEqualTo("WAITING");
     assertThat(tasks.findById(remainder).claimedPending()).isZero();
+    assertThat(tasks.findById(remainder).resultCode()).isEqualTo(3005);
     assertThat(trips.findActiveByRunId(runId)).hasSize(6).allMatch(trip -> trip.quantity() <= 20);
     assertConservation();
     advance(START.plusMinutes(1));
     assertThat(schedule(START.plusMinutes(1)).claimed()).isEqualTo(1);
+    assertThat(tasks.findById(remainder).resultCode()).isZero();
     assertConservation();
   }
 
