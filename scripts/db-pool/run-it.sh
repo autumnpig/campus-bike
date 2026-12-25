@@ -71,6 +71,7 @@ mvn_args+=(
   -pl app -am test-compile failsafe:integration-test failsafe:verify
   "-Dit.test=${it_filter}"
   -DfailIfNoTests=false
+  -Dfailsafe.failIfNoSpecifiedTests=false
 )
 
 if [[ "$dry_run" == "1" ]]; then
