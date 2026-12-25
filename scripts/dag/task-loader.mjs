@@ -90,9 +90,39 @@ function getExtensionHint(glob) {
   return ext;
 }
 
+function segmentsCanMatch(segA, segB) {
+  if (segA === segB) return true;
+  if (segA === "**" || segB === "**") return true;
+  // Conservative wildcard segment intersection using memoized DP over characters
+  const m = segA.length;
+  const n = segB.length;
+  const memo = new Uint8Array((m + 1) * (n + 1));
+  const seen = new Uint8Array((m + 1) * (n + 1));
+  function match(i, j) {
+    if (i === m && j === n) return true;
+    const key = i * (n + 1) + j;
+    if (seen[key]) return memo[key] === 1;
+    seen[key] = 1;
+    let ok = false;
+    if (i < m && segA[i] === "*") {
+      ok = match(i + 1, j) || (j < n && match(i, j + 1));
+    } else if (j < n && segB[j] === "*") {
+      ok = match(i, j + 1) || (i < m && match(i + 1, j));
+    } else if (i < m && j < n && (segA[i] === "?" || segB[j] === "?" || segA[i] === segB[j])) {
+      ok = match(i + 1, j + 1);
+    }
+    memo[key] = ok ? 1 : 0;
+    return ok;
+  }
+  return match(0, 0);
+}
+
 /**
  * Conservative static overlap check between two glob patterns.
  * Returns true if there exists a plausible path matching both globs.
+ * Zero false negatives for segment/wildcard patterns such as:
+ *   scripts/<star>/engine.mjs vs scripts/dag/<star>.mjs
+ *   a/<globstar>/c.js vs a/b/c.js
  */
 export function globsOverlap(globA, globB) {
   const a = normalizeRelPath(globA);
@@ -104,44 +134,39 @@ export function globsOverlap(globA, globB) {
   const infoA = splitStaticPrefix(a);
   const infoB = splitStaticPrefix(b);
 
-  if (infoA.isExact && infoB.isExact) {
-    return infoA.raw === infoB.raw;
-  }
-  if (infoA.isExact) {
-    return matchGlob(infoA.raw, b);
-  }
-  if (infoB.isExact) {
-    return matchGlob(infoB.raw, a);
-  }
+  if (infoA.isExact && infoB.isExact) return infoA.raw === infoB.raw;
+  if (infoA.isExact) return matchGlob(infoA.raw, b);
+  if (infoB.isExact) return matchGlob(infoB.raw, a);
 
-  // If both have concrete extensions that differ, they cannot match the same file.
   const extA = getExtensionHint(a);
   const extB = getExtensionHint(b);
-  if (extA && extB && extA !== extB) {
-    return false;
+  if (extA && extB && extA !== extB) return false;
+
+  const segsA = a.split("/");
+  const segsB = b.split("/");
+  const m = segsA.length;
+  const n = segsB.length;
+  const memo = new Uint8Array((m + 1) * (n + 1));
+  const seen = new Uint8Array((m + 1) * (n + 1));
+
+  function dp(i, j) {
+    if (i === m && j === n) return true;
+    const key = i * (n + 1) + j;
+    if (seen[key]) return memo[key] === 1;
+    seen[key] = 1;
+    let ok = false;
+    if (i < m && segsA[i] === "**") {
+      ok = dp(i + 1, j) || (j < n && dp(i, j + 1));
+    } else if (j < n && segsB[j] === "**") {
+      ok = dp(i, j + 1) || (i < m && dp(i + 1, j));
+    } else if (i < m && j < n && segmentsCanMatch(segsA[i], segsB[j])) {
+      ok = dp(i + 1, j + 1);
+    }
+    memo[key] = ok ? 1 : 0;
+    return ok;
   }
 
-  // Check static directory prefix overlap.
-  const pA = infoA.prefix;
-  const pB = infoB.prefix;
-  if (!pA || !pB) {
-    // At least one starts with a wildcard at root (e.g. **/*.md vs scripts/foo.md)
-    const sampleA = pA ? `${pA}/__probe__.${extA || "x"}` : null;
-    const sampleB = pB ? `${pB}/__probe__.${extB || "x"}` : null;
-    if (sampleA && !pB) {
-      return b.includes("**") || !pA.includes("/");
-    }
-    if (sampleB && !pA) {
-      return a.includes("**") || !pB.includes("/");
-    }
-    return true;
-  }
-
-  if (pA === pB) return true;
-  if (pA.startsWith(`${pB}/`) && b.includes("**")) return true;
-  if (pB.startsWith(`${pA}/`) && a.includes("**")) return true;
-
-  return false;
+  return dp(0, 0);
 }
 
 export function findPathConflicts(pathsA, pathsB) {

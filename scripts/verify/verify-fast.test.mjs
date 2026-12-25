@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +13,7 @@ import {
   checkOpenApiCoverage,
   checkSecrets,
   checkSqlInjection,
+  getChangedFiles,
   runVerifyFast,
 } from "./verify-fast.mjs";
 
@@ -258,4 +260,63 @@ test("runVerifyFast includes default-on arch-check and returns timing metrics", 
   assert.equal(report.results.length, 3);
   assert.equal(report.results[2].name, "arch-check");
   assert.equal(typeof report.totalMs, "number");
+});
+
+test("regression: getChangedFiles reports both rename paths and throws on bad baseRef", () => {
+  withTempFixture(
+    "git-rename",
+    (dir) => {
+      spawnSync("git", ["init"], { cwd: dir });
+      spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+      spawnSync("git", ["config", "user.name", "Test"], { cwd: dir });
+      fs.writeFileSync(path.join(dir, "old.txt"), "hello world\n", "utf8");
+      spawnSync("git", ["add", "old.txt"], { cwd: dir });
+      spawnSync("git", ["commit", "-m", "init"], { cwd: dir });
+      spawnSync("git", ["mv", "old.txt", "new.txt"], { cwd: dir });
+      spawnSync("git", ["commit", "-m", "rename"], { cwd: dir });
+    },
+    (dir) => {
+      const files = getChangedFiles(dir, "HEAD~1");
+      assert.deepEqual(files.sort(), ["new.txt", "old.txt"]);
+      assert.throws(() => getChangedFiles(dir, "nonexistent_ref_xyz"), /git diff/);
+    },
+  );
+});
+
+test("regression: checkSqlInjection catches multi-line text blocks and checkArchSlot flags java.net", () => {
+  withTempFixture(
+    "sql-multiline-arch",
+    (dir) => {
+      fs.writeFileSync(
+        path.join(dir, "MultiSql.java"),
+        [
+          "class MultiSql {",
+          '  String q = """',
+          "    SELECT * FROM station",
+          "    WHERE code = '${code}'",
+          '  """;',
+          "}",
+        ].join("\n"),
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(dir, "NetPlanner.java"),
+        [
+          "package cn.campusbike.planner.schedule;",
+          "import java.net.http.HttpClient;",
+          "public class NetPlanner {}",
+        ].join("\n"),
+        "utf8",
+      );
+    },
+    (dir) => {
+      const sql = checkSqlInjection(dir, { files: ["MultiSql.java"] });
+      assert.equal(sql.ok, false);
+      assert.equal(sql.issues.length, 1);
+
+      const arch = checkArchSlot(dir, { controllerFiles: [], plannerFiles: ["NetPlanner.java"] });
+      assert.equal(arch.ok, false);
+      assert.ok(arch.issues.some((i) => i.message.includes("java.net")));
+    },
+  );
 });

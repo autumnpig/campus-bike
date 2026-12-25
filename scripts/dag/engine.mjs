@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { analyzeDag, findPathConflicts } from "./task-loader.mjs";
@@ -295,6 +296,12 @@ export class DagEngine {
     }
 
     if (event === "DISPATCH") {
+      if (this.activeLocks.size >= this.maxConcurrency) {
+        this._emit("LOCK_DEFERRED", { taskId, reason: "max_concurrency_reached", maxConcurrency: this.maxConcurrency });
+        throw new Error(
+          `并发上限已满: 当前活动任务 ${this.activeLocks.size} >= maxConcurrency (${this.maxConcurrency})，拒绝派发 "${taskId}"`,
+        );
+      }
       const conflicts = this.hasLockConflict(taskId);
       if (conflicts.length > 0) {
         this._emit("LOCK_DEFERRED", { taskId, conflicts });
@@ -326,6 +333,7 @@ export class DagEngine {
         reason: meta.reason || event.toLowerCase(),
         detail: meta.detail || "",
       });
+      this.recomputeReady();
     } else if (next === STATES.DONE) {
       this.gateFailures.set(taskId, 0);
       this._emit("COMPLETED", { taskId });
@@ -389,12 +397,23 @@ export class DagEngine {
   }
 }
 
+export function resolveBaseSha(repoRoot, requestedRef = "HEAD") {
+  const res = spawnSync("git", ["rev-parse", requestedRef], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  if (res.status === 0 && res.stdout.trim()) {
+    return res.stdout.trim();
+  }
+  return requestedRef;
+}
+
 /**
  * Build deterministic worktree lifecycle steps for a task.
  */
 export function buildWorktreePlan(task, options = {}) {
   const repoRoot = path.resolve(options.repoRoot || process.cwd());
-  const baseRef = options.baseRef || "HEAD";
+  const baseRef = options.baseSha || options.baseRef || "HEAD";
   const branchName = options.branchName || `feature/task-${task.id.toLowerCase()}`;
   const worktreeDir =
     options.worktreeDir || path.join(repoRoot, ".work", "worktrees", task.id.toLowerCase());
@@ -405,6 +424,7 @@ export function buildWorktreePlan(task, options = {}) {
   return {
     taskId: task.id,
     repoRoot,
+    baseRef,
     branchName,
     worktreeDir,
     steps: [
@@ -444,41 +464,106 @@ export function buildWorktreePlan(task, options = {}) {
 
 /**
  * Execute worktree lifecycle plan. Defaults to dryRun=true for safety.
+ * Captures immutable baseSha before worktree creation and ONLY cleans up
+ * the worktree if this invocation actually created it (createdWorktree === true).
  */
 export function runWorktreeLifecycle(task, options = {}) {
   const dryRun = options.dryRun !== false;
-  const plan = buildWorktreePlan(task, options);
+  const repoRoot = path.resolve(options.repoRoot || process.cwd());
+  const baseSha = dryRun
+    ? options.baseSha || options.baseRef || "HEAD"
+    : options.baseSha || resolveBaseSha(repoRoot, options.baseRef || "HEAD");
+  const plan = buildWorktreePlan(task, { ...options, repoRoot, baseSha });
   const results = [];
+  let createdWorktree = false;
+
+  const execStep =
+    options.execStep ||
+    ((step) => {
+      const res = spawnSync(step.cmd, {
+        cwd: step.cwd,
+        shell: true,
+        encoding: "utf8",
+      });
+      return {
+        exitCode: res.status ?? 1,
+        stdout: res.stdout || "",
+        stderr: res.stderr || "",
+      };
+    });
 
   for (const step of plan.steps) {
     if (dryRun) {
       results.push({ name: step.name, cmd: step.cmd, status: "dry-run", exitCode: 0, durationMs: 0 });
       continue;
     }
+
+    // Refuse to overwrite or delete a pre-existing directory before worktree_add
+    if (step.name === "worktree_add" && !options.execStep && fs.existsSync(plan.worktreeDir)) {
+      results.push({
+        name: step.name,
+        cmd: step.cmd,
+        status: "failed",
+        exitCode: 1,
+        durationMs: 0,
+        stdout: "",
+        stderr: `Worktree 目录已存在，拒绝覆盖或删除: ${plan.worktreeDir}`,
+      });
+      return {
+        ok: false,
+        dryRun,
+        createdWorktree: false,
+        plan,
+        failedStep: step.name,
+        results,
+      };
+    }
+
+    if (step.name === "worktree_cleanup" && !createdWorktree) {
+      results.push({
+        name: step.name,
+        cmd: step.cmd,
+        status: "skipped",
+        exitCode: 0,
+        durationMs: 0,
+      });
+      continue;
+    }
+
     const t0 = performance.now();
-    const res = spawnSync(step.cmd, {
-      cwd: step.cwd,
-      shell: true,
-      encoding: "utf8",
-    });
+    const res = execStep(step);
     const durationMs = Number((performance.now() - t0).toFixed(2));
+    const exitCode = res.exitCode ?? 1;
     results.push({
       name: step.name,
       cmd: step.cmd,
-      status: res.status === 0 ? "passed" : "failed",
-      exitCode: res.status ?? 1,
+      status: exitCode === 0 ? "passed" : "failed",
+      exitCode,
       durationMs,
       stdout: (res.stdout || "").slice(0, 2000),
       stderr: (res.stderr || "").slice(0, 2000),
     });
-    if (res.status !== 0 && step.name !== "worktree_cleanup") {
-      // Ensure cleanup runs on failure
-      const cleanup = plan.steps.find((s) => s.name === "worktree_cleanup");
-      if (cleanup) {
-        spawnSync(cleanup.cmd, { cwd: cleanup.cwd, shell: true, encoding: "utf8" });
+
+    if (step.name === "worktree_add" && exitCode === 0) {
+      createdWorktree = true;
+    }
+
+    if (exitCode !== 0 && step.name !== "worktree_cleanup") {
+      if (createdWorktree) {
+        const cleanup = plan.steps.find((s) => s.name === "worktree_cleanup");
+        if (cleanup) {
+          execStep(cleanup);
+        }
       }
-      return { ok: false, dryRun, plan, failedStep: step.name, results };
+      return {
+        ok: false,
+        dryRun,
+        createdWorktree,
+        plan,
+        failedStep: step.name,
+        results,
+      };
     }
   }
-  return { ok: true, dryRun, plan, results };
+  return { ok: true, dryRun, createdWorktree, plan, results };
 }

@@ -26,6 +26,7 @@ jobs:
       has_backend: ${{ steps.classify.outputs.has_backend }}
       has_scripts: ${{ steps.classify.outputs.has_scripts }}
       full_verify: ${{ steps.classify.outputs.full_verify }}
+      base_sha: ${{ steps.classify.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,12 +41,16 @@ jobs:
             echo "has_backend=true" >> "$GITHUB_OUTPUT"
             echo "has_scripts=true" >> "$GITHUB_OUTPUT"
             echo "full_verify=true" >> "$GITHUB_OUTPUT"
+            echo "base_sha=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
-          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" || true)
+          if [ -z "$BASE_SHA" ]; then
+            echo "Missing pull_request.base.sha" >&2
+            exit 1
+          fi
+          CHANGED=$(git diff --name-only "$BASE_SHA" HEAD)
 
           has_web=false
           has_backend=false
@@ -97,6 +102,7 @@ jobs:
           echo "has_backend=$has_backend" >> "$GITHUB_OUTPUT"
           echo "has_scripts=$has_scripts" >> "$GITHUB_OUTPUT"
           echo "full_verify=$full_verify" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
 
   l1-fast-gate:
     name: L1 Fast Gate
@@ -106,6 +112,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -123,14 +130,31 @@ jobs:
           printf 'TMPDIR=%s/.work/tmp\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           printf 'JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=%s/.work/tmp\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
       - name: Run verify-fast deterministic gate
-        run: node scripts/verify/verify-fast.mjs --all-md
+        run: |
+          BASE_SHA="${{ needs.changes.outputs.base_sha }}"
+          if [ -n "$BASE_SHA" ]; then
+            node scripts/verify/verify-fast.mjs --all-md --base "$BASE_SHA"
+          else
+            node scripts/verify/verify-fast.mjs --all-md
+          fi
       - name: Run pure-Node script unit tests
         run: node --test scripts/dag/*.test.mjs scripts/context-pack/*.test.mjs scripts/verify/*.test.mjs
       - name: Verify OpenAPI codegen consistency and tests
         if: ${{ needs.changes.outputs.docs_only == 'false' }}
         run: |
-          if [ ! -d "$HOME/.m2/repository/org/yaml/snakeyaml" ]; then
-            (cd backend && ./mvnw -B -pl app test-compile -DskipTests -q)
+          need_warmup=false
+          for dep in \
+            "com/fasterxml/jackson/dataformat/jackson-dataformat-yaml" \
+            "com/fasterxml/jackson/core/jackson-databind" \
+            "com/fasterxml/jackson/core/jackson-core" \
+            "com/fasterxml/jackson/core/jackson-annotations" \
+            "org/yaml/snakeyaml"; do
+            if [ ! -d "$HOME/.m2/repository/$dep" ]; then
+              need_warmup=true
+            fi
+          done
+          if [ "$need_warmup" = "true" ]; then
+            (cd backend && ./mvnw -B -pl app -am test-compile -DskipTests -q)
           fi
           node --test scripts/codegen/*.test.mjs
           node scripts/codegen/gen-api.mjs --check
@@ -157,6 +181,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:

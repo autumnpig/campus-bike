@@ -64,11 +64,11 @@ export function indexOpenApi(yamlText) {
     }
 
     if (topSection === "paths") {
-      if (indent === 2 && trimmed.startsWith("/")) {
+      if (indent === 2 && /^(?:"\/|'\/|\/)/.test(trimmed)) {
         flushPath(i);
-        const colonIdx = trimmed.indexOf(":");
-        if (colonIdx !== -1) {
-          curPathKey = trimmed.slice(0, colonIdx).trim();
+        const keyMatch = trimmed.match(/^["']?(\/[^"':]*)["']?\s*:/);
+        if (keyMatch) {
+          curPathKey = keyMatch[1].trim();
           curPathStart = i;
         }
       }
@@ -114,7 +114,9 @@ export function sliceOpenApi(yamlText, requestedPaths = []) {
   const index = indexOpenApi(yamlText);
   if (!requestedPaths || requestedPaths.length === 0) {
     return {
+      requestedPaths: [],
       matchedPaths: [],
+      missingPaths: [],
       yaml: "",
       componentKeys: [],
       missingRefs: [],
@@ -124,12 +126,23 @@ export function sliceOpenApi(yamlText, requestedPaths = []) {
   }
 
   const matched = [];
-  for (const [apiPath, block] of index.paths.entries()) {
-    const hit = requestedPaths.some((req) => {
-      if (req.endsWith("*")) return apiPath.startsWith(req.slice(0, -1));
-      return apiPath === req || apiPath.startsWith(`${req}/`);
-    });
-    if (hit) matched.push({ apiPath, block });
+  const matchedPathSet = new Set();
+  const missingPaths = [];
+  for (const req of requestedPaths) {
+    let reqHit = false;
+    for (const [apiPath, block] of index.paths.entries()) {
+      const hit = req.endsWith("*")
+        ? apiPath.startsWith(req.slice(0, -1))
+        : apiPath === req || apiPath.startsWith(`${req}/`);
+      if (hit) {
+        reqHit = true;
+        if (!matchedPathSet.has(apiPath)) {
+          matchedPathSet.add(apiPath);
+          matched.push({ apiPath, block });
+        }
+      }
+    }
+    if (!reqHit) missingPaths.push(req);
   }
 
   const visited = new Set();
@@ -181,7 +194,9 @@ export function sliceOpenApi(yamlText, requestedPaths = []) {
   }
 
   return {
+    requestedPaths,
     matchedPaths: matched.map((m) => m.apiPath),
+    missingPaths,
     componentKeys: resolvedKeys,
     missingRefs,
     yaml: parts.join("\n"),
@@ -198,10 +213,11 @@ export function sliceDatabaseMd(dbText, tableNames = []) {
   const baselineLines = lines.length;
   const baselineBytes = Buffer.byteLength(dbText, "utf8");
   if (!tableNames || tableNames.length === 0) {
-    return { matchedTables: [], markdown: "", baselineLines, baselineBytes };
+    return { requestedTables: [], matchedTables: [], missingTables: [], markdown: "", baselineLines, baselineBytes };
   }
 
   const wanted = new Set(tableNames.map((t) => t.trim()));
+  const foundNames = new Set();
   const sections = [];
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -209,6 +225,7 @@ export function sliceDatabaseMd(dbText, tableNames = []) {
     if (!m) continue;
     const tableName = m[1];
     if (!wanted.has(tableName)) continue;
+    foundNames.add(tableName);
     let end = i + 1;
     while (end < lines.length && !/^#{2,3}\s+/.test(lines[end])) {
       end += 1;
@@ -217,12 +234,15 @@ export function sliceDatabaseMd(dbText, tableNames = []) {
     sections.push({ tableName, startLine: i + 1, endLine: end, content: lines.slice(i, end).join("\n") });
   }
 
+  const missingTables = tableNames.map((t) => t.trim()).filter((t) => !foundNames.has(t));
   return {
+    requestedTables: tableNames,
     matchedTables: sections.map((s) => ({
       tableName: s.tableName,
       startLine: s.startLine,
       endLine: s.endLine,
     })),
+    missingTables,
     markdown: sections.map((s) => s.content).join("\n\n"),
     baselineLines,
     baselineBytes,
@@ -377,14 +397,18 @@ export function buildContextPack(task, options = {}) {
       notes: slices.notes || "",
     },
     openapi: {
+      requestedPaths: apiSlice.requestedPaths,
       matchedPaths: apiSlice.matchedPaths,
+      missingPaths: apiSlice.missingPaths,
       componentCount: apiSlice.componentKeys.length,
       componentKeys: apiSlice.componentKeys,
       missingRefs: apiSlice.missingRefs,
       yaml: apiSlice.yaml,
     },
     database: {
+      requestedTables: dbSlice.requestedTables,
       matchedTables: dbSlice.matchedTables,
+      missingTables: dbSlice.missingTables,
       markdown: dbSlice.markdown,
     },
     files: fileSnippets,
@@ -433,33 +457,51 @@ export function formatContextPackMarkdown(pack) {
 
   lines.push("## 2. OpenAPI 契约精准切片");
   lines.push("");
-  if (openapi.matchedPaths.length === 0) {
+  if ((openapi.requestedPaths || []).length === 0) {
     lines.push("- 本任务无 OpenAPI 切片配置。");
   } else {
-    lines.push(
-      `- 匹配路径（${openapi.matchedPaths.length}）：${openapi.matchedPaths.map((p) => `\`${p}\``).join(", ")}`,
-    );
-    lines.push(`- 递归可达 \`$ref\` 组件（${openapi.componentCount}）：${openapi.componentKeys.slice(0, 20).map((k) => `\`${k}\``).join(", ")}${openapi.componentKeys.length > 20 ? " ..." : ""}`);
+    if (openapi.matchedPaths.length > 0) {
+      lines.push(
+        `- 匹配路径（${openapi.matchedPaths.length}）：${openapi.matchedPaths.map((p) => `\`${p}\``).join(", ")}`,
+      );
+      lines.push(`- 递归可达 \`$ref\` 组件（${openapi.componentCount}）：${openapi.componentKeys.slice(0, 20).map((k) => `\`${k}\``).join(", ")}${openapi.componentKeys.length > 20 ? " ..." : ""}`);
+    } else {
+      lines.push("- 未命中任何 OpenAPI 路径。");
+    }
+    if ((openapi.missingPaths || []).length > 0) {
+      lines.push(`- 未命中路径警告（missingPaths）：${openapi.missingPaths.map((p) => `\`${p}\``).join(", ")}`);
+    }
     if (openapi.missingRefs.length) {
       lines.push(`- 缺失引用警告：${openapi.missingRefs.join(", ")}`);
     }
-    lines.push("");
-    lines.push("```yaml");
-    lines.push(openapi.yaml);
-    lines.push("```");
+    if (openapi.yaml) {
+      lines.push("");
+      lines.push("```yaml");
+      lines.push(openapi.yaml);
+      lines.push("```");
+    }
   }
   lines.push("");
 
   lines.push("## 3. DATABASE.md 表结构精准切片");
   lines.push("");
-  if (database.matchedTables.length === 0) {
+  if ((database.requestedTables || []).length === 0) {
     lines.push("- 本任务无数据库表切片配置。");
   } else {
-    lines.push(
-      `- 匹配表（${database.matchedTables.length}）：${database.matchedTables.map((t) => `\`${t.tableName}\` (L${t.startLine}-L${t.endLine})`).join(", ")}`,
-    );
-    lines.push("");
-    lines.push(database.markdown);
+    if (database.matchedTables.length > 0) {
+      lines.push(
+        `- 匹配表（${database.matchedTables.length}）：${database.matchedTables.map((t) => `\`${t.tableName}\` (L${t.startLine}-L${t.endLine})`).join(", ")}`,
+      );
+    } else {
+      lines.push("- 未命中任何数据库表。");
+    }
+    if ((database.missingTables || []).length > 0) {
+      lines.push(`- 未命中表警告（missingTables）：${database.missingTables.map((t) => `\`${t}\``).join(", ")}`);
+    }
+    if (database.markdown) {
+      lines.push("");
+      lines.push(database.markdown);
+    }
   }
   lines.push("");
 

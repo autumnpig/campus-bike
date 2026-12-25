@@ -51,21 +51,51 @@ function walkFiles(dirPath, predicate = () => true, out = []) {
 
 export function getChangedFiles(repoRoot, baseRef = null) {
   const files = new Set();
-  const cmds = [
-    ["diff", "--name-only"],
-    ["diff", "--name-only", "--cached"],
-    ["ls-files", "--others", "--exclude-standard"],
+  const diffCmds = [
+    ["diff", "-z", "--name-status"],
+    ["diff", "-z", "--name-status", "--cached"],
   ];
   if (baseRef) {
-    cmds.push(["diff", "--name-only", `${baseRef}...HEAD`]);
+    diffCmds.push(["diff", "-z", "--name-status", `${baseRef}...HEAD`]);
   }
-  for (const args of cmds) {
-    const res = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8" });
-    if (res.status === 0 && res.stdout) {
-      for (const line of res.stdout.split(/\r?\n/)) {
-        const clean = normalizeRelPath(line.trim());
-        if (clean) files.add(clean);
+  for (const args of diffCmds) {
+    const res = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
+    if (res.status !== 0) {
+      throw new Error(
+        `git ${args.join(" ")} 失败 (exit=${res.status}): ${(res.stderr || res.stdout || "").trim()}`,
+      );
+    }
+    if (!res.stdout) continue;
+    const tokens = res.stdout.split("\0").filter(Boolean);
+    for (let i = 0; i < tokens.length; i += 1) {
+      const status = tokens[i];
+      if (/^[RC]\d*/.test(status)) {
+        const oldPath = tokens[i + 1];
+        const newPath = tokens[i + 2];
+        if (oldPath) files.add(normalizeRelPath(oldPath));
+        if (newPath) files.add(normalizeRelPath(newPath));
+        i += 2;
+      } else {
+        const filePath = tokens[i + 1];
+        if (filePath) files.add(normalizeRelPath(filePath));
+        i += 1;
       }
+    }
+  }
+
+  const untracked = spawnSync("git", ["ls-files", "-z", "--others", "--exclude-standard"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  if (untracked.status !== 0) {
+    throw new Error(
+      `git ls-files 失败 (exit=${untracked.status}): ${(untracked.stderr || untracked.stdout || "").trim()}`,
+    );
+  }
+  if (untracked.stdout) {
+    for (const p of untracked.stdout.split("\0").filter(Boolean)) {
+      files.add(normalizeRelPath(p));
     }
   }
   return [...files].sort();
@@ -77,7 +107,12 @@ function getGitDiffText(repoRoot, baseRef = null) {
   if (baseRef) cmds.push(["diff", `${baseRef}...HEAD`]);
   for (const args of cmds) {
     const res = spawnSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
-    if (res.status === 0 && res.stdout) chunks.push(res.stdout);
+    if (res.status !== 0) {
+      throw new Error(
+        `git ${args.join(" ")} 失败 (exit=${res.status}): ${(res.stderr || res.stdout || "").trim()}`,
+      );
+    }
+    if (res.stdout) chunks.push(res.stdout);
   }
   return chunks.join("\n");
 }
@@ -147,28 +182,56 @@ export function checkSqlInjection(repoRoot, options = {}) {
     const rel = normalizeRelPath(path.relative(repoRoot, abs));
     const text = fs.readFileSync(abs, "utf8");
     const lines = text.split(/\r?\n/);
+    let inTextBlock = false;
+    let textBlockHasSql = false;
+    let inXmlSql = false;
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       const trimmed = line.trim();
-      // Skip comments
-      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("<!--")) continue;
-      if (!/\$\{[^}]+\}/.test(line)) continue;
-      // Exclude Spring @Value("${...}") and XML property placeholders like ${maven...} outside SQL context
-      if (/@Value\s*\(\s*["']\$\{/.test(line)) continue;
-      if (abs.endsWith(".java")) {
-        // Only flag Java SQL/MyBatis annotations or persistence packages
-        const inPersistence =
-          rel.includes("/persistence/") ||
-          /@(Select|Insert|Update|Delete|SelectProvider|UpdateProvider)/.test(line) ||
-          /\b(SELECT|INSERT|UPDATE|DELETE|WHERE|ORDER BY|GROUP BY)\b/i.test(line);
-        if (!inPersistence) continue;
+      if (abs.endsWith(".xml")) {
+        if (/<(?:select|insert|update|delete|sql)\b/i.test(line)) inXmlSql = true;
       }
-      issues.push({
-        severity: "error",
-        file: rel,
-        line: i + 1,
-        message: `检测到潜在 MyBatis/SQL 字符串插值 \${...}: ${trimmed.slice(0, 120)}`,
-      });
+      if (abs.endsWith(".java")) {
+        const tripleCount = (line.match(/"""/g) || []).length;
+        if (tripleCount % 2 === 1) {
+          inTextBlock = !inTextBlock;
+          textBlockHasSql = inTextBlock && /\b(SELECT|INSERT|UPDATE|DELETE|WHERE|ORDER BY|GROUP BY)\b/i.test(line);
+        } else if (inTextBlock && /\b(SELECT|INSERT|UPDATE|DELETE|WHERE|ORDER BY|GROUP BY)\b/i.test(line)) {
+          textBlockHasSql = true;
+        }
+      }
+      // Skip comments
+      if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("<!--")) {
+        if (abs.endsWith(".xml") && /<\/(?:select|insert|update|delete|sql)>/i.test(line)) inXmlSql = false;
+        continue;
+      }
+      if (/\$\{[^}]+\}/.test(line) && !/@Value\s*\(\s*["']\$\{/.test(line)) {
+        if (abs.endsWith(".java")) {
+          const inPersistence =
+            rel.includes("/persistence/") ||
+            /@(Select|Insert|Update|Delete|SelectProvider|UpdateProvider)/.test(line) ||
+            textBlockHasSql ||
+            /\b(SELECT|INSERT|UPDATE|DELETE|WHERE|ORDER BY|GROUP BY)\b/i.test(line);
+          if (inPersistence) {
+            issues.push({
+              severity: "error",
+              file: rel,
+              line: i + 1,
+              message: `检测到潜在 MyBatis/SQL 字符串插值 \${...}: ${trimmed.slice(0, 120)}`,
+            });
+          }
+        } else if (inXmlSql || /\b(SELECT|INSERT|UPDATE|DELETE|WHERE|ORDER BY|GROUP BY)\b/i.test(line) || !abs.endsWith(".xml")) {
+          issues.push({
+            severity: "error",
+            file: rel,
+            line: i + 1,
+            message: `检测到潜在 MyBatis/SQL 字符串插值 \${...}: ${trimmed.slice(0, 120)}`,
+          });
+        }
+      }
+      if (abs.endsWith(".xml") && /<\/(?:select|insert|update|delete|sql)>/i.test(line)) {
+        inXmlSql = false;
+      }
     }
   }
   return { ok: issues.length === 0, issues, stats: { scannedFiles: files.length } };
@@ -469,13 +532,35 @@ export function checkSecrets(repoRoot, options = {}) {
   } else {
     const diffText = options.diffText ?? getGitDiffText(repoRoot, options.baseRef);
     if (diffText) {
-      // Only inspect added lines (+) from git diff to avoid false positives on deleted lines
-      const added = diffText
-        .split(/\r?\n/)
-        .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
-        .map((l) => l.slice(1))
-        .join("\n");
-      if (added) textsToScan.push({ label: "<git-diff>", content: added });
+      let currentFile = "<git-diff>";
+      const addedByFile = new Map();
+      for (const line of diffText.split(/\r?\n/)) {
+        if (line.startsWith("+++ b/")) {
+          currentFile = normalizeRelPath(line.slice(6).trim());
+          continue;
+        }
+        if (line.startsWith("+++ /dev/null")) {
+          currentFile = "/dev/null";
+          continue;
+        }
+        if (
+          currentFile === "scripts/verify/verify-fast.mjs" ||
+          currentFile === "scripts/verify/verify-fast.test.mjs" ||
+          currentFile === "/dev/null" ||
+          currentFile.endsWith(".example")
+        ) {
+          continue;
+        }
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          if (!addedByFile.has(currentFile)) addedByFile.set(currentFile, []);
+          addedByFile.get(currentFile).push(line.slice(1));
+        }
+      }
+      for (const [label, linesArr] of addedByFile.entries()) {
+        if (linesArr.length > 0) {
+          textsToScan.push({ label, content: linesArr.join("\n") });
+        }
+      }
     }
     const untracked = (options.changedFiles ?? getChangedFiles(repoRoot, options.baseRef)).filter(
       (f) => !f.endsWith(".example"),
@@ -555,9 +640,12 @@ export function checkArchSlot(repoRoot, options = {}) {
   const issues = [];
   const controllerFiles = options.controllerFiles
     ? options.controllerFiles.map((f) => path.resolve(repoRoot, f))
-    : walkFiles(path.join(repoRoot, "backend", "app", "src", "main", "java"), (f) =>
-        f.endsWith("Controller.java"),
-      );
+    : walkFiles(path.join(repoRoot, "backend", "app", "src", "main", "java"), (f) => {
+        if (!f.endsWith(".java")) return false;
+        if (f.endsWith("Controller.java")) return true;
+        const src = fs.readFileSync(f, "utf8");
+        return /@(RestController|Controller)\b/.test(src);
+      });
 
   for (const abs of controllerFiles) {
     if (!fs.existsSync(abs)) continue;
@@ -602,6 +690,7 @@ export function checkArchSlot(repoRoot, options = {}) {
   const plannerForbidden = [
     { name: "spring", re: /\borg\.springframework\b/ },
     { name: "java.sql", re: /\bjava\.sql\b/ },
+    { name: "java.net", re: /\bjava\.net(?:\.http)?\./ },
     { name: "mybatis", re: /\borg\.apache\.ibatis\b/ },
     { name: "system_clock", re: /\b(?:System\.currentTimeMillis|Instant\.now|LocalDateTime\.now)\s*\(/ },
   ];

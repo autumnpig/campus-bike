@@ -248,6 +248,17 @@ function collectOperations(ir) {
         resSchema = resObj?.content?.["application/json"]?.schema ?? null;
       }
 
+      const effectiveSecurity = Array.isArray(op.security)
+        ? op.security
+        : Array.isArray(ir.security)
+          ? ir.security
+          : [];
+      const securityRequiresCsrf = effectiveSecurity.some(
+        (entry) => entry && typeof entry === "object" && Object.prototype.hasOwnProperty.call(entry, "csrf"),
+      );
+      const isWriteMethod = ["post", "put", "patch", "delete"].includes(method);
+      const requiresCsrf = securityRequiresCsrf || (isWriteMethod && op.security === undefined);
+
       operations.push({
         operationId: op.operationId,
         method: method.toUpperCase(),
@@ -258,6 +269,7 @@ function collectOperations(ir) {
         queryParams: queryParamDefs,
         headerParams: headerParamDefs,
         requestBodyRequired: Boolean(reqBody?.required),
+        requiresCsrf,
         requestSchema: reqSchema,
         responseSchema: resSchema,
       });
@@ -282,6 +294,28 @@ function buildParamsType(params, indent = 4) {
   return `{\n${lines.join("\n")}\n${closePad}}`;
 }
 
+function buildRequestOptionsType(op, pathTs, queryTs, headerTs, reqTs) {
+  const fields = [];
+  const hasReqPath = op.pathParams.some((p) => p.required);
+  const hasReqQuery = op.queryParams.some((p) => p.required);
+  const hasReqHeader = op.headerParams.some((p) => p.required);
+
+  if (pathTs !== "never") {
+    fields.push(`      pathParams${hasReqPath ? "" : "?"}: ${pathTs.replaceAll("\n", "\n  ")};`);
+  }
+  if (queryTs !== "never") {
+    fields.push(`      query${hasReqQuery ? "" : "?"}: ${queryTs.replaceAll("\n", "\n  ")};`);
+  }
+  if (headerTs !== "never") {
+    fields.push(`      headers${hasReqHeader ? "" : "?"}: ${headerTs.replaceAll("\n", "\n  ")};`);
+  }
+  if (reqTs !== "undefined") {
+    fields.push(`      body${op.requestBodyRequired ? "" : "?"}: ${reqTs.replaceAll("\n", "\n  ")};`);
+  }
+  fields.push("      signal?: AbortSignal;");
+  return `{\n${fields.join("\n")}\n    }`;
+}
+
 function generateClientTs(ir, operations) {
   const schemaNames = Object.keys(ir.components?.schemas || {}).sort();
   const referencedTypes = new Set();
@@ -293,6 +327,7 @@ function generateClientTs(ir, operations) {
     const pathTs = buildParamsType(op.pathParams, 4);
     const queryTs = buildParamsType(op.queryParams, 4);
     const headerTs = buildParamsType(op.headerParams, 4);
+    const requestOptionsTs = buildRequestOptionsType(op, pathTs, queryTs, headerTs, reqTs);
     const blob = `${reqTs}\n${resTs}\n${pathTs}\n${queryTs}\n${headerTs}`;
     for (const sName of schemaNames) {
       if (new RegExp(`\\b${sName}\\b`).test(blob)) {
@@ -303,10 +338,12 @@ function generateClientTs(ir, operations) {
       `  ${escapeTsProp(op.operationId)}: {`,
       `    method: ${JSON.stringify(op.method)};`,
       `    path: ${JSON.stringify(op.path)};`,
+      `    requiresCsrf: ${op.requiresCsrf ? "true" : "false"};`,
       `    pathParams: ${pathTs};`,
       `    query: ${queryTs};`,
       `    headers: ${headerTs};`,
       `    body: ${reqTs};`,
+      `    request: ${requestOptionsTs};`,
       `    response: ${resTs};`,
       `  };`,
     ].join("\n"));
@@ -339,6 +376,7 @@ function generateClientTs(ir, operations) {
   lines.push("  readonly method: HttpMethod;");
   lines.push("  readonly path: string;");
   lines.push("  readonly tag: string;");
+  lines.push("  readonly requiresCsrf: boolean;");
   lines.push("}");
   lines.push("");
   lines.push("export const OPENAPI_OPERATION_META: Readonly<");
@@ -346,26 +384,34 @@ function generateClientTs(ir, operations) {
   lines.push("> = {");
   for (const op of operations) {
     const key = escapeTsProp(op.operationId);
-    const single = `  ${key}: { method: ${JSON.stringify(op.method)}, path: ${JSON.stringify(op.path)}, tag: ${JSON.stringify(op.tag)} },`;
-    if (single.length <= 80) {
-      lines.push(single);
-    } else {
-      lines.push(`  ${key}: {`);
-      lines.push(`    method: ${JSON.stringify(op.method)},`);
-      lines.push(`    path: ${JSON.stringify(op.path)},`);
-      lines.push(`    tag: ${JSON.stringify(op.tag)},`);
-      lines.push("  },");
-    }
+    const csrfVal = op.requiresCsrf ? "true" : "false";
+    lines.push(`  ${key}: {`);
+    lines.push(`    method: ${JSON.stringify(op.method)},`);
+    lines.push(`    path: ${JSON.stringify(op.path)},`);
+    lines.push(`    tag: ${JSON.stringify(op.tag)},`);
+    lines.push(`    requiresCsrf: ${csrfVal},`);
+    lines.push("  },");
   }
   lines.push("};");
   lines.push("");
-  lines.push("export type OpenApiRequestOptions<K extends OpenApiOperationId> = {");
-  lines.push("  pathParams?: OpenApiOperations[K][\"pathParams\"];");
-  lines.push("  query?: OpenApiOperations[K][\"query\"];");
-  lines.push("  headers?: OpenApiOperations[K][\"headers\"];");
-  lines.push("  body?: OpenApiOperations[K][\"body\"];");
-  lines.push("  signal?: AbortSignal;");
-  lines.push("};");
+  lines.push("export type OpenApiRequestOptions<K extends OpenApiOperationId> =");
+  lines.push('  OpenApiOperations[K]["request"];');
+  lines.push("");
+  lines.push("type HasRequiredKeys<T> = {");
+  lines.push("  [K in keyof T]-?: Record<string, never> extends Pick<T, K> ? never : K;");
+  lines.push("}[keyof T] extends never");
+  lines.push("  ? false");
+  lines.push("  : true;");
+  lines.push("");
+  lines.push("type OpenApiCallArgs<K extends OpenApiOperationId> =");
+  lines.push('  HasRequiredKeys<OpenApiOperations[K]["request"]> extends true');
+  lines.push('    ? [options: OpenApiOperations[K]["request"]]');
+  lines.push('    : [options?: OpenApiOperations[K]["request"]];');
+  lines.push("");
+  lines.push("export interface OpenApiClientConfig {");
+  lines.push("  csrfTokenProvider?: () =>");
+  lines.push("    string | null | undefined | Promise<string | null | undefined>;");
+  lines.push("}");
   lines.push("");
   lines.push("export interface OpenApiRequestInit {");
   lines.push("  method: HttpMethod;");
@@ -399,12 +445,16 @@ function generateClientTs(ir, operations) {
   lines.push("  return qs ? `${resolved}?${qs}` : resolved;");
   lines.push("}");
   lines.push("");
-  lines.push("export function createOpenApiClient(fetcher: OpenApiFetcher) {");
+  lines.push("export function createOpenApiClient(");
+  lines.push("  fetcher: OpenApiFetcher,");
+  lines.push("  config: OpenApiClientConfig = {},");
+  lines.push(") {");
   lines.push("  return {");
-  lines.push("    call<K extends OpenApiOperationId>(");
+  lines.push("    async call<K extends OpenApiOperationId>(");
   lines.push("      operationId: K,");
-  lines.push("      options: OpenApiRequestOptions<K> = {},");
-  lines.push("    ): Promise<OpenApiOperations[K][\"response\"]> {");
+  lines.push("      ...args: OpenApiCallArgs<K>");
+  lines.push('    ): Promise<OpenApiOperations[K]["response"]> {');
+  lines.push("      const options = (args[0] ?? {}) as Record<string, unknown>;");
   lines.push("      const meta = OPENAPI_OPERATION_META[operationId];");
   lines.push("      const url = buildUrl(");
   lines.push("        meta.path,");
@@ -412,19 +462,23 @@ function generateClientTs(ir, operations) {
   lines.push("        options.query as Record<string, unknown> | undefined,");
   lines.push("      );");
   lines.push("      const headers: Record<string, string> = {};");
-  lines.push("      if (options.headers) {");
+  lines.push("      if (options.headers && typeof options.headers === \"object\") {");
   lines.push("        for (const [k, v] of Object.entries(");
   lines.push("          options.headers as Record<string, unknown>,");
   lines.push("        )) {");
   lines.push("          if (v !== undefined && v !== null) headers[k] = String(v);");
   lines.push("        }");
   lines.push("      }");
-  lines.push("      return fetcher<OpenApiOperations[K][\"response\"]>({");
+  lines.push("      if (meta.requiresCsrf && !headers[\"X-CSRF-TOKEN\"]) {");
+  lines.push("        const token = await config.csrfTokenProvider?.();");
+  lines.push("        if (token) headers[\"X-CSRF-TOKEN\"] = token;");
+  lines.push("      }");
+  lines.push('      return fetcher<OpenApiOperations[K]["response"]>({');
   lines.push("        method: meta.method,");
   lines.push("        url,");
   lines.push("        headers,");
   lines.push("        body: options.body,");
-  lines.push("        signal: options.signal,");
+  lines.push("        signal: options.signal as AbortSignal | undefined,");
   lines.push("      });");
   lines.push("    },");
   lines.push("  };");

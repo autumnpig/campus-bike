@@ -186,3 +186,47 @@ test("real tasks/ directory loads cleanly without cycles or missing deps", () =>
   assert.match(md, /E01/);
   assert.match(md, /E06/);
 });
+
+test("regression: globsOverlap catches distinct wildcards matching the same file", () => {
+  assert.equal(globsOverlap("scripts/*/engine.mjs", "scripts/dag/*.mjs"), true);
+  assert.equal(globsOverlap("a/**/c.js", "a/b/c.js"), true);
+  assert.equal(globsOverlap("a/**/c.js", "a/c.js"), true);
+  assert.equal(globsOverlap("scripts/dag/*.mjs", "scripts/verify/*.mjs"), false);
+});
+
+test("regression: manual DISPATCH enforces maxConcurrency and ESCALATED_TO_LLM releases lock", () => {
+  const tasks = [
+    makeTask("T1", [], ["shared/**"], 1),
+    makeTask("T2", [], ["other/**"], 2),
+    makeTask("T3", ["T1"], ["shared/**"], 3),
+  ];
+  const engine = new DagEngine(tasks, { maxConcurrency: 1 });
+  engine.transition("T1", "DISPATCH");
+  assert.throws(() => engine.transition("T2", "DISPATCH"), /并发上限已满/);
+  // Escalating T1 releases its lock and immediately re-evaluates ready tasks
+  engine.escalate("T1", "manual_review", "blocked");
+  assert.equal(engine.getState("T1"), STATES.ESCALATED_TO_LLM);
+  assert.equal(engine.snapshot().activeLocks.length, 0);
+  // T2 can now dispatch
+  engine.transition("T2", "DISPATCH");
+  assert.equal(engine.getState("T2"), STATES.DISPATCHED);
+});
+
+test("regression: failed worktree_add MUST NOT execute worktree_cleanup", () => {
+  const task = makeTask("E77", [], ["scripts/dag/**"]);
+  const calledSteps = [];
+  const res = runWorktreeLifecycle(task, {
+    repoRoot,
+    dryRun: false,
+    baseSha: "deadbeef",
+    execStep: (step) => {
+      calledSteps.push(step.name);
+      return { exitCode: step.name === "worktree_add" ? 128 : 0, stdout: "", stderr: "already exists" };
+    },
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.createdWorktree, false);
+  assert.equal(res.failedStep, "worktree_add");
+  assert.deepEqual(calledSteps, ["worktree_add"]);
+  assert.equal(res.plan.baseRef, "deadbeef");
+});

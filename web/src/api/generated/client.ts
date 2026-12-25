@@ -63,6 +63,7 @@ export interface OpenApiOperations {
   cancelTask: {
     method: "POST";
     path: "/api/v1/tasks/{id}/cancel";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -71,6 +72,16 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: ReversalRequest;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "Idempotency-Key": string;
+      };
+      body: ReversalRequest;
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: ReversalSummary;
     };
@@ -78,12 +89,20 @@ export interface OpenApiOperations {
   createEvent: {
     method: "POST";
     path: "/api/v1/events";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
       "Idempotency-Key": string;
     };
     body: EventCreateRequest;
+    request: {
+      headers: {
+        "Idempotency-Key": string;
+      };
+      body: EventCreateRequest;
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: EventDetail;
     };
@@ -91,6 +110,7 @@ export interface OpenApiOperations {
   createManualTask: {
     method: "POST";
     path: "/api/v1/tasks";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -100,6 +120,16 @@ export interface OpenApiOperations {
       stationId: EntityId;
       note?: string | null;
     };
+    request: {
+      headers: {
+        "Idempotency-Key": string;
+      };
+      body: {
+        stationId: EntityId;
+        note?: string | null;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: TaskItem;
     };
@@ -107,12 +137,20 @@ export interface OpenApiOperations {
   createTruck: {
     method: "POST";
     path: "/api/v1/trucks";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
       "Idempotency-Key": string;
     };
     body: TruckCreateRequest;
+    request: {
+      headers: {
+        "Idempotency-Key": string;
+      };
+      body: TruckCreateRequest;
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: TruckItem;
     };
@@ -120,12 +158,19 @@ export interface OpenApiOperations {
   getBatch: {
     method: "GET";
     path: "/api/v1/batches/{id}";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: BatchDetail;
     };
@@ -133,12 +178,19 @@ export interface OpenApiOperations {
   getCampusMap: {
     method: "GET";
     path: "/api/v1/map";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       roundId?: EntityId;
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        roundId?: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: CampusMap;
     };
@@ -146,10 +198,14 @@ export interface OpenApiOperations {
   getCsrf: {
     method: "GET";
     path: "/api/v1/auth/csrf";
+    requiresCsrf: false;
     pathParams: never;
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
     response: AuthSuccess & {
       data?: {
         header: "X-CSRF-TOKEN";
@@ -160,10 +216,14 @@ export interface OpenApiOperations {
   getCurrentAdmin: {
     method: "GET";
     path: "/api/v1/auth/me";
+    requiresCsrf: false;
     pathParams: never;
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
     response: AuthSuccess & {
       data?: {
         id: AdminId;
@@ -175,12 +235,19 @@ export interface OpenApiOperations {
   getDashboard: {
     method: "GET";
     path: "/api/v1/dashboard";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       roundId?: EntityId;
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        roundId?: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: DashboardSnapshot;
     };
@@ -188,10 +255,14 @@ export interface OpenApiOperations {
   getDispatchMode: {
     method: "GET";
     path: "/api/v1/dispatch-mode";
+    requiresCsrf: false;
     pathParams: never;
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: DispatchModeState;
     };
@@ -199,12 +270,19 @@ export interface OpenApiOperations {
   getEvent: {
     method: "GET";
     path: "/api/v1/events/{id}";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: EventDetail;
     };
@@ -212,15 +290,20 @@ export interface OpenApiOperations {
   getHealth: {
     method: "GET";
     path: "/api/v1/health";
+    requiresCsrf: false;
     pathParams: never;
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
     response: ReadyResponse;
   };
   getInventory: {
     method: "GET";
     path: "/api/v1/inventory";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       stationId?: EntityId;
@@ -228,6 +311,13 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        stationId?: EntityId;
+        roundId?: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: InventorySnapshot;
     };
@@ -235,12 +325,19 @@ export interface OpenApiOperations {
   getOperationResult: {
     method: "GET";
     path: "/api/v1/operations/{requestId}";
+    requiresCsrf: false;
     pathParams: {
       requestId: string;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        requestId: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: OperationResult;
     };
@@ -248,12 +345,19 @@ export interface OpenApiOperations {
   getPlan: {
     method: "GET";
     path: "/api/v1/plans/{id}";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: PlanDetail;
     };
@@ -261,12 +365,19 @@ export interface OpenApiOperations {
   getPlanEffects: {
     method: "GET";
     path: "/api/v1/plans/{id}/effects";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: PlanEffects;
     };
@@ -274,12 +385,19 @@ export interface OpenApiOperations {
   getPlanProgress: {
     method: "GET";
     path: "/api/v1/plans/{id}/progress";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: PlanProgress;
     };
@@ -287,12 +405,19 @@ export interface OpenApiOperations {
   getReversal: {
     method: "GET";
     path: "/api/v1/reversals/{requestKey}";
+    requiresCsrf: false;
     pathParams: {
       requestKey: string;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        requestKey: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: ReversalDetail;
     };
@@ -300,10 +425,14 @@ export interface OpenApiOperations {
   getSimulation: {
     method: "GET";
     path: "/api/v1/simulation";
+    requiresCsrf: false;
     pathParams: never;
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -311,12 +440,19 @@ export interface OpenApiOperations {
   getStation: {
     method: "GET";
     path: "/api/v1/stations/{id}";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: StationDetail;
     };
@@ -324,12 +460,19 @@ export interface OpenApiOperations {
   getStationPolicy: {
     method: "GET";
     path: "/api/v1/stations/{id}/policy";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: StationPolicy;
     };
@@ -337,6 +480,7 @@ export interface OpenApiOperations {
   getStationRides: {
     method: "GET";
     path: "/api/v1/stations/{id}/rides";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
@@ -347,6 +491,17 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      query: {
+        simFrom: DateTime;
+        simTo: DateTime;
+        roundId?: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: {
         roundId: EntityId;
@@ -358,12 +513,19 @@ export interface OpenApiOperations {
   getTask: {
     method: "GET";
     path: "/api/v1/tasks/{id}";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: TaskDetail;
     };
@@ -371,12 +533,19 @@ export interface OpenApiOperations {
   getTripRoute: {
     method: "GET";
     path: "/api/v1/trips/{id}/route";
+    requiresCsrf: false;
     pathParams: {
       id: EntityId;
     };
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: TripRoute;
     };
@@ -384,6 +553,7 @@ export interface OpenApiOperations {
   listAuditLogs: {
     method: "GET";
     path: "/api/v1/audit-logs";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       planId?: EntityId;
@@ -399,6 +569,21 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        planId?: EntityId;
+        taskId?: EntityId;
+        requestId?: string;
+        action?: string;
+        from?: DateTime;
+        to?: DateTime;
+        roundId?: EntityId;
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: AuditLogPage;
     };
@@ -406,6 +591,7 @@ export interface OpenApiOperations {
   listEvents: {
     method: "GET";
     path: "/api/v1/events";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       kind?: EventKind;
@@ -417,6 +603,17 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        kind?: EventKind;
+        enabled?: boolean;
+        stationId?: EntityId;
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: EventPage;
     };
@@ -424,6 +621,7 @@ export interface OpenApiOperations {
   listPlans: {
     method: "GET";
     path: "/api/v1/plans";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       state?: PlanState;
@@ -437,6 +635,19 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        state?: PlanState;
+        source?: Source;
+        from?: DateTime;
+        to?: DateTime;
+        roundId?: EntityId;
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: PlanPage;
     };
@@ -444,6 +655,7 @@ export interface OpenApiOperations {
   listSimulationRounds: {
     method: "GET";
     path: "/api/v1/simulation/rounds";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       page?: number;
@@ -452,6 +664,14 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationRoundPage;
     };
@@ -459,6 +679,7 @@ export interface OpenApiOperations {
   listStations: {
     method: "GET";
     path: "/api/v1/stations";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       keyword?: string;
@@ -469,6 +690,16 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        keyword?: string;
+        area?: string;
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: StationPage;
     };
@@ -476,6 +707,7 @@ export interface OpenApiOperations {
   listTasks: {
     method: "GET";
     path: "/api/v1/tasks";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       state?: TaskState;
@@ -491,6 +723,21 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        state?: TaskState;
+        source?: Source;
+        taskType?: TaskType;
+        priority?: Priority;
+        stationId?: EntityId;
+        truckId?: EntityId;
+        roundId?: EntityId;
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: TaskPage;
     };
@@ -498,6 +745,7 @@ export interface OpenApiOperations {
   listTrucks: {
     method: "GET";
     path: "/api/v1/trucks";
+    requiresCsrf: false;
     pathParams: never;
     query: {
       area?: string;
@@ -510,6 +758,18 @@ export interface OpenApiOperations {
     };
     headers: never;
     body: undefined;
+    request: {
+      query?: {
+        area?: string;
+        enabled?: boolean;
+        state?: TruckState;
+        roundId?: EntityId;
+        page?: number;
+        size?: number;
+        sort?: string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: TruckPage;
     };
@@ -517,12 +777,20 @@ export interface OpenApiOperations {
   login: {
     method: "POST";
     path: "/api/v1/auth/login";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: never;
     body: {
       username: string;
       password: string;
+    };
+    request: {
+      body: {
+        username: string;
+        password: string;
+      };
+      signal?: AbortSignal;
     };
     response: AuthSuccess & {
       data?: {
@@ -534,10 +802,14 @@ export interface OpenApiOperations {
   logout: {
     method: "POST";
     path: "/api/v1/auth/logout";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: never;
     body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
     response: AuthSuccess & {
       data?: {
         loggedOut: true;
@@ -547,6 +819,7 @@ export interface OpenApiOperations {
   pauseSimulation: {
     method: "POST";
     path: "/api/v1/simulation/pause";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -554,6 +827,13 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: undefined;
+    request: {
+      headers: {
+        "If-Match": string;
+        "Idempotency-Key": string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -561,6 +841,7 @@ export interface OpenApiOperations {
   rebuildSimulationRound: {
     method: "POST";
     path: "/api/v1/simulation/rounds";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -568,6 +849,14 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: RoundRebuildRequest;
+    request: {
+      headers: {
+        "If-Match": string;
+        "Idempotency-Key": string;
+      };
+      body: RoundRebuildRequest;
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -575,6 +864,7 @@ export interface OpenApiOperations {
   retryBatch: {
     method: "POST";
     path: "/api/v1/batches/{id}/retry";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -583,6 +873,15 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: undefined;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "Idempotency-Key": string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: BatchRetryAccepted;
     };
@@ -590,6 +889,7 @@ export interface OpenApiOperations {
   revokePlan: {
     method: "POST";
     path: "/api/v1/plans/{id}/revoke";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -598,6 +898,16 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: ReversalRequest;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "Idempotency-Key": string;
+      };
+      body: ReversalRequest;
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: ReversalSummary;
     };
@@ -605,11 +915,18 @@ export interface OpenApiOperations {
   runInspection: {
     method: "POST";
     path: "/api/v1/inspections";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: never;
     body: {
       stationId?: EntityId;
+    };
+    request: {
+      body?: {
+        stationId?: EntityId;
+      };
+      signal?: AbortSignal;
     };
     response: ApiSuccessEnvelope & {
       data?: InspectionResult;
@@ -618,6 +935,7 @@ export interface OpenApiOperations {
   startSimulation: {
     method: "POST";
     path: "/api/v1/simulation/start";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -625,6 +943,13 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: undefined;
+    request: {
+      headers: {
+        "If-Match": string;
+        "Idempotency-Key": string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -632,6 +957,7 @@ export interface OpenApiOperations {
   stepSimulation: {
     method: "POST";
     path: "/api/v1/simulation/step";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -639,6 +965,13 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: undefined;
+    request: {
+      headers: {
+        "If-Match": string;
+        "Idempotency-Key": string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -646,6 +979,7 @@ export interface OpenApiOperations {
   stopSimulation: {
     method: "POST";
     path: "/api/v1/simulation/stop";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -653,6 +987,13 @@ export interface OpenApiOperations {
       "Idempotency-Key": string;
     };
     body: undefined;
+    request: {
+      headers: {
+        "If-Match": string;
+        "Idempotency-Key": string;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -660,6 +1001,7 @@ export interface OpenApiOperations {
   submitReport: {
     method: "POST";
     path: "/api/v1/reports";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: never;
@@ -668,6 +1010,14 @@ export interface OpenApiOperations {
       reason: ReportReason;
       note?: string | null;
     };
+    request: {
+      body: {
+        stationId: EntityId;
+        reason: ReportReason;
+        note?: string | null;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: ReportResult;
     };
@@ -675,6 +1025,7 @@ export interface OpenApiOperations {
   triggerPreDispatch: {
     method: "POST";
     path: "/api/v1/plans/pre-dispatch";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -684,6 +1035,16 @@ export interface OpenApiOperations {
       eventId: EntityId;
       localDate: LocalDate;
     };
+    request: {
+      headers: {
+        "Idempotency-Key": string;
+      };
+      body: {
+        eventId: EntityId;
+        localDate: LocalDate;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: PreDispatchResult;
     };
@@ -691,6 +1052,7 @@ export interface OpenApiOperations {
   updateDispatchMode: {
     method: "PATCH";
     path: "/api/v1/dispatch-mode";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -699,6 +1061,15 @@ export interface OpenApiOperations {
     body: {
       mode: Mode;
     };
+    request: {
+      headers: {
+        "If-Match": string;
+      };
+      body: {
+        mode: Mode;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: DispatchModeState;
     };
@@ -706,6 +1077,7 @@ export interface OpenApiOperations {
   updateEvent: {
     method: "PATCH";
     path: "/api/v1/events/{id}";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -714,6 +1086,16 @@ export interface OpenApiOperations {
       "If-Match": string;
     };
     body: EventUpdateRequest;
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "If-Match": string;
+      };
+      body: EventUpdateRequest;
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: EventDetail;
     };
@@ -721,6 +1103,7 @@ export interface OpenApiOperations {
   updateSimulationConfig: {
     method: "PATCH";
     path: "/api/v1/simulation/config";
+    requiresCsrf: true;
     pathParams: never;
     query: never;
     headers: {
@@ -729,6 +1112,15 @@ export interface OpenApiOperations {
     body: {
       speed: number;
     };
+    request: {
+      headers: {
+        "If-Match": string;
+      };
+      body: {
+        speed: number;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: SimulationState;
     };
@@ -736,6 +1128,7 @@ export interface OpenApiOperations {
   updateStation: {
     method: "PATCH";
     path: "/api/v1/stations/{id}";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -747,6 +1140,19 @@ export interface OpenApiOperations {
       name?: string;
       capacity?: number;
     };
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "If-Match": string;
+      };
+      body: {
+        name?: string;
+        capacity?: number;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: StationDetail;
     };
@@ -754,6 +1160,7 @@ export interface OpenApiOperations {
   updateStationPolicy: {
     method: "PATCH";
     path: "/api/v1/stations/{id}/policy";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -768,6 +1175,22 @@ export interface OpenApiOperations {
       clearPct?: number;
       cooldownMinutes?: number;
     };
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "If-Match": string;
+      };
+      body: {
+        baseTarget?: number;
+        urgentPct?: number;
+        triggerPct?: number;
+        clearPct?: number;
+        cooldownMinutes?: number;
+      };
+      signal?: AbortSignal;
+    };
     response: ApiSuccessEnvelope & {
       data?: StationPolicy;
     };
@@ -775,6 +1198,7 @@ export interface OpenApiOperations {
   updateTruck: {
     method: "PATCH";
     path: "/api/v1/trucks/{id}";
+    requiresCsrf: true;
     pathParams: {
       id: EntityId;
     };
@@ -786,6 +1210,20 @@ export interface OpenApiOperations {
       capacity?: number;
       area?: string | null;
       enabled?: boolean;
+    };
+    request: {
+      pathParams: {
+        id: EntityId;
+      };
+      headers: {
+        "If-Match": string;
+      };
+      body: {
+        capacity?: number;
+        area?: string | null;
+        enabled?: boolean;
+      };
+      signal?: AbortSignal;
     };
     response: ApiSuccessEnvelope & {
       data?: TruckItem;
@@ -799,6 +1237,7 @@ export interface OpenApiOperationMeta {
   readonly method: HttpMethod;
   readonly path: string;
   readonly tag: string;
+  readonly requiresCsrf: boolean;
 }
 
 export const OPENAPI_OPERATION_META: Readonly<
@@ -808,160 +1247,316 @@ export const OPENAPI_OPERATION_META: Readonly<
     method: "POST",
     path: "/api/v1/tasks/{id}/cancel",
     tag: "Dispatch",
+    requiresCsrf: true,
   },
-  createEvent: { method: "POST", path: "/api/v1/events", tag: "Campus" },
-  createManualTask: { method: "POST", path: "/api/v1/tasks", tag: "Dispatch" },
-  createTruck: { method: "POST", path: "/api/v1/trucks", tag: "Campus" },
-  getBatch: { method: "GET", path: "/api/v1/batches/{id}", tag: "Dispatch" },
-  getCampusMap: { method: "GET", path: "/api/v1/map", tag: "Reporting" },
-  getCsrf: { method: "GET", path: "/api/v1/auth/csrf", tag: "Auth" },
-  getCurrentAdmin: { method: "GET", path: "/api/v1/auth/me", tag: "Auth" },
-  getDashboard: { method: "GET", path: "/api/v1/dashboard", tag: "Reporting" },
+  createEvent: {
+    method: "POST",
+    path: "/api/v1/events",
+    tag: "Campus",
+    requiresCsrf: true,
+  },
+  createManualTask: {
+    method: "POST",
+    path: "/api/v1/tasks",
+    tag: "Dispatch",
+    requiresCsrf: true,
+  },
+  createTruck: {
+    method: "POST",
+    path: "/api/v1/trucks",
+    tag: "Campus",
+    requiresCsrf: true,
+  },
+  getBatch: {
+    method: "GET",
+    path: "/api/v1/batches/{id}",
+    tag: "Dispatch",
+    requiresCsrf: false,
+  },
+  getCampusMap: {
+    method: "GET",
+    path: "/api/v1/map",
+    tag: "Reporting",
+    requiresCsrf: false,
+  },
+  getCsrf: {
+    method: "GET",
+    path: "/api/v1/auth/csrf",
+    tag: "Auth",
+    requiresCsrf: false,
+  },
+  getCurrentAdmin: {
+    method: "GET",
+    path: "/api/v1/auth/me",
+    tag: "Auth",
+    requiresCsrf: false,
+  },
+  getDashboard: {
+    method: "GET",
+    path: "/api/v1/dashboard",
+    tag: "Reporting",
+    requiresCsrf: false,
+  },
   getDispatchMode: {
     method: "GET",
     path: "/api/v1/dispatch-mode",
     tag: "Dispatch",
+    requiresCsrf: false,
   },
-  getEvent: { method: "GET", path: "/api/v1/events/{id}", tag: "Campus" },
-  getHealth: { method: "GET", path: "/api/v1/health", tag: "Auth" },
-  getInventory: { method: "GET", path: "/api/v1/inventory", tag: "Inventory" },
+  getEvent: {
+    method: "GET",
+    path: "/api/v1/events/{id}",
+    tag: "Campus",
+    requiresCsrf: false,
+  },
+  getHealth: {
+    method: "GET",
+    path: "/api/v1/health",
+    tag: "Auth",
+    requiresCsrf: false,
+  },
+  getInventory: {
+    method: "GET",
+    path: "/api/v1/inventory",
+    tag: "Inventory",
+    requiresCsrf: false,
+  },
   getOperationResult: {
     method: "GET",
     path: "/api/v1/operations/{requestId}",
     tag: "Reporting",
+    requiresCsrf: false,
   },
-  getPlan: { method: "GET", path: "/api/v1/plans/{id}", tag: "Dispatch" },
+  getPlan: {
+    method: "GET",
+    path: "/api/v1/plans/{id}",
+    tag: "Dispatch",
+    requiresCsrf: false,
+  },
   getPlanEffects: {
     method: "GET",
     path: "/api/v1/plans/{id}/effects",
     tag: "Reporting",
+    requiresCsrf: false,
   },
   getPlanProgress: {
     method: "GET",
     path: "/api/v1/plans/{id}/progress",
     tag: "Dispatch",
+    requiresCsrf: false,
   },
   getReversal: {
     method: "GET",
     path: "/api/v1/reversals/{requestKey}",
     tag: "Dispatch",
+    requiresCsrf: false,
   },
   getSimulation: {
     method: "GET",
     path: "/api/v1/simulation",
     tag: "Simulation",
+    requiresCsrf: false,
   },
-  getStation: { method: "GET", path: "/api/v1/stations/{id}", tag: "Campus" },
+  getStation: {
+    method: "GET",
+    path: "/api/v1/stations/{id}",
+    tag: "Campus",
+    requiresCsrf: false,
+  },
   getStationPolicy: {
     method: "GET",
     path: "/api/v1/stations/{id}/policy",
     tag: "Campus",
+    requiresCsrf: false,
   },
   getStationRides: {
     method: "GET",
     path: "/api/v1/stations/{id}/rides",
     tag: "Inventory",
+    requiresCsrf: false,
   },
-  getTask: { method: "GET", path: "/api/v1/tasks/{id}", tag: "Dispatch" },
+  getTask: {
+    method: "GET",
+    path: "/api/v1/tasks/{id}",
+    tag: "Dispatch",
+    requiresCsrf: false,
+  },
   getTripRoute: {
     method: "GET",
     path: "/api/v1/trips/{id}/route",
     tag: "Reporting",
+    requiresCsrf: false,
   },
   listAuditLogs: {
     method: "GET",
     path: "/api/v1/audit-logs",
     tag: "Reporting",
+    requiresCsrf: false,
   },
-  listEvents: { method: "GET", path: "/api/v1/events", tag: "Campus" },
-  listPlans: { method: "GET", path: "/api/v1/plans", tag: "Dispatch" },
+  listEvents: {
+    method: "GET",
+    path: "/api/v1/events",
+    tag: "Campus",
+    requiresCsrf: false,
+  },
+  listPlans: {
+    method: "GET",
+    path: "/api/v1/plans",
+    tag: "Dispatch",
+    requiresCsrf: false,
+  },
   listSimulationRounds: {
     method: "GET",
     path: "/api/v1/simulation/rounds",
     tag: "Simulation",
+    requiresCsrf: false,
   },
-  listStations: { method: "GET", path: "/api/v1/stations", tag: "Campus" },
-  listTasks: { method: "GET", path: "/api/v1/tasks", tag: "Dispatch" },
-  listTrucks: { method: "GET", path: "/api/v1/trucks", tag: "Campus" },
-  login: { method: "POST", path: "/api/v1/auth/login", tag: "Auth" },
-  logout: { method: "POST", path: "/api/v1/auth/logout", tag: "Auth" },
+  listStations: {
+    method: "GET",
+    path: "/api/v1/stations",
+    tag: "Campus",
+    requiresCsrf: false,
+  },
+  listTasks: {
+    method: "GET",
+    path: "/api/v1/tasks",
+    tag: "Dispatch",
+    requiresCsrf: false,
+  },
+  listTrucks: {
+    method: "GET",
+    path: "/api/v1/trucks",
+    tag: "Campus",
+    requiresCsrf: false,
+  },
+  login: {
+    method: "POST",
+    path: "/api/v1/auth/login",
+    tag: "Auth",
+    requiresCsrf: true,
+  },
+  logout: {
+    method: "POST",
+    path: "/api/v1/auth/logout",
+    tag: "Auth",
+    requiresCsrf: true,
+  },
   pauseSimulation: {
     method: "POST",
     path: "/api/v1/simulation/pause",
     tag: "Simulation",
+    requiresCsrf: true,
   },
   rebuildSimulationRound: {
     method: "POST",
     path: "/api/v1/simulation/rounds",
     tag: "Simulation",
+    requiresCsrf: true,
   },
   retryBatch: {
     method: "POST",
     path: "/api/v1/batches/{id}/retry",
     tag: "Dispatch",
+    requiresCsrf: true,
   },
   revokePlan: {
     method: "POST",
     path: "/api/v1/plans/{id}/revoke",
     tag: "Dispatch",
+    requiresCsrf: true,
   },
   runInspection: {
     method: "POST",
     path: "/api/v1/inspections",
     tag: "Dispatch",
+    requiresCsrf: true,
   },
   startSimulation: {
     method: "POST",
     path: "/api/v1/simulation/start",
     tag: "Simulation",
+    requiresCsrf: true,
   },
   stepSimulation: {
     method: "POST",
     path: "/api/v1/simulation/step",
     tag: "Simulation",
+    requiresCsrf: true,
   },
   stopSimulation: {
     method: "POST",
     path: "/api/v1/simulation/stop",
     tag: "Simulation",
+    requiresCsrf: true,
   },
-  submitReport: { method: "POST", path: "/api/v1/reports", tag: "Dispatch" },
+  submitReport: {
+    method: "POST",
+    path: "/api/v1/reports",
+    tag: "Dispatch",
+    requiresCsrf: true,
+  },
   triggerPreDispatch: {
     method: "POST",
     path: "/api/v1/plans/pre-dispatch",
     tag: "Dispatch",
+    requiresCsrf: true,
   },
   updateDispatchMode: {
     method: "PATCH",
     path: "/api/v1/dispatch-mode",
     tag: "Dispatch",
+    requiresCsrf: true,
   },
-  updateEvent: { method: "PATCH", path: "/api/v1/events/{id}", tag: "Campus" },
+  updateEvent: {
+    method: "PATCH",
+    path: "/api/v1/events/{id}",
+    tag: "Campus",
+    requiresCsrf: true,
+  },
   updateSimulationConfig: {
     method: "PATCH",
     path: "/api/v1/simulation/config",
     tag: "Simulation",
+    requiresCsrf: true,
   },
   updateStation: {
     method: "PATCH",
     path: "/api/v1/stations/{id}",
     tag: "Campus",
+    requiresCsrf: true,
   },
   updateStationPolicy: {
     method: "PATCH",
     path: "/api/v1/stations/{id}/policy",
     tag: "Campus",
+    requiresCsrf: true,
   },
-  updateTruck: { method: "PATCH", path: "/api/v1/trucks/{id}", tag: "Campus" },
+  updateTruck: {
+    method: "PATCH",
+    path: "/api/v1/trucks/{id}",
+    tag: "Campus",
+    requiresCsrf: true,
+  },
 };
 
-export type OpenApiRequestOptions<K extends OpenApiOperationId> = {
-  pathParams?: OpenApiOperations[K]["pathParams"];
-  query?: OpenApiOperations[K]["query"];
-  headers?: OpenApiOperations[K]["headers"];
-  body?: OpenApiOperations[K]["body"];
-  signal?: AbortSignal;
-};
+export type OpenApiRequestOptions<K extends OpenApiOperationId> =
+  OpenApiOperations[K]["request"];
+
+type HasRequiredKeys<T> = {
+  [K in keyof T]-?: Record<string, never> extends Pick<T, K> ? never : K;
+}[keyof T] extends never
+  ? false
+  : true;
+
+type OpenApiCallArgs<K extends OpenApiOperationId> =
+  HasRequiredKeys<OpenApiOperations[K]["request"]> extends true
+    ? [options: OpenApiOperations[K]["request"]]
+    : [options?: OpenApiOperations[K]["request"]];
+
+export interface OpenApiClientConfig {
+  csrfTokenProvider?: () =>
+    string | null | undefined | Promise<string | null | undefined>;
+}
 
 export interface OpenApiRequestInit {
   method: HttpMethod;
@@ -995,12 +1590,16 @@ function buildUrl(
   return qs ? `${resolved}?${qs}` : resolved;
 }
 
-export function createOpenApiClient(fetcher: OpenApiFetcher) {
+export function createOpenApiClient(
+  fetcher: OpenApiFetcher,
+  config: OpenApiClientConfig = {},
+) {
   return {
-    call<K extends OpenApiOperationId>(
+    async call<K extends OpenApiOperationId>(
       operationId: K,
-      options: OpenApiRequestOptions<K> = {},
+      ...args: OpenApiCallArgs<K>
     ): Promise<OpenApiOperations[K]["response"]> {
+      const options = (args[0] ?? {}) as Record<string, unknown>;
       const meta = OPENAPI_OPERATION_META[operationId];
       const url = buildUrl(
         meta.path,
@@ -1008,19 +1607,23 @@ export function createOpenApiClient(fetcher: OpenApiFetcher) {
         options.query as Record<string, unknown> | undefined,
       );
       const headers: Record<string, string> = {};
-      if (options.headers) {
+      if (options.headers && typeof options.headers === "object") {
         for (const [k, v] of Object.entries(
           options.headers as Record<string, unknown>,
         )) {
           if (v !== undefined && v !== null) headers[k] = String(v);
         }
       }
+      if (meta.requiresCsrf && !headers["X-CSRF-TOKEN"]) {
+        const token = await config.csrfTokenProvider?.();
+        if (token) headers["X-CSRF-TOKEN"] = token;
+      }
       return fetcher<OpenApiOperations[K]["response"]>({
         method: meta.method,
         url,
         headers,
         body: options.body,
-        signal: options.signal,
+        signal: options.signal as AbortSignal | undefined,
       });
     },
   };

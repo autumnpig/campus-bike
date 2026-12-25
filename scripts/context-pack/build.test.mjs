@@ -102,3 +102,23 @@ test("buildContextPack on real E01 achieves significant compression ratio", () =
     `[bench] Context Pack E01: ${pack.metrics.outputBytes}B / ${pack.metrics.outputLines}L vs ${pack.metrics.baselineDocsBytes}B / ${pack.metrics.baselineDocsLines}L (saved ${pack.metrics.bytesSavedPct}%, ${pack.metrics.durationMs}ms)`,
   );
 });
+
+test("regression: sliceOpenApi supports quoted keys and explicitly reports missingPaths/missingTables", () => {
+  const yaml = `openapi: 3.0.3
+paths:
+  "/api/v1/quoted":
+    get:
+      responses:
+        "200":
+          description: ok
+components:
+  schemas: {}
+`;
+  const api = sliceOpenApi(yaml, ["/api/v1/quoted", "/api/v1/does-not-exist"]);
+  assert.deepEqual(api.matchedPaths, ["/api/v1/quoted"]);
+  assert.deepEqual(api.missingPaths, ["/api/v1/does-not-exist"]);
+
+  const db = sliceDatabaseMd("### 4.1 real_table\n| c | t |\n", ["real_table", "ghost_table"]);
+  assert.equal(db.matchedTables.length, 1);
+  assert.deepEqual(db.missingTables, ["ghost_table"]);
+});

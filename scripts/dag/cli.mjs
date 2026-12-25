@@ -79,24 +79,30 @@ function main() {
 
   if (args.command === "simulate") {
     const steps = [];
+    const active = [];
     while (true) {
       const dispatched = engine.dispatchReady();
-      if (dispatched.length === 0) break;
-      steps.push({ dispatched, unlockedAfter: [] });
-      // Complete earliest task first to prove event-driven unlocking
-      const first = dispatched[0];
+      for (const id of dispatched) active.push(id);
+      if (active.length === 0) break;
+      // Complete earliest active task first to prove event-driven unlocking
+      const first = active.shift();
       const unlocked = engine.complete(first);
-      steps[steps.length - 1].completed = first;
-      steps[steps.length - 1].unlockedAfter = unlocked;
+      steps.push({ dispatched, completed: first, unlockedAfter: unlocked });
     }
     const durationMs = Number((performance.now() - t0).toFixed(2));
+    const finalState = engine.snapshot().byState;
+    const ok = finalState.DONE.length === tasks.length;
     const payload = {
-      ok: engine.snapshot().byState.DONE.length === tasks.length,
+      ok,
       durationMs,
+      total: tasks.length,
+      done: finalState.DONE.length,
+      deadlocked: !ok,
       steps,
-      finalState: engine.snapshot().byState,
+      finalState,
     };
     console.log(JSON.stringify(payload, null, 2));
+    if (!ok) process.exit(1);
     return;
   }
 
