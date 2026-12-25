@@ -1,0 +1,18 @@
+{
+  "id": "E01",
+  "title": "事件驱动 DAG 编排引擎与 Worktree 生命周期适配器",
+  "status": "in_progress",
+  "ownerRole": "infra-workflow",
+  "priority": 1,
+  "dependsOn": ["E06"],
+  "allowedPaths": ["scripts/dag/**"],
+  "verifyCmd": "node --test scripts/dag/*.test.mjs",
+  "acceptanceIds": ["EFF-01"],
+  "docsSlices": {
+    "openapiPaths": ["/api/v1/tasks", "/api/v1/plans"],
+    "tables": ["dispatch_task", "dispatch_plan"],
+    "files": ["scripts/dag/task-loader.mjs", "scripts/dag/engine.mjs", "scripts/dag/cli.mjs"],
+    "localArtifacts": [".work/acceptance-report.md"],
+    "notes": "消除 Wave Barrier，实现上游 complete 事件毫秒级解锁下游与 allowedPaths 并发锁互斥。"
+  }
+}

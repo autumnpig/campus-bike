@@ -1,0 +1,18 @@
+{
+  "id": "E06",
+  "title": "去中心化任务文件规范与汇总渲染器",
+  "status": "in_progress",
+  "ownerRole": "infra-tasks",
+  "priority": 1,
+  "dependsOn": [],
+  "allowedPaths": ["tasks/**", "scripts/dag/task-loader.mjs", "scripts/dag/render-tasks.mjs"],
+  "verifyCmd": "node scripts/dag/render-tasks.mjs --out .work/TASKS.generated.md --check",
+  "acceptanceIds": ["EFF-06"],
+  "docsSlices": {
+    "openapiPaths": [],
+    "tables": [],
+    "files": ["tasks/schema.json", "scripts/dag/render-tasks.mjs"],
+    "localArtifacts": [],
+    "notes": "一任务一 JSON 文件，消除多分支编辑同一 TASKS.md 的合并冲突，不覆写历史 TASKS.md。"
+  }
+}

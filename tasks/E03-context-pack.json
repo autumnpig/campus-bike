@@ -1,0 +1,18 @@
+{
+  "id": "E03",
+  "title": "最小上下文包生成器 Context Pack",
+  "status": "in_progress",
+  "ownerRole": "infra-context",
+  "priority": 1,
+  "dependsOn": ["E06"],
+  "allowedPaths": ["scripts/context-pack/**"],
+  "verifyCmd": "node --test scripts/context-pack/*.test.mjs",
+  "acceptanceIds": ["EFF-03"],
+  "docsSlices": {
+    "openapiPaths": ["/api/v1/tasks", "/api/v1/tasks/{id}"],
+    "tables": ["dispatch_task", "station_inventory"],
+    "files": ["scripts/context-pack/build.mjs"],
+    "localArtifacts": [".work/acceptance-report.md"],
+    "notes": "纯 Node 24 离线切片 openapi.yaml 与递归 $ref schema，禁止塞入整份 4,269 行契约。"
+  }
+}

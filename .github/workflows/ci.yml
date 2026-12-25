@@ -5,13 +5,153 @@ name: Build and test
     types: [opened, reopened, synchronize]
   push:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    name: Build and test
+  changes:
+    name: Classify changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+      has_web: ${{ steps.classify.outputs.has_web }}
+      has_backend: ${{ steps.classify.outputs.has_backend }}
+      has_scripts: ${{ steps.classify.outputs.has_scripts }}
+      full_verify: ${{ steps.classify.outputs.full_verify }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify paths via git diff
+        id: classify
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "merge_group" ]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "has_web=true" >> "$GITHUB_OUTPUT"
+            echo "has_backend=true" >> "$GITHUB_OUTPUT"
+            echo "has_scripts=true" >> "$GITHUB_OUTPUT"
+            echo "full_verify=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" || true)
+
+          has_web=false
+          has_backend=false
+          has_scripts=false
+          has_code=false
+          full_verify=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/openapi.yaml|docs/DATABASE.md)
+                has_web=true
+                has_backend=true
+                has_code=true
+                ;;
+              .github/*)
+                has_web=true
+                has_backend=true
+                has_scripts=true
+                has_code=true
+                full_verify=true
+                ;;
+              web/*)
+                has_web=true
+                has_code=true
+                ;;
+              backend/*)
+                has_backend=true
+                has_code=true
+                ;;
+              scripts/*|tasks/*)
+                has_scripts=true
+                has_code=true
+                ;;
+              *.md|docs/README*|LICENSE*)
+                ;;
+              *)
+                has_code=true
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          if [ "$has_code" = "false" ]; then
+            docs_only=true
+          else
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "has_web=$has_web" >> "$GITHUB_OUTPUT"
+          echo "has_backend=$has_backend" >> "$GITHUB_OUTPUT"
+          echo "has_scripts=$has_scripts" >> "$GITHUB_OUTPUT"
+          echo "full_verify=$full_verify" >> "$GITHUB_OUTPUT"
+
+  l1-fast-gate:
+    name: L1 Fast Gate
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Prepare temporary directory
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.work/tmp"
+          printf 'TMPDIR=%s/.work/tmp\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          printf 'JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=%s/.work/tmp\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Run verify-fast deterministic gate
+        run: node scripts/verify/verify-fast.mjs --all-md
+      - name: Run pure-Node script unit tests
+        run: node --test scripts/dag/*.test.mjs scripts/context-pack/*.test.mjs scripts/verify/*.test.mjs
+      - name: Verify OpenAPI codegen consistency and tests
+        if: ${{ needs.changes.outputs.docs_only == 'false' }}
+        run: |
+          if [ ! -d "$HOME/.m2/repository/org/yaml/snakeyaml" ]; then
+            (cd backend && ./mvnw -B -pl app test-compile -DskipTests -q)
+          fi
+          node --test scripts/codegen/*.test.mjs
+          node scripts/codegen/gen-api.mjs --check
+      - name: Check and build frontend (L1)
+        if: ${{ needs.changes.outputs.has_web == 'true' }}
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm run test:unit -- --reporter=default --reporter=junit --outputFile.junit=test-results/vitest.xml
+          npm run build
+      - name: Unit test and spotless check backend (L1)
+        if: ${{ needs.changes.outputs.has_backend == 'true' }}
+        working-directory: backend
+        run: ./mvnw -B test spotless:check
+
+  l2-full-verify:
+    name: L2 Full Verification
+    needs: [changes, l1-fast-gate]
+    if: ${{ needs.changes.outputs.docs_only == 'false' && (needs.changes.outputs.full_verify == 'true' || needs.changes.outputs.has_web == 'true' || needs.changes.outputs.has_backend == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -48,6 +188,11 @@ jobs:
         run: ./mvnw -B clean verify
       - name: Verify administrator initialization and restart
         run: bash .github/scripts/check-admin-bootstrap.sh
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
       - name: Install Chromium
         working-directory: web
         run: npm exec -- playwright install --only-shell --with-deps chromium
@@ -65,8 +210,26 @@ jobs:
             web/test-results/vitest.xml
             web/playwright-report/
       - name: Upload executable JAR
+        if: ${{ needs.changes.outputs.full_verify == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: campus-bike
           path: backend/app/target/campus-bike.jar
           if-no-files-found: error
+
+  verify:
+    name: Build and test
+    needs: [changes, l1-fast-gate, l2-full-verify]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate required gate status
+        run: |
+          for result in "${{ needs.changes.result }}" "${{ needs.l1-fast-gate.result }}" "${{ needs.l2-full-verify.result }}"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Gate failed with result: $result"
+              exit 1
+            fi
+          done
+          echo "All applicable CI gates passed (changes=${{ needs.changes.result }}, l1=${{ needs.l1-fast-gate.result }}, l2=${{ needs.l2-full-verify.result }})."

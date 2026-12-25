@@ -1,0 +1,18 @@
+{
+  "id": "E04",
+  "title": "聚焦异构代码审查清单（剥离机械项）",
+  "status": "in_progress",
+  "ownerRole": "reviewer-templates",
+  "priority": 2,
+  "dependsOn": [],
+  "allowedPaths": ["scripts/templates/focused-code-review.md"],
+  "verifyCmd": "node scripts/verify/verify-fast.mjs --checks markdown-quality,secrets-scan --all-md",
+  "acceptanceIds": ["EFF-04"],
+  "docsSlices": {
+    "openapiPaths": ["/api/v1/plans/{id}/revoke", "/api/v1/batches/{id}/retry"],
+    "tables": ["station_inventory", "dispatch_truck", "execution_batch", "reversal"],
+    "files": ["scripts/templates/focused-code-review.md"],
+    "localArtifacts": [],
+    "notes": "机械项交由 verify-fast，人工/LLM 审查聚焦并发锁、状态机、720 守恒与权限边界。"
+  }
+}

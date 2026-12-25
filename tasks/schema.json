@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://campus-bike.local/schemas/task.schema.json",
+  "title": "CampusBike Decentralized Task Definition",
+  "description": "机器可读的去中心化任务定义（一任务一文件），供 DAG 编排器、Context Pack 与 verify-fast 消费。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "status",
+    "ownerRole",
+    "dependsOn",
+    "allowedPaths",
+    "verifyCmd",
+    "docsSlices"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_-]*[0-9]$",
+      "description": "全局唯一任务 ID，例如 E01、T38。"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "任务简短中文标题。"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["todo", "in_progress", "review", "done", "blocked"],
+      "description": "任务生命周期状态。"
+    },
+    "ownerRole": {
+      "type": "string",
+      "minLength": 1,
+      "description": "负责角色或模型槽位，例如 architect / core-backend / frontend / qa-docs。"
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "default": 3,
+      "description": "调度优先级（1 最高，5 最低）。"
+    },
+    "dependsOn": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true,
+      "description": "前置任务 ID 列表。"
+    },
+    "allowedPaths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1,
+      "description": "允许修改的路径 glob 白名单。"
+    },
+    "verifyCmd": {
+      "type": "string",
+      "minLength": 1,
+      "description": "任务完成时必须通过的确定性验证命令。"
+    },
+    "acceptanceIds": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "关联的验收编号，例如 E-01、F-06。"
+    },
+    "docsSlices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "openapiPaths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "从 docs/openapi.yaml 精准截取的路径或前缀列表。"
+        },
+        "tables": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "从 docs/DATABASE.md 精准截取的表名列表。"
+        },
+        "files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "目标源码或相关文件列表（超阈值自动生成签名摘要）。"
+        },
+        "localArtifacts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "未入库的本地参考产物路径（例如 .work/acceptance-report.md）。"
+        },
+        "notes": {
+          "type": "string",
+          "description": "补充上下文说明。"
+        }
+      }
+    }
+  }
+}
