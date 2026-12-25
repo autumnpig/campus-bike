@@ -4,11 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class TestDatabaseCleanerGuardTest {
@@ -68,27 +77,31 @@ class TestDatabaseCleanerGuardTest {
   }
 
   @Test
-  void cleansAllTablesInForeignKeySafeOrderOnIsolatedWorktreeSchema() {
+  void cleansAllTablesOnSingleConnectionWithSchemaQualifiedDeletes() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate("campus_bike_wt_charlie");
 
     TestDatabaseCleaner.clean(jdbc, "campus_bike_wt_charlie");
 
-    assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class))
-        .isEqualTo("campus_bike_wt_charlie");
+    assertThat(jdbc.executeCalls).isEqualTo(1);
+    assertThat(jdbc.statementCreations).isEqualTo(2);
+    assertThat(jdbc.queries).containsExactly("SELECT DATABASE()");
     assertThat(jdbc.executedStatements)
         .containsExactlyElementsOf(
             TestDatabaseCleaner.DELETE_ORDER.stream()
-                .map(table -> "DELETE FROM " + table)
+                .map(table -> "DELETE FROM `campus_bike_wt_charlie`.`" + table + "`")
                 .toList());
   }
 
   @Test
-  void cleansDedicatedIntegrationTestSchema() {
+  void cleansDedicatedIntegrationTestSchemaWithExplicitSchemaQualification() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate("campus_bike_integration");
 
     TestDatabaseCleaner.clean(jdbc);
 
-    assertThat(jdbc.executedStatements).hasSize(17);
+    assertThat(jdbc.executeCalls).isEqualTo(1);
+    assertThat(jdbc.executedStatements)
+        .hasSize(17)
+        .allSatisfy(sql -> assertThat(sql).startsWith("DELETE FROM `campus_bike_integration`."));
   }
 
   @Test
@@ -100,6 +113,7 @@ class TestDatabaseCleanerGuardTest {
           .as("database %s", database)
           .isThrownBy(() -> TestDatabaseCleaner.clean(jdbc))
           .withMessageContaining("拒绝操作非测试/非 campus_bike_wt_ 隔离库");
+      assertThat(jdbc.executeCalls).isEqualTo(1);
       assertThat(jdbc.executedStatements).isEmpty();
     }
   }
@@ -111,6 +125,7 @@ class TestDatabaseCleanerGuardTest {
     assertThatIllegalArgumentException()
         .isThrownBy(() -> TestDatabaseCleaner.clean(jdbc))
         .withMessageContaining("拒绝操作非测试/非 campus_bike_wt_ 隔离库");
+    assertThat(jdbc.executeCalls).isEqualTo(1);
     assertThat(jdbc.executedStatements).isEmpty();
     assertThatIllegalArgumentException()
         .isThrownBy(() -> TestDatabaseCleaner.clean(null))
@@ -118,46 +133,123 @@ class TestDatabaseCleanerGuardTest {
   }
 
   @Test
-  void rejectsMismatchedExpectedSchemaBeforeDeleting() {
+  void rejectsMismatchedExpectedSchemaBeforeDeletingOnSameConnection() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate("campus_bike_wt_charlie");
 
     assertThatIllegalStateException()
         .isThrownBy(() -> TestDatabaseCleaner.clean(jdbc, "campus_bike_wt_other"))
         .withMessageContaining("不一致");
+    assertThat(jdbc.executeCalls).isEqualTo(1);
     assertThat(jdbc.executedStatements).isEmpty();
   }
 
   @Test
-  void rejectsUnsafeExpectedSchemaEvenIfCurrentDatabaseIsSafe() {
+  void rejectsUnsafeExpectedSchemaBeforeOpeningAnyConnection() {
     RecordingJdbcTemplate jdbc = new RecordingJdbcTemplate("campus_bike_wt_charlie");
 
     assertThatIllegalArgumentException()
         .isThrownBy(() -> TestDatabaseCleaner.clean(jdbc, "campus_bike"))
         .withMessageContaining("拒绝操作");
+    assertThat(jdbc.executeCalls).isZero();
     assertThat(jdbc.executedStatements).isEmpty();
   }
 
   private static final class RecordingJdbcTemplate extends JdbcTemplate {
     private final String database;
+    private final Connection connection;
+    private final List<String> queries = new ArrayList<>();
     private final List<String> executedStatements = new ArrayList<>();
+    private int executeCalls;
+    private int statementCreations;
 
     private RecordingJdbcTemplate(String database) {
       this.database = database;
+      this.connection =
+          (Connection)
+              Proxy.newProxyInstance(
+                  Connection.class.getClassLoader(),
+                  new Class<?>[] {Connection.class},
+                  new ConnectionHandler());
     }
 
     @Override
-    @SuppressWarnings("unchecked")
-    public <T> T queryForObject(String sql, Class<T> requiredType) {
-      if ("SELECT DATABASE()".equals(sql)) {
-        return (T) database;
+    public <T> T execute(ConnectionCallback<T> action) throws DataAccessException {
+      executeCalls++;
+      try {
+        return action.doInConnection(connection);
+      } catch (SQLException exception) {
+        throw new DataAccessException("fake connection failure", exception) {};
       }
-      throw new UnsupportedOperationException(sql);
     }
 
-    @Override
-    public int update(String sql) {
-      executedStatements.add(sql);
-      return 1;
+    private Object newStatement() {
+      statementCreations++;
+      return Proxy.newProxyInstance(
+          Statement.class.getClassLoader(),
+          new Class<?>[] {Statement.class},
+          new StatementHandler());
+    }
+
+    private Object newResultSet() {
+      return Proxy.newProxyInstance(
+          ResultSet.class.getClassLoader(),
+          new Class<?>[] {ResultSet.class},
+          new ResultSetHandler());
+    }
+
+    private final class ConnectionHandler implements InvocationHandler {
+      @Override
+      public Object invoke(Object proxy, Method method, Object[] args) {
+        return switch (method.getName()) {
+          case "createStatement" -> newStatement();
+          case "toString" -> "RecordingConnection";
+          case "hashCode" -> System.identityHashCode(proxy);
+          case "equals" -> proxy == args[0];
+          default -> null;
+        };
+      }
+    }
+
+    private final class StatementHandler implements InvocationHandler {
+      @Override
+      public Object invoke(Object proxy, Method method, Object[] args) {
+        return switch (method.getName()) {
+          case "executeQuery" -> {
+            queries.add((String) args[0]);
+            yield newResultSet();
+          }
+          case "executeUpdate", "execute" -> {
+            executedStatements.add((String) args[0]);
+            yield 1;
+          }
+          case "toString" -> "RecordingStatement";
+          case "hashCode" -> System.identityHashCode(proxy);
+          case "equals" -> proxy == args[0];
+          default -> null;
+        };
+      }
+    }
+
+    private final class ResultSetHandler implements InvocationHandler {
+      private boolean firstRowReturned;
+
+      @Override
+      public Object invoke(Object proxy, Method method, Object[] args) {
+        return switch (method.getName()) {
+          case "next" -> {
+            if (firstRowReturned) {
+              yield false;
+            }
+            firstRowReturned = true;
+            yield true;
+          }
+          case "getString" -> database;
+          case "toString" -> "RecordingResultSet";
+          case "hashCode" -> System.identityHashCode(proxy);
+          case "equals" -> proxy == args[0];
+          default -> null;
+        };
+      }
     }
   }
 }

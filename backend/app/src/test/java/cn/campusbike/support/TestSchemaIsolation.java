@@ -1,5 +1,9 @@
 package cn.campusbike.support;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -69,17 +73,17 @@ public final class TestSchemaIsolation {
     return schemaName;
   }
 
-  /** 将任意 taskId 规范化为 {@code campus_bike_wt_<id>}，并拒绝演示库/系统库名。 */
+  /**
+   * 将任意 taskId 规范化为 {@code campus_bike_wt_<sanitized>_<8位sha256>}，并拒绝演示库/系统库名。 原始 taskId 参与哈希，避免
+   * T-06 与 t_06 规范化后撞库。
+   */
   public static String worktreeSchemaForTaskId(String taskId) {
     if (taskId == null || taskId.isBlank()) {
       throw new IllegalArgumentException("taskId 不能为空");
     }
+    String trimmed = taskId.trim();
     String normalized =
-        taskId
-            .trim()
-            .toLowerCase(Locale.ROOT)
-            .replaceAll("[^a-z0-9]+", "_")
-            .replaceAll("^_+|_+$", "");
+        trimmed.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
     if (normalized.isEmpty()) {
       throw new IllegalArgumentException("taskId 规范化后为空: " + taskId);
     }
@@ -91,8 +95,18 @@ public final class TestSchemaIsolation {
     if (normalized.length() > MAX_TASK_ID_LENGTH) {
       throw new IllegalArgumentException("taskId 过长（上限 " + MAX_TASK_ID_LENGTH + " 字符）: " + taskId);
     }
-    String schema = WORKTREE_SCHEMA_PREFIX + normalized;
+    String schema = WORKTREE_SCHEMA_PREFIX + normalized + "_" + shortHash(trimmed);
     return requireSafeTestSchema(schema);
+  }
+
+  private static String shortHash(String value) {
+    try {
+      byte[] digest =
+          MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+      return HexFormat.of().formatHex(digest, 0, 4);
+    } catch (NoSuchAlgorithmException exception) {
+      throw new IllegalStateException("当前 JVM 不支持 SHA-256", exception);
+    }
   }
 
   /** 从 JDBC URL 提取数据库名并校验为安全测试库。 */

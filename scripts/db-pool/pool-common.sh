@@ -42,7 +42,62 @@ is_protected_schema() {
   esac
 }
 
-# 将任意 taskId 规范化为 campus_bike_wt_<id>；拒绝演示库、系统库及含 demo/prod 的输入。
+trim_task_id() {
+  printf '%s' "${1:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
+}
+
+# 对原始 taskId（trim 后，区分大小写与分隔符）计算确定性 SHA-256 前 8 位十六进制，防止 T-06 与 t_06 撞库。
+task_id_hash8() {
+  local trimmed="${1:-}"
+  local digest=""
+  if command -v shasum >/dev/null 2>&1; then
+    digest="$(printf '%s' "$trimmed" | shasum -a 256 | awk '{print substr($1,1,8)}')"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    digest="$(printf '%s' "$trimmed" | sha256sum | awk '{print substr($1,1,8)}')"
+  elif command -v openssl >/dev/null 2>&1; then
+    digest="$(printf '%s' "$trimmed" | openssl dgst -sha256 -r | awk '{print substr($1,1,8)}')"
+  else
+    err "未找到可用的 SHA-256 工具（shasum/sha256sum/openssl）"
+    return 1
+  fi
+  case "$digest" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+    *)
+      err "计算 taskId 哈希失败: ${digest}"
+      return 1
+      ;;
+  esac
+  printf '%s\n' "$digest"
+}
+
+# 严格校验 MySQL 用户名白名单，避免任意字符进入 root SQL。
+require_valid_pool_user() {
+  local user="${1:-}"
+  if [[ -z "$user" || "${#user}" -gt 32 ]]; then
+    err "非法 MySQL 用户名（仅允许 [A-Za-z0-9_]{1,32}）: ${user}"
+    return 1
+  fi
+  case "$user" in
+    *[!A-Za-z0-9_]*)
+      err "非法 MySQL 用户名（仅允许 [A-Za-z0-9_]{1,32}）: ${user}"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+validate_pool_password() {
+  local password="${1:-}"
+  case "$password" in
+    *$'\n'* | *$'\r'*)
+      err "POOL_APP_PASSWORD 不得包含换行或回车字符"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+# 将任意 taskId 规范化为 campus_bike_wt_<id>_<8hex>；拒绝演示库、系统库及含 demo/prod 的输入。
 normalize_task_id() {
   local raw="${1:-}"
   if [[ -z "${raw//[[:space:]]/}" ]]; then
@@ -50,7 +105,7 @@ normalize_task_id() {
     return 1
   fi
   local trimmed
-  trimmed="$(printf '%s' "$raw" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  trimmed="$(trim_task_id "$raw")"
   local lowered
   lowered="$(printf '%s' "$trimmed" | tr '[:upper:]' '[:lower:]')"
   local normalized
@@ -95,9 +150,12 @@ assert_safe_worktree_schema() {
 
 # 严格由 taskId 派生隔离库名，永不接受调用方直接传入的完整库名。
 schema_for_task_id() {
-  local task_id
-  task_id="$(normalize_task_id "${1:-}")" || return 1
-  assert_safe_worktree_schema "${POOL_DB_PREFIX}${task_id}"
+  local raw="${1:-}"
+  local task_id trimmed hash
+  task_id="$(normalize_task_id "$raw")" || return 1
+  trimmed="$(trim_task_id "$raw")"
+  hash="$(task_id_hash8 "$trimmed")" || return 1
+  assert_safe_worktree_schema "${POOL_DB_PREFIX}${task_id}_${hash}"
 }
 
 resolve_temurin_java_home() {
@@ -191,6 +249,10 @@ mysql_ping_quick() {
     mysqladmin --protocol=TCP --host=127.0.0.1 --user=root ping --silent >/dev/null 2>&1
 }
 
-sql_escape_single_quotes() {
-  printf '%s' "${1:-}" | sed "s/'/''/g"
+# 按 MySQL 字符串字面量规则转义：先转义反斜杠，再转义单引号（'' 形式）。
+sql_escape_string_literal() {
+  printf '%s' "${1:-}" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
 }
+
+require_valid_pool_user "$POOL_APP_USER" || exit 1
+validate_pool_password "$POOL_APP_PASSWORD" || exit 1

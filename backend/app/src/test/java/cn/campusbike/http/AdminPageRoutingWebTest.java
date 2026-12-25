@@ -53,6 +53,15 @@ class AdminPageRoutingWebTest {
                   .build(),
               HttpResponse.BodyHandlers.ofString());
       assertThat(missing.statusCode()).isEqualTo(404);
+
+      HttpResponse<String> nonGet =
+          client.send(
+              HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/stations"))
+                  .POST(HttpRequest.BodyPublishers.noBody())
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(nonGet.statusCode()).isNotEqualTo(200);
+      assertThat(nonGet.body()).doesNotContain("test-index-page");
     }
   }
 

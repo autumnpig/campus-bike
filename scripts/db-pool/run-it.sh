@@ -71,6 +71,7 @@ mvn_args+=(
   -pl app -am test-compile failsafe:integration-test failsafe:verify
   "-Dit.test=${it_filter}"
   -DfailIfNoTests=false
+  -Dfailsafe.failIfNoSpecifiedTests=false
 )
 
 if [[ "$dry_run" == "1" ]]; then
@@ -94,8 +95,38 @@ if ! "$SCRIPT_DIR/pool-up.sh"; then
   die "MySQL 池未就绪"
 fi
 
-acquire_output="$("$SCRIPT_DIR/schema-acquire.sh" "$task_id")"
-eval "$acquire_output"
+acquire_output="$("$SCRIPT_DIR/schema-acquire.sh" "$task_id")" || die "获取隔离库失败: $schema"
+DB_TEST_URL=""
+DB_TEST_USER=""
+DB_TEST_PASSWORD=""
+have_url=0
+have_user=0
+have_password=0
+while IFS='=' read -r key value; do
+  case "$key" in
+    DB_TEST_URL)
+      DB_TEST_URL="$value"
+      have_url=1
+      ;;
+    DB_TEST_USER)
+      DB_TEST_USER="$value"
+      have_user=1
+      ;;
+    DB_TEST_PASSWORD)
+      DB_TEST_PASSWORD="$value"
+      have_password=1
+      ;;
+    "")
+      ;;
+    *)
+      die "schema-acquire 输出包含未知键: $key"
+      ;;
+  esac
+done <<< "$acquire_output"
+if [[ "$have_url" != "1" || "$have_user" != "1" || "$have_password" != "1" ]]; then
+  die "schema-acquire 输出缺少 DB_TEST_URL / DB_TEST_USER / DB_TEST_PASSWORD"
+fi
+export DB_TEST_URL DB_TEST_USER DB_TEST_PASSWORD
 export CAMPUS_TEST_ADMIN_PASSWORD="$test_admin_password"
 
 cleanup() {
