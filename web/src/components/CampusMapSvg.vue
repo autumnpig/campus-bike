@@ -9,11 +9,10 @@
  *   调度车采用紧凑圆角胶囊标签（小货车 SVG + #01 · 载货/容量）。
  * - 图例与图层开关收拢至右下角极简浮窗按钮，绝不拥挤底部悬浮栏。
  */
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   Building2,
   Grid2x2,
-  Info,
   Layers,
   Minus,
   Plus,
@@ -83,6 +82,27 @@ import {
   resolveTruckPosition,
   stageForTruckState,
 } from "../utils/truckInterpolation";
+import {
+  buildRoundedPolylinePath,
+  computeCtmScale,
+  computeDockedTruckOffset,
+  computeSafeLabelPoint,
+  deriveDefaultStudentFlows,
+  LABEL_MIN_STATION_CLEARANCE_PX,
+  laneScreenOffsetPx,
+  laneScreenWidthPx,
+  MAP_SEMANTIC_COLORS,
+  mergeStudentFlowsBySegment,
+  offsetPolylineByScreenPx,
+  parseStationNumericId,
+  resolveZoomTier,
+  screenToUser,
+  STATION_SCREEN_RADIUS_PX,
+  TRUCK_DOCK_OFFSET_PX,
+  type InventoryDeltaItem,
+  type StudentFlowItem,
+  type ZoomTier,
+} from "../utils/mapFlowLayers";
 
 const props = withDefaults(
   defineProps<{
@@ -107,6 +127,14 @@ const props = withDefaults(
     immersive?: boolean;
     /** 左侧任务面板是否收起，用于自动微调安全居中视野。 */
     leftPanelCollapsed?: boolean;
+    /** 学生步行/骑行流动列表；未传时在 real-campus 下按站点状态与仿真时段自动推导。 */
+    studentFlows?: StudentFlowItem[];
+    /** 站点库存变化浮标（学生借/还、调度装/卸）。 */
+    inventoryDeltas?: InventoryDeltaItem[];
+    /** 需高亮的站点数字编号列表（如首屏早八引导同时高亮缺车宿舍/供车宿舍/教学楼）。 */
+    highlightedStationIds?: number[];
+    /** 当前仿真时间标签（如 "07:30"），用于自动推导早高峰/下课潮汐。 */
+    simTimeLabel?: string;
   }>(),
   {
     selectedStationId: null,
@@ -122,6 +150,10 @@ const props = withDefaults(
     layoutMode: "schematic",
     immersive: false,
     leftPanelCollapsed: false,
+    studentFlows: undefined,
+    inventoryDeltas: () => [],
+    highlightedStationIds: () => [],
+    simTimeLabel: "",
   },
 );
 
@@ -138,10 +170,30 @@ const isRealCampus = computed(
     props.map?.scenarioVersion === "nuist-pukou-v1",
 );
 
-const STATION_RADIUS = computed(() => (isRealCampus.value ? 18 : 32));
-const STATION_HIT_RADIUS = computed(() => (isRealCampus.value ? 28 : 57));
-const ROUTE_LOADED_WIDTH = computed(() => (isRealCampus.value ? 3 : 4));
-const ROUTE_EMPTY_WIDTH = 2.5;
+const STATION_RADIUS = computed(() =>
+  isRealCampus.value
+    ? screenToUser(STATION_SCREEN_RADIUS_PX, ctmScale.value)
+    : 32,
+);
+const STATION_HIT_RADIUS = computed(() =>
+  isRealCampus.value ? screenToUser(20, ctmScale.value) : 57,
+);
+const ROUTE_LOADED_WIDTH = computed(() =>
+  isRealCampus.value
+    ? screenToUser(
+        laneScreenWidthPx("DISPATCH", zoomTier.value),
+        ctmScale.value,
+      )
+    : 4,
+);
+const ROUTE_EMPTY_WIDTH = computed(() =>
+  isRealCampus.value
+    ? screenToUser(
+        laneScreenWidthPx("DISPATCH", zoomTier.value),
+        ctmScale.value,
+      )
+    : 2.5,
+);
 const ROAD_MAIN_WIDTH = 4;
 const ROAD_BRANCH_WIDTH = 2;
 
@@ -156,11 +208,19 @@ const ZOOM_EDGE_EPSILON = 0.0005;
 
 /* ---------------------------- 图层与视图控制 ---------------------------- */
 
+const svgRef = ref<SVGSVGElement | null>(null);
+const svgRectSize = ref({ width: 0, height: 0 });
+let resizeObserver: ResizeObserver | null = null;
+
 const showStandardLayer = ref(true);
 const showBuildings = ref(true);
 const showGrid = ref(false);
+const showWalkLayer = ref(true);
+const showBikeLayer = ref(true);
+const showDispatchLayer = ref(true);
 const layerMenuOpen = ref(false);
-const legendOpen = ref(false);
+const focusedTruckId = ref<string | null>(null);
+const focusedRouteTripId = ref<string | null>(null);
 const zoom = ref(1);
 const panX = ref(0);
 const panY = ref(0);
@@ -168,6 +228,75 @@ const dragging = ref(false);
 let dragOrigin = { clientX: 0, clientY: 0, panX: 0, panY: 0 };
 
 const zoomPercent = computed(() => `${Math.round(zoom.value * 100)}%`);
+const zoomTier = computed<ZoomTier>(() => resolveZoomTier(zoom.value));
+const effectiveShowWalk = computed(
+  () => showWalkLayer.value && zoomTier.value !== "overview",
+);
+
+const ctmScale = computed(() => {
+  const svg = svgRef.value;
+  let rectWidth = svgRectSize.value.width;
+  let rectHeight = svgRectSize.value.height;
+  let screenCtmA: number | null = null;
+  if (svg) {
+    if (rectWidth <= 0 || rectHeight <= 0) {
+      const rect = svg.getBoundingClientRect?.();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        rectWidth = rect.width;
+        rectHeight = rect.height;
+      }
+    }
+    try {
+      const ctm = svg.getScreenCTM?.();
+      if (ctm && Number.isFinite(ctm.a) && ctm.a > 0) {
+        screenCtmA = ctm.a;
+      }
+    } catch {
+      // jsdom 环境未实现 getScreenCTM 时安全回退
+    }
+  }
+  return computeCtmScale({
+    zoom: zoom.value,
+    viewWidth: viewWidth.value,
+    viewHeight: viewHeight.value,
+    rectWidth,
+    rectHeight,
+    screenCtmA,
+  });
+});
+
+function px(screenPx: number): number {
+  return screenToUser(screenPx, ctmScale.value);
+}
+
+function syncSvgRect() {
+  const svg = svgRef.value;
+  if (!svg) return;
+  const rect = svg.getBoundingClientRect?.();
+  if (rect && rect.width > 0 && rect.height > 0) {
+    svgRectSize.value = { width: rect.width, height: rect.height };
+  }
+}
+
+onMounted(() => {
+  syncSvgRect();
+  if (typeof ResizeObserver !== "undefined" && svgRef.value) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) {
+        svgRectSize.value = { width, height };
+      }
+    });
+    resizeObserver.observe(svgRef.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
 
 /**
  * 极简悬浮 HUD 下右侧抽屉默认隐藏，仅左侧有 300px 任务池（可折叠），
@@ -466,27 +595,27 @@ const bubblePalette: Readonly<
   >
 > = {
   NORMAL: {
-    stroke: "#10B981",
-    fill: "#ECFDF5",
-    text: "#065F46",
-    pulse: "#10B981",
+    stroke: MAP_SEMANTIC_COLORS.dropoff,
+    fill: "#F0F9FF",
+    text: "#0369A1",
+    pulse: MAP_SEMANTIC_COLORS.dropoff,
   },
   BACKLOG: {
-    stroke: "#F59E0B",
-    fill: "#FFFBEB",
-    text: "#92400E",
-    pulse: "#F59E0B",
+    stroke: MAP_SEMANTIC_COLORS.surplus,
+    fill: "#F0FDF4",
+    text: "#166534",
+    pulse: MAP_SEMANTIC_COLORS.surplus,
   },
   SHORTAGE: {
-    stroke: "#EF4444",
+    stroke: MAP_SEMANTIC_COLORS.shortage,
     fill: "#FEF2F2",
-    text: "#B91C1C",
-    pulse: "#EF4444",
+    text: "#991B1B",
+    pulse: MAP_SEMANTIC_COLORS.shortage,
   },
 };
 
-/** 3 辆调度车按翡翠绿 / 琥珀橙 / 湖水蓝区分视觉识别色。 */
-const TRUCK_COLORS: readonly string[] = ["#10B981", "#F59E0B", "#0EA5E9"];
+/** 调度运输车暖色系（暖橙 / 琥珀 / 珊瑚红），严禁蓝/灰以免与骑行/步行混淆。 */
+const TRUCK_COLORS: readonly string[] = MAP_SEMANTIC_COLORS.dispatchPalette;
 
 const REAL_BUILDING_STYLE: Readonly<
   Record<
@@ -794,6 +923,7 @@ const buildingViews = computed<BuildingView[]>(() => {
 
 interface StationView {
   id: string;
+  numericId: number | null;
   code: string;
   name: string;
   area: string;
@@ -810,6 +940,7 @@ interface StationView {
   color: string;
   bubble: { stroke: string; fill: string; text: string; pulse: string };
   selected: boolean;
+  highlighted: boolean;
   ariaLabel: string;
   label: LabelPlacement;
   labelText: string;
@@ -847,6 +978,7 @@ const stationViews = computed<StationView[]>(() => {
   const nodes = nodesById.value;
   const refs = stationNodeIds.value;
   const items: Omit<StationView, "label">[] = [];
+  const highlightedSet = new Set(props.highlightedStationIds);
   for (const item of props.stations) {
     const nodeId = refs.get(item.stationId) ?? item.code;
     const node = nodes.get(nodeId);
@@ -855,8 +987,11 @@ const stationViews = computed<StationView[]>(() => {
     }
     const point = projectMapNode(node);
     const semantics = stationSemantics(item);
+    const numericId =
+      parseStationNumericId(item.code) ?? parseStationNumericId(item.stationId);
     items.push({
       id: item.stationId,
+      numericId,
       code: item.code,
       name: item.name,
       area: item.area,
@@ -873,6 +1008,7 @@ const stationViews = computed<StationView[]>(() => {
       color: schematicColor[semantics],
       bubble: bubblePalette[semantics],
       selected: props.selectedStationId === item.stationId,
+      highlighted: numericId !== null && highlightedSet.has(numericId),
       ariaLabel: stationAriaLabel(item, semantics),
       labelText: isRealCampus.value ? item.name : `${item.code} ${item.onHand}`,
     });
@@ -1000,49 +1136,16 @@ interface RouteBadge {
 
 interface RouteView {
   tripId: string;
+  ownerTruckId: string | null;
   color: string;
   selected: boolean;
+  dimmed: boolean;
   emptyPath: string;
   loadedPath: string;
   loadedArrows: RouteArrow[];
+  labelPoint: { x: number; y: number; text: string } | null;
   legs: RouteLeg[];
   badges: RouteBadge[];
-}
-
-/** 将折线点列转换为带平滑圆角拐点的 SVG Path（二次贝塞尔曲线 Q）。 */
-function buildRoundedPolylinePath(
-  pts: readonly { x: number; y: number }[],
-  radius = 8,
-): string {
-  if (pts.length < 2) {
-    return "";
-  }
-  if (pts.length === 2) {
-    return `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y}`;
-  }
-  const cmds: string[] = [`M ${pts[0].x} ${pts[0].y}`];
-  for (let i = 1; i < pts.length - 1; i += 1) {
-    const prev = pts[i - 1];
-    const curr = pts[i];
-    const next = pts[i + 1];
-    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
-    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
-    if (d1 < 1 || d2 < 1) {
-      cmds.push(`L ${curr.x} ${curr.y}`);
-      continue;
-    }
-    const r = Math.min(radius, d1 * 0.36, d2 * 0.36);
-    const inX = curr.x - ((curr.x - prev.x) / d1) * r;
-    const inY = curr.y - ((curr.y - prev.y) / d1) * r;
-    const outX = curr.x + ((next.x - curr.x) / d2) * r;
-    const outY = curr.y + ((next.y - curr.y) / d2) * r;
-    cmds.push(
-      `L ${inX.toFixed(1)} ${inY.toFixed(1)} Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${outX.toFixed(1)} ${outY.toFixed(1)}`,
-    );
-  }
-  const last = pts[pts.length - 1];
-  cmds.push(`L ${last.x} ${last.y}`);
-  return cmds.join(" ");
 }
 
 /** 汇总所有需要在地图上展示的激活趟次路线（去重，选中路线置顶）。 */
@@ -1097,10 +1200,19 @@ function buildRouteViewFor(
   const ownerIndex = props.trucks.findIndex(
     (truck) => truck.activeTripId === route.tripId,
   );
+  const ownerTruckId = ownerIndex >= 0 ? props.trucks[ownerIndex].id : null;
   const routeColor =
     ownerIndex >= 0
       ? colorForTruck(props.trucks[ownerIndex], ownerIndex)
-      : "#10B981";
+      : MAP_SEMANTIC_COLORS.dispatch;
+  const isTruckFocused =
+    focusedTruckId.value !== null && ownerTruckId === focusedTruckId.value;
+  const isRouteFocused =
+    focusedRouteTripId.value !== null &&
+    route.tripId === focusedRouteTripId.value;
+  const hasAnyFocus =
+    focusedTruckId.value !== null || focusedRouteTripId.value !== null;
+  const dimmed = hasAnyFocus && !isTruckFocused && !isRouteFocused;
 
   const badges: RouteBadge[] = [];
   for (const stop of route.stops) {
@@ -1125,13 +1237,52 @@ function buildRouteViewFor(
     if (!expanded) {
       return null;
     }
+    const dispatchOffsetPx = laneScreenOffsetPx("DISPATCH", zoomTier.value);
+    const offsetEmpty = offsetPolylineByScreenPx(
+      expanded.emptyPoints,
+      dispatchOffsetPx,
+      ctmScale.value,
+    );
+    const offsetLoaded = offsetPolylineByScreenPx(
+      expanded.loadedPoints,
+      dispatchOffsetPx,
+      ctmScale.value,
+    );
+    const totalQty = route.stops.reduce((sum, s) => sum + s.quantity, 0);
+    const firstPt = offsetLoaded[0];
+    const lastPt = offsetLoaded[offsetLoaded.length - 1];
+    const safePt =
+      firstPt && lastPt
+        ? computeSafeLabelPoint(
+            offsetLoaded,
+            firstPt,
+            lastPt,
+            ctmScale.value,
+            LABEL_MIN_STATION_CLEARANCE_PX,
+          )
+        : null;
     return {
       tripId: route.tripId,
+      ownerTruckId,
       color: routeColor,
-      selected,
-      emptyPath: buildRoundedPolylinePath(expanded.emptyPoints, 7),
-      loadedPath: buildRoundedPolylinePath(expanded.loadedPoints, 8),
-      loadedArrows: sampleArrowsAlongPolyline(expanded.loadedPoints, 96),
+      selected: selected || isTruckFocused || isRouteFocused,
+      dimmed,
+      emptyPath: buildRoundedPolylinePath(offsetEmpty, px(7)),
+      loadedPath: buildRoundedPolylinePath(offsetLoaded, px(8)),
+      loadedArrows: sampleArrowsAlongPolyline(
+        offsetLoaded,
+        Math.max(48, px(96)),
+      ),
+      labelPoint: safePt
+        ? {
+            x: safePt.x,
+            y: safePt.y,
+            text:
+              zoomTier.value === "detail"
+                ? `${route.tripId} · ${totalQty}辆`
+                : `${totalQty}辆`,
+          }
+        : null,
       legs: [],
       badges,
     };
@@ -1181,11 +1332,14 @@ function buildRouteViewFor(
 
   return {
     tripId: route.tripId,
+    ownerTruckId,
     color: routeColor,
     selected,
+    dimmed,
     emptyPath: buildRoundedPolylinePath(emptyPts, 16),
     loadedPath: buildRoundedPolylinePath(loadedPts, 18),
     loadedArrows: [],
+    labelPoint: null,
     legs,
     badges,
   };
@@ -1210,6 +1364,148 @@ const routeView = computed<RouteView | null>(
   () => routeViews.value[routeViews.value.length - 1] ?? null,
 );
 
+/* ------------------------------ 学生流动层 ------------------------------ */
+
+interface StudentFlowView {
+  key: string;
+  mode: "WALK" | "RIDE";
+  fromStationId: number;
+  toStationId: number;
+  count: number;
+  path: string;
+  color: string;
+  strokeWidth: number;
+  dashArray: string | undefined;
+  arrow: RouteArrow | null;
+  iconPoint: { x: number; y: number } | null;
+  dimmed: boolean;
+  highlighted: boolean;
+}
+
+const stationByNumericId = computed(() => {
+  const map = new Map<number, StationView>();
+  for (const st of stationViews.value) {
+    if (st.numericId !== null) {
+      map.set(st.numericId, st);
+    }
+  }
+  return map;
+});
+
+const rawStudentFlows = computed<StudentFlowItem[]>(() => {
+  if (props.studentFlows !== undefined) {
+    return props.studentFlows;
+  }
+  if (!isRealCampus.value) {
+    return [];
+  }
+  return deriveDefaultStudentFlows(props.stations, props.simTimeLabel);
+});
+
+const studentFlowViews = computed<StudentFlowView[]>(() => {
+  const byNum = stationByNumericId.value;
+  if (byNum.size === 0 || rawStudentFlows.value.length === 0) {
+    return [];
+  }
+  const merged = mergeStudentFlowsBySegment(rawStudentFlows.value);
+  const selectedNum = selectedStation.value?.numericId ?? null;
+  const views: StudentFlowView[] = [];
+  for (const flow of merged) {
+    if (flow.mode === "RIDE" && !showBikeLayer.value) {
+      continue;
+    }
+    if (flow.mode === "WALK" && !effectiveShowWalk.value) {
+      continue;
+    }
+    const from = byNum.get(flow.fromStationId);
+    const to = byNum.get(flow.toStationId);
+    if (!from || !to) {
+      continue;
+    }
+    const offsetPx = laneScreenOffsetPx(flow.mode, zoomTier.value);
+    const pts = offsetPolylineByScreenPx(
+      [
+        { x: from.x, y: from.y },
+        { x: to.x, y: to.y },
+      ],
+      offsetPx,
+      ctmScale.value,
+    );
+    const widthScreen = laneScreenWidthPx(flow.mode, zoomTier.value);
+    const strokeWidth = screenToUser(Math.max(2, widthScreen), ctmScale.value);
+    const safePt = computeSafeLabelPoint(
+      pts,
+      { x: from.x, y: from.y },
+      { x: to.x, y: to.y },
+      ctmScale.value,
+      LABEL_MIN_STATION_CLEARANCE_PX,
+    );
+    const related =
+      selectedNum !== null &&
+      (flow.fromStationId === selectedNum || flow.toStationId === selectedNum);
+    views.push({
+      key: flow.key,
+      mode: flow.mode,
+      fromStationId: flow.fromStationId,
+      toStationId: flow.toStationId,
+      count: flow.count,
+      path: buildRoundedPolylinePath(pts, px(8)),
+      color:
+        flow.mode === "RIDE"
+          ? MAP_SEMANTIC_COLORS.bike
+          : MAP_SEMANTIC_COLORS.walk,
+      strokeWidth,
+      dashArray:
+        flow.mode === "WALK"
+          ? `${px(4).toFixed(1)} ${px(4).toFixed(1)}`
+          : undefined,
+      arrow:
+        flow.mode === "RIDE" && safePt
+          ? { x: safePt.x, y: safePt.y, angle: safePt.angle }
+          : null,
+      iconPoint: safePt ? { x: safePt.x, y: safePt.y } : null,
+      highlighted: related,
+      dimmed: selectedNum !== null && !related,
+    });
+  }
+  return views;
+});
+
+interface InventoryDeltaView {
+  id: string;
+  x: number;
+  y: number;
+  label: string;
+  kind: "student" | "dispatch";
+  delta: number;
+}
+
+const inventoryDeltaViews = computed<InventoryDeltaView[]>(() => {
+  if (!props.inventoryDeltas.length) {
+    return [];
+  }
+  const byNum = stationByNumericId.value;
+  const offsetMap = new Map<number, number>();
+  const views: InventoryDeltaView[] = [];
+  for (const item of props.inventoryDeltas) {
+    const st = byNum.get(item.stationId);
+    if (!st) {
+      continue;
+    }
+    const idx = offsetMap.get(item.stationId) ?? 0;
+    offsetMap.set(item.stationId, idx + 1);
+    views.push({
+      id: item.id,
+      x: st.x,
+      y: st.y - STATION_RADIUS.value - px(14 + idx * 18),
+      label: item.label,
+      kind: item.kind,
+      delta: item.delta,
+    });
+  }
+  return views;
+});
+
 /* --------------------------------- 调度车 -------------------------------- */
 
 interface TruckView {
@@ -1223,6 +1519,9 @@ interface TruckView {
   capacity: number;
   x: number;
   y: number;
+  leaderFrom: { x: number; y: number } | null;
+  leaderTo: { x: number; y: number } | null;
+  dockedStationId: string | null;
   blocked: boolean;
   semantics: "IN_TRANSIT" | "FAULT" | "IDLE";
   snapped: boolean;
@@ -1329,6 +1628,25 @@ const truckViews = computed<TruckView[]>(() => {
     if (x === null || y === null) {
       return;
     }
+    let finalX = x;
+    let finalY = y;
+    let leaderFrom: { x: number; y: number } | null = null;
+    let leaderTo: { x: number; y: number } | null = null;
+    let dockedStationId: string | null = null;
+    if (isRealCampus.value) {
+      const placed = computeDockedTruckOffset(
+        { x, y },
+        stationViews.value,
+        ctmScale.value,
+        { x: NUIST_REAL_WIDTH / 2, y: NUIST_REAL_HEIGHT / 2 },
+        TRUCK_DOCK_OFFSET_PX,
+      );
+      finalX = placed.x;
+      finalY = placed.y;
+      leaderFrom = placed.leaderFrom;
+      leaderTo = placed.leaderTo;
+      dockedStationId = placed.dockedStationId;
+    }
     const blocked = truck.state === "BLOCKED";
     const stateLabel = TRUCK_STATE_LABEL[truck.state];
     const semantics: TruckView["semantics"] = blocked
@@ -1345,8 +1663,11 @@ const truckViews = computed<TruckView[]>(() => {
       stateLabel,
       cargo: truck.cargo,
       capacity: truck.capacity,
-      x,
-      y,
+      x: finalX,
+      y: finalY,
+      leaderFrom,
+      leaderTo,
+      dockedStationId,
       blocked,
       semantics,
       snapped,
@@ -1361,6 +1682,34 @@ const truckViews = computed<TruckView[]>(() => {
     });
   });
   return views;
+});
+
+function handleSelectStation(stationId: string) {
+  focusedTruckId.value = null;
+  focusedRouteTripId.value = null;
+  emit("select-station", stationId);
+}
+
+function handleSelectTruck(truckId: string) {
+  focusedTruckId.value = focusedTruckId.value === truckId ? null : truckId;
+  focusedRouteTripId.value = null;
+  emit("select-truck", truckId);
+}
+
+function handleSelectRoute(rv: RouteView) {
+  focusedRouteTripId.value =
+    focusedRouteTripId.value === rv.tripId ? null : rv.tripId;
+  focusedTruckId.value = rv.ownerTruckId;
+  if (rv.ownerTruckId) {
+    emit("select-truck", rv.ownerTruckId);
+  }
+}
+
+const hudLeftOffsetStyle = computed(() => {
+  if (props.immersive && !props.leftPanelCollapsed) {
+    return { left: "324px" };
+  }
+  return { left: "12px" };
 });
 
 const svgStyle = computed(() =>
@@ -1398,6 +1747,7 @@ function arrowTransform(arrow: RouteArrow): string {
   <div class="campus-map" :class="{ 'campus-map--immersive': immersive }">
     <div v-if="map" class="map-canvas-frame">
       <svg
+        ref="svgRef"
         class="campus-map-svg"
         :class="{
           'is-pannable': zoom > 1,
@@ -1731,6 +2081,53 @@ function arrowTransform(arrow: RouteArrow): string {
                 stroke-linejoin="round"
               />
             </g>
+          </g>
+
+          <g
+            v-else
+            class="fallback-road-layer"
+            data-testid="fallback-road-layer"
+          >
+            <path
+              v-for="(d, idx) in NUIST_HIGHWAYS_FOOTWAYS"
+              :key="`fbf-${idx}`"
+              :d="d"
+              fill="none"
+              stroke="#CBD5E1"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              v-for="(d, idx) in NUIST_HIGHWAYS_SERVICE"
+              :key="`fbs-${idx}`"
+              :d="d"
+              fill="none"
+              stroke="#94A3B8"
+              stroke-width="2.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              v-for="(d, idx) in NUIST_HIGHWAYS_CAMPUS"
+              :key="`fbc-${idx}`"
+              :d="d"
+              fill="none"
+              stroke="#64748B"
+              stroke-width="4.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              v-for="(d, idx) in NUIST_HIGHWAYS_MAIN"
+              :key="`fbm-${idx}`"
+              :d="d"
+              fill="none"
+              stroke="#475569"
+              stroke-width="7.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
           </g>
 
           <!-- 可选 200 米参考坐标网 -->
@@ -2149,26 +2546,34 @@ function arrowTransform(arrow: RouteArrow): string {
           </g>
         </template>
 
-        <!-- =================== 仅激活调度趟次的真实贴路动态路径层 =================== -->
+        <!-- =================== 2. 路线与流向层（可点；在站点圆外命中） =================== -->
         <g
-          v-if="routeViews.length > 0"
+          v-if="showDispatchLayer && routeViews.length > 0"
           class="route-layer"
           data-testid="route-layer"
+          :data-zoom-tier="zoomTier"
         >
           <!-- real-campus：1~3 条激活车辆路线严格沿真实校内道路折线渲染 -->
           <template v-if="isRealCampus">
             <g
               v-for="rv in routeViews"
               :key="rv.tripId"
-              :opacity="rv.selected ? 1 : 0.72"
+              class="dispatch-route-item"
+              :data-trip-id="rv.tripId"
+              :data-owner-truck-id="rv.ownerTruckId ?? ''"
+              :data-focused="rv.selected && !rv.dimmed ? 'true' : 'false'"
+              :opacity="rv.dimmed ? 0.25 : rv.selected ? 1 : 0.78"
+              style="cursor: pointer"
+              @click.stop="handleSelectRoute(rv)"
             >
               <g v-if="rv.emptyPath" data-route-leg="EMPTY">
                 <path
                   :d="rv.emptyPath"
                   fill="none"
-                  stroke="#64748B"
+                  :stroke="rv.color"
+                  stroke-opacity="0.72"
                   :stroke-width="ROUTE_EMPTY_WIDTH"
-                  stroke-dasharray="6 5"
+                  :stroke-dasharray="`${px(6).toFixed(1)} ${px(4).toFixed(1)}`"
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 />
@@ -2178,8 +2583,8 @@ function arrowTransform(arrow: RouteArrow): string {
                   :d="rv.loadedPath"
                   fill="none"
                   :stroke="rv.color"
-                  stroke-width="7.5"
-                  stroke-opacity="0.18"
+                  :stroke-width="ROUTE_LOADED_WIDTH + px(4)"
+                  stroke-opacity="0.16"
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 />
@@ -2197,8 +2602,8 @@ function arrowTransform(arrow: RouteArrow): string {
                   :d="rv.loadedPath"
                   fill="none"
                   stroke="#FFFFFF"
-                  stroke-width="1.6"
-                  stroke-dasharray="5 15"
+                  :stroke-width="px(1.2)"
+                  :stroke-dasharray="`${px(5).toFixed(1)} ${px(13).toFixed(1)}`"
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 />
@@ -2206,12 +2611,38 @@ function arrowTransform(arrow: RouteArrow): string {
                   v-for="(arr, idx) in rv.loadedArrows"
                   :key="`arr-${rv.tripId}-${idx}`"
                   data-route-arrow
-                  points="-4.5 -3.4 4.8 0 -4.5 3.4"
+                  points="-3 -3 3 0 -3 3"
                   :fill="rv.color"
                   stroke="#FFFFFF"
-                  stroke-width="0.9"
-                  :transform="arrowTransform(arr)"
+                  :stroke-width="px(0.8)"
+                  :transform="`translate(${arr.x} ${arr.y}) rotate(${arr.angle}) scale(${px(1)})`"
                 />
+              </g>
+              <g
+                v-if="rv.labelPoint"
+                class="route-task-label"
+                data-testid="route-task-label"
+                :transform="`translate(${rv.labelPoint.x} ${rv.labelPoint.y})`"
+              >
+                <rect
+                  :x="px(-32)"
+                  :y="px(-9)"
+                  :width="px(64)"
+                  :height="px(18)"
+                  :rx="px(9)"
+                  fill="#FFFFFF"
+                  :stroke="rv.color"
+                  :stroke-width="px(1.2)"
+                />
+                <text
+                  :font-size="px(10)"
+                  font-weight="700"
+                  :fill="rv.color"
+                  text-anchor="middle"
+                  dominant-baseline="central"
+                >
+                  {{ rv.labelPoint.text }}
+                </text>
               </g>
               <g
                 v-for="badge in rv.badges"
@@ -2220,18 +2651,20 @@ function arrowTransform(arrow: RouteArrow): string {
                 :data-stop-no="badge.stopNo"
               >
                 <circle
-                  :cx="badge.x + 14"
-                  :cy="badge.y - 14"
-                  r="8.5"
+                  :cx="badge.x + px(14)"
+                  :cy="badge.y - px(14)"
+                  :r="px(8.5)"
                   :fill="rv.color"
                   stroke="#FFFFFF"
-                  stroke-width="2"
+                  :stroke-width="px(1.8)"
                 />
                 <text
                   class="stop-badge-text"
-                  :x="badge.x + 14"
-                  :y="badge.y - 14 + 3.5"
+                  :x="badge.x + px(14)"
+                  :y="badge.y - px(14)"
+                  :font-size="px(9.5)"
                   text-anchor="middle"
+                  dominant-baseline="central"
                 >
                   {{ badge.stopNo }}
                 </text>
@@ -2311,189 +2744,86 @@ function arrowTransform(arrow: RouteArrow): string {
           </template>
         </g>
 
-        <!-- =================== 站点层：real-campus 全圆形气泡节点 =================== -->
-        <g class="station-layer">
+        <!-- 学生流动路径层（步行灰虚线 / 骑行蓝实线） -->
+        <g
+          v-if="studentFlowViews.length > 0"
+          class="student-flow-layer"
+          data-testid="student-flow-layer"
+        >
+          <path
+            v-for="flow in studentFlowViews"
+            :key="flow.key"
+            class="student-flow-path"
+            :data-flow-mode="flow.mode"
+            :data-from-station="flow.fromStationId"
+            :data-to-station="flow.toStationId"
+            :data-highlighted="flow.highlighted ? 'true' : 'false'"
+            :d="flow.path"
+            fill="none"
+            :stroke="flow.color"
+            :stroke-width="flow.strokeWidth"
+            :stroke-dasharray="flow.dashArray"
+            :opacity="flow.dimmed ? 0.22 : flow.highlighted ? 1 : 0.86"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </g>
+
+        <!-- =================== 3. 学生图标层（pointer-events: none） =================== -->
+        <g
+          v-if="studentFlowViews.length > 0"
+          class="student-icon-layer"
+          data-testid="student-icon-layer"
+          style="pointer-events: none"
+        >
           <g
-            v-for="station in stationViews"
-            :key="station.id"
-            class="station"
-            :class="{ 'station--selected': station.selected }"
-            :data-station-id="station.id"
-            :data-station-code="station.code"
-            :data-semantics="station.semantics"
-            :data-marker-size="STATION_RADIUS * 2"
-            tabindex="0"
-            role="button"
-            :aria-label="station.ariaLabel"
-            @click="emit('select-station', station.id)"
-            @keydown.enter.prevent="emit('select-station', station.id)"
-            @keydown.space.prevent="emit('select-station', station.id)"
+            v-for="flow in studentFlowViews"
+            :key="`icon-${flow.key}`"
+            class="student-flow-icon"
+            :data-flow-mode="flow.mode"
+            :opacity="flow.dimmed ? 0.25 : 1"
           >
-            <title>{{ station.ariaLabel }}</title>
-            <circle
-              class="station-hit"
-              :cx="station.x"
-              :cy="station.y"
-              :r="STATION_HIT_RADIUS"
-              fill="transparent"
+            <polygon
+              v-if="flow.arrow"
+              points="-3 -3 3 0 -3 3"
+              :fill="flow.color"
+              stroke="#FFFFFF"
+              :stroke-width="px(0.8)"
+              :transform="`translate(${flow.arrow.x} ${flow.arrow.y}) rotate(${flow.arrow.angle}) scale(${px(1)})`"
             />
-
-            <!-- real-campus：彻底告别三角形，全部使用精致圆形气泡节点 -->
-            <template v-if="isRealCampus">
-              <!-- 缺车告警柔和红色脉冲光晕 -->
-              <circle
-                v-if="station.semantics === 'SHORTAGE' && !reducedMotion"
-                class="shortage-pulse-ring"
-                :cx="station.x"
-                :cy="station.y"
-                :r="STATION_RADIUS + 4"
-                fill="none"
-                stroke="#EF4444"
-                stroke-width="2"
-              />
-              <circle
-                class="station-shape station-bubble"
-                :cx="station.x"
-                :cy="station.y"
-                :r="STATION_RADIUS"
-                :fill="station.bubble.fill"
-                :stroke="station.bubble.stroke"
-                stroke-width="1.6"
-                filter="url(#bubble-shadow)"
+            <g
+              v-if="flow.iconPoint"
+              :transform="`translate(${flow.iconPoint.x} ${flow.iconPoint.y - px(12)})`"
+            >
+              <rect
+                :x="px(-22)"
+                :y="px(-9)"
+                :width="px(44)"
+                :height="px(18)"
+                :rx="px(9)"
+                fill="#FFFFFF"
+                :stroke="flow.color"
+                :stroke-width="px(1.1)"
               />
               <text
-                class="bubble-ratio-num"
-                :x="station.x"
-                :y="station.y + 3.5"
-                :fill="station.bubble.text"
+                :font-size="px(11)"
+                font-weight="600"
+                :fill="flow.color"
                 text-anchor="middle"
+                dominant-baseline="central"
               >
-                {{ station.onHand }}/{{ station.capacity }}
-              </text>
-            </template>
-
-            <!-- schematic 兼容模式 -->
-            <template v-else>
-              <circle
-                v-if="station.semantics === 'NORMAL'"
-                class="station-shape station-shape--normal"
-                :cx="station.x"
-                :cy="station.y"
-                :r="STATION_RADIUS"
-                :fill="station.color"
-                stroke="#FFFFFF"
-                stroke-width="3"
-                filter="url(#bubble-shadow)"
-              />
-              <path
-                v-else-if="station.semantics === 'SHORTAGE'"
-                class="station-shape station-shape--shortage"
-                :d="`M ${station.x} ${station.y + STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} Z`"
-                :fill="station.color"
-                stroke="#FFFFFF"
-                stroke-width="3.5"
-                stroke-linejoin="round"
-                filter="url(#bubble-shadow)"
-              />
-              <path
-                v-else
-                class="station-shape station-shape--backlog"
-                :d="`M ${station.x} ${station.y - STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} Z`"
-                :fill="station.color"
-                stroke="#FFFFFF"
-                stroke-width="3.5"
-                stroke-linejoin="round"
-                filter="url(#bubble-shadow)"
-              />
-            </template>
-
-            <circle
-              v-if="station.selected"
-              class="station-selection-ring"
-              :cx="station.x"
-              :cy="station.y"
-              :r="STATION_RADIUS + 5"
-              fill="none"
-              stroke="#0F172A"
-              stroke-width="2"
-            />
-
-            <g class="station-label" data-station-label>
-              <line
-                v-if="station.label.leader"
-                class="station-leader"
-                :x1="station.label.leader.x1"
-                :y1="station.label.leader.y1"
-                :x2="station.label.leader.x2"
-                :y2="station.label.leader.y2"
-                stroke="#94A3B8"
-                stroke-width="0.9"
-              />
-              <text
-                :class="{ 'station-label--real': isRealCampus }"
-                :x="station.label.x + station.label.width / 2"
-                :y="station.label.y + 10"
-                text-anchor="middle"
-              >
-                {{ station.labelText }}
+                {{ flow.mode === "RIDE" ? "🚲" : "🚶" }} {{ flow.count }}
               </text>
             </g>
           </g>
         </g>
 
-        <!-- 选中站点内嵌详情浮窗（仅非沉浸模式使用） -->
+        <!-- =================== 4. 调度车层（停靠站点时外偏 22px 配短引导线） =================== -->
         <g
-          v-if="stationDetail"
-          class="station-detail"
-          data-testid="station-detail"
+          v-if="showDispatchLayer"
+          class="truck-layer"
+          data-testid="truck-layer"
         >
-          <line
-            :x1="stationDetail.leader.x1"
-            :y1="stationDetail.leader.y1"
-            :x2="stationDetail.leader.x2"
-            :y2="stationDetail.leader.y2"
-            stroke="#525252"
-            stroke-width="1.5"
-          />
-          <rect
-            :x="stationDetail.x"
-            :y="stationDetail.y"
-            :width="stationDetail.width"
-            :height="stationDetail.height"
-            rx="10"
-            fill="#FFFFFF"
-            fill-opacity="0.96"
-            stroke="#CBD5E1"
-            stroke-width="1.5"
-            filter="url(#map-card-shadow)"
-          />
-          <text
-            class="detail-title"
-            :x="stationDetail.x + 12"
-            :y="stationDetail.y + 22"
-          >
-            {{ stationDetail.station.name }}
-          </text>
-          <text :x="stationDetail.x + 12" :y="stationDetail.y + 42">
-            容量 {{ stationDetail.station.capacity }} · 目标
-            {{ stationDetail.station.target }}
-          </text>
-          <text :x="stationDetail.x + 12" :y="stationDetail.y + 60">
-            预留 出 {{ stationDetail.station.reservedOut }} / 入
-            {{ stationDetail.station.reservedIn }}
-          </text>
-          <text
-            class="detail-gap"
-            :x="stationDetail.x + 12"
-            :y="stationDetail.y + 80"
-            :fill="stationDetail.station.color"
-          >
-            净缺口 {{ stationDetail.station.gap }} 辆
-          </text>
-        </g>
-
-        <!-- =================== 调度车层：紧凑圆角胶囊标签 =================== -->
-        <g class="truck-layer">
           <g
             v-for="truck in truckViews"
             :key="truck.id"
@@ -2503,69 +2833,88 @@ function arrowTransform(arrow: RouteArrow): string {
             :data-truck-code="truck.code"
             :data-truck-state="truck.state"
             :data-semantics="truck.semantics"
+            :data-docked-station-id="truck.dockedStationId ?? ''"
             tabindex="0"
             role="button"
             :aria-label="truck.ariaLabel"
-            @click="emit('select-truck', truck.id)"
-            @keydown.enter.prevent="emit('select-truck', truck.id)"
-            @keydown.space.prevent="emit('select-truck', truck.id)"
+            @click.stop="handleSelectTruck(truck.id)"
+            @keydown.enter.prevent="handleSelectTruck(truck.id)"
+            @keydown.space.prevent="handleSelectTruck(truck.id)"
           >
             <title>{{ truck.ariaLabel }}</title>
-            <g :transform="`translate(${truck.x} ${truck.y})`">
+            <line
+              v-if="truck.leaderFrom && truck.leaderTo"
+              class="truck-dock-leader"
+              data-testid="truck-dock-leader"
+              :x1="truck.leaderFrom.x"
+              :y1="truck.leaderFrom.y"
+              :x2="truck.leaderTo.x"
+              :y2="truck.leaderTo.y"
+              :stroke="truck.color"
+              :stroke-width="px(1.4)"
+              :stroke-dasharray="`${px(3).toFixed(1)} ${px(2).toFixed(1)}`"
+              pointer-events="none"
+            />
+            <g
+              class="truck-body"
+              :transform="`translate(${truck.x} ${truck.y})`"
+            >
               <template v-if="isRealCampus">
-                <rect
-                  x="-42"
-                  y="-12"
-                  width="84"
-                  height="24"
-                  rx="12"
-                  fill="#FFFFFF"
-                  :stroke="truck.blocked ? '#86198F' : '#CBD5E1'"
-                  stroke-width="1.2"
-                  filter="url(#map-card-shadow)"
-                />
-                <!-- 迷你货车矢量图标 -->
-                <g transform="translate(-33 -5.5)">
+                <g :transform="`scale(${px(1)})`">
                   <rect
-                    x="0"
-                    y="1"
-                    width="8.5"
-                    height="6.5"
-                    rx="1.2"
-                    :fill="truck.color"
+                    x="-42"
+                    y="-12"
+                    width="84"
+                    height="24"
+                    rx="12"
+                    fill="#FFFFFF"
+                    :stroke="truck.blocked ? '#86198F' : truck.color"
+                    stroke-width="1.4"
+                    filter="url(#map-card-shadow)"
                   />
-                  <path
-                    d="M 8.5 2.8 L 11.4 2.8 L 13 5.2 L 13 7.5 L 8.5 7.5 Z"
-                    :fill="truck.color"
-                    opacity="0.85"
-                  />
-                  <g fill="#334155">
-                    <circle cx="2.7" cy="8.5" r="1.4" />
-                    <circle cx="10.7" cy="8.5" r="1.4" />
+                  <!-- 迷你货车矢量图标 -->
+                  <g transform="translate(-33 -5.5)">
+                    <rect
+                      x="0"
+                      y="1"
+                      width="8.5"
+                      height="6.5"
+                      rx="1.2"
+                      :fill="truck.color"
+                    />
+                    <path
+                      d="M 8.5 2.8 L 11.4 2.8 L 13 5.2 L 13 7.5 L 8.5 7.5 Z"
+                      :fill="truck.color"
+                      opacity="0.85"
+                    />
+                    <g fill="#334155">
+                      <circle cx="2.7" cy="8.5" r="1.4" />
+                      <circle cx="10.7" cy="8.5" r="1.4" />
+                    </g>
                   </g>
+                  <text class="truck-pill-text" x="7" y="3.5">
+                    {{ truck.shortNo }} · {{ truck.cargo }}/{{ truck.capacity }}
+                  </text>
+                  <text
+                    v-if="truck.blocked"
+                    class="fault-mark"
+                    data-testid="fault-indicator"
+                    x="35"
+                    y="3.5"
+                    text-anchor="middle"
+                  >
+                    !
+                  </text>
+                  <text
+                    v-if="truck.stale && truck.staleTimeLabel"
+                    class="truck-stale"
+                    data-testid="truck-stale-time"
+                    x="0"
+                    y="21"
+                  >
+                    位置确认于 {{ truck.staleTimeLabel }}
+                  </text>
                 </g>
-                <text class="truck-pill-text" x="7" y="3.5">
-                  {{ truck.shortNo }} · {{ truck.cargo }}/{{ truck.capacity }}
-                </text>
-                <text
-                  v-if="truck.blocked"
-                  class="fault-mark"
-                  data-testid="fault-indicator"
-                  x="35"
-                  y="3.5"
-                  text-anchor="middle"
-                >
-                  !
-                </text>
-                <text
-                  v-if="truck.stale && truck.staleTimeLabel"
-                  class="truck-stale"
-                  data-testid="truck-stale-time"
-                  x="0"
-                  y="21"
-                >
-                  位置确认于 {{ truck.staleTimeLabel }}
-                </text>
               </template>
 
               <!-- schematic 兼容渲染 -->
@@ -2621,6 +2970,246 @@ function arrowTransform(arrow: RouteArrow): string {
               </template>
             </g>
           </g>
+        </g>
+
+        <!-- =================== 5. 站点圆层（始终置顶，屏幕直径锁定 32px） =================== -->
+        <g class="station-layer" data-testid="station-layer">
+          <g
+            v-for="station in stationViews"
+            :key="station.id"
+            class="station"
+            :class="{
+              'station--selected': station.selected,
+              'station--highlighted': station.highlighted,
+            }"
+            :data-station-id="station.id"
+            :data-station-code="station.code"
+            :data-semantics="station.semantics"
+            :data-marker-size="isRealCampus ? 32 : STATION_RADIUS * 2"
+            :data-screen-diameter="
+              isRealCampus
+                ? Math.round(STATION_RADIUS * 2 * ctmScale)
+                : undefined
+            "
+            tabindex="0"
+            role="button"
+            :aria-label="station.ariaLabel"
+            @click.stop="handleSelectStation(station.id)"
+            @keydown.enter.prevent="handleSelectStation(station.id)"
+            @keydown.space.prevent="handleSelectStation(station.id)"
+          >
+            <title>{{ station.ariaLabel }}</title>
+            <circle
+              class="station-hit"
+              :cx="station.x"
+              :cy="station.y"
+              :r="STATION_HIT_RADIUS"
+              fill="transparent"
+            />
+
+            <!-- real-campus：始终置顶的 32px 屏幕直径圆形气泡节点 -->
+            <template v-if="isRealCampus">
+              <circle
+                v-if="station.semantics === 'SHORTAGE' && !reducedMotion"
+                class="shortage-pulse-ring"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS + px(4)"
+                fill="none"
+                stroke="#DC2626"
+                :stroke-width="px(2)"
+              />
+              <circle
+                v-if="station.highlighted"
+                class="station-guide-ring"
+                data-testid="station-guide-ring"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS + px(6)"
+                fill="none"
+                :stroke="station.bubble.stroke"
+                :stroke-width="px(2)"
+                :stroke-dasharray="`${px(4).toFixed(1)} ${px(3).toFixed(1)}`"
+                pointer-events="none"
+              />
+              <circle
+                class="station-shape station-bubble"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS"
+                :fill="station.bubble.fill"
+                :stroke="station.bubble.stroke"
+                :stroke-width="px(2)"
+                filter="url(#bubble-shadow)"
+              />
+              <text
+                class="bubble-ratio-num"
+                :x="station.x"
+                :y="station.y"
+                :font-size="px(9.5)"
+                :fill="station.bubble.text"
+                text-anchor="middle"
+                dominant-baseline="central"
+              >
+                {{ station.onHand }}/{{ station.capacity }}
+              </text>
+            </template>
+
+            <!-- schematic 兼容模式 -->
+            <template v-else>
+              <circle
+                v-if="station.semantics === 'NORMAL'"
+                class="station-shape station-shape--normal"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS"
+                :fill="station.color"
+                stroke="#FFFFFF"
+                stroke-width="3"
+                filter="url(#bubble-shadow)"
+              />
+              <path
+                v-else-if="station.semantics === 'SHORTAGE'"
+                class="station-shape station-shape--shortage"
+                :d="`M ${station.x} ${station.y + STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} Z`"
+                :fill="station.color"
+                stroke="#FFFFFF"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+                filter="url(#bubble-shadow)"
+              />
+              <path
+                v-else
+                class="station-shape station-shape--backlog"
+                :d="`M ${station.x} ${station.y - STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} Z`"
+                :fill="station.color"
+                stroke="#FFFFFF"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+                filter="url(#bubble-shadow)"
+              />
+            </template>
+
+            <circle
+              v-if="station.selected"
+              class="station-selection-ring"
+              :cx="station.x"
+              :cy="station.y"
+              :r="STATION_RADIUS + (isRealCampus ? px(4.5) : 5)"
+              fill="none"
+              stroke="#0F172A"
+              :stroke-width="isRealCampus ? px(2) : 2"
+            />
+
+            <g class="station-label" data-station-label>
+              <line
+                v-if="station.label.leader"
+                class="station-leader"
+                :x1="station.label.leader.x1"
+                :y1="station.label.leader.y1"
+                :x2="station.label.leader.x2"
+                :y2="station.label.leader.y2"
+                stroke="#94A3B8"
+                stroke-width="0.9"
+              />
+              <text
+                :class="{ 'station-label--real': isRealCampus }"
+                :font-size="isRealCampus ? px(10) : undefined"
+                :x="station.label.x + station.label.width / 2"
+                :y="station.label.y + 10"
+                text-anchor="middle"
+              >
+                {{ station.labelText }}
+              </text>
+            </g>
+          </g>
+        </g>
+
+        <!-- =================== 6. 库存变化浮标（pointer-events: none） =================== -->
+        <g
+          v-if="inventoryDeltaViews.length > 0"
+          class="inventory-delta-layer"
+          data-testid="inventory-delta-layer"
+          style="pointer-events: none"
+        >
+          <g
+            v-for="item in inventoryDeltaViews"
+            :key="item.id"
+            class="inventory-delta-badge"
+            :data-delta-kind="item.kind"
+            :transform="`translate(${item.x} ${item.y})`"
+          >
+            <rect
+              :x="px(-42)"
+              :y="px(-9)"
+              :width="px(84)"
+              :height="px(18)"
+              :rx="px(9)"
+              :fill="item.kind === 'dispatch' ? '#FFF7ED' : '#EFF6FF'"
+              :stroke="item.kind === 'dispatch' ? '#EA580C' : '#2563EB'"
+              :stroke-width="px(1.1)"
+            />
+            <text
+              :font-size="px(9.5)"
+              font-weight="700"
+              :fill="item.kind === 'dispatch' ? '#C2410C' : '#1D4ED8'"
+              text-anchor="middle"
+              dominant-baseline="central"
+            >
+              {{ item.label }}
+            </text>
+          </g>
+        </g>
+
+        <!-- 选中站点内嵌详情浮窗（仅非沉浸模式使用） -->
+        <g
+          v-if="stationDetail"
+          class="station-detail"
+          data-testid="station-detail"
+        >
+          <line
+            :x1="stationDetail.leader.x1"
+            :y1="stationDetail.leader.y1"
+            :x2="stationDetail.leader.x2"
+            :y2="stationDetail.leader.y2"
+            stroke="#525252"
+            stroke-width="1.5"
+          />
+          <rect
+            :x="stationDetail.x"
+            :y="stationDetail.y"
+            :width="stationDetail.width"
+            :height="stationDetail.height"
+            rx="10"
+            fill="#FFFFFF"
+            fill-opacity="0.96"
+            stroke="#CBD5E1"
+            stroke-width="1.5"
+            filter="url(#map-card-shadow)"
+          />
+          <text
+            class="detail-title"
+            :x="stationDetail.x + 12"
+            :y="stationDetail.y + 22"
+          >
+            {{ stationDetail.station.name }}
+          </text>
+          <text :x="stationDetail.x + 12" :y="stationDetail.y + 42">
+            容量 {{ stationDetail.station.capacity }} · 目标
+            {{ stationDetail.station.target }}
+          </text>
+          <text :x="stationDetail.x + 12" :y="stationDetail.y + 60">
+            预留 出 {{ stationDetail.station.reservedOut }} / 入
+            {{ stationDetail.station.reservedIn }}
+          </text>
+          <text
+            class="detail-gap"
+            :x="stationDetail.x + 12"
+            :y="stationDetail.y + 80"
+            :fill="stationDetail.station.color"
+          >
+            净缺口 {{ stationDetail.station.gap }} 辆
+          </text>
         </g>
 
         <!-- 指北针与真实米制比例尺 -->
@@ -2689,37 +3278,139 @@ function arrowTransform(arrow: RouteArrow): string {
       </svg>
     </div>
 
-    <!-- 沉浸模式：右下角极简缩放、图层与图例浮窗按钮（与底栏解耦） -->
-    <div v-if="map && immersive" class="corner-controls">
-      <div
-        v-if="legendOpen"
-        class="corner-popover"
-        role="region"
-        aria-label="地图图例"
+    <!-- 左上角：独立图层开关胶囊条（步行 / 骑行 / 调度运输） -->
+    <div
+      v-if="map"
+      class="hud-layer-pills"
+      :style="hudLeftOffsetStyle"
+      role="group"
+      aria-label="流动图层开关"
+      data-testid="layer-toggle-bar"
+    >
+      <button
+        type="button"
+        class="flow-pill-btn flow-pill-btn--walk"
+        :class="{ 'is-active': showWalkLayer }"
+        :aria-pressed="showWalkLayer"
+        data-testid="layer-toggle-walk"
+        @click="showWalkLayer = !showWalkLayer"
       >
-        <div class="popover-title">图例说明</div>
-        <div class="legend-grid">
-          <span class="legend-item">
-            <span class="dot dot--normal" />正常站点
-          </span>
-          <span class="legend-item">
-            <span class="dot dot--backlog" />积压候选
-          </span>
-          <span class="legend-item">
-            <span class="dot dot--shortage" />缺车告警
-          </span>
-          <span class="legend-item">
-            <span class="line line--t1" />#01 路径
-          </span>
-          <span class="legend-item">
-            <span class="line line--t2" />#02 路径
-          </span>
-          <span class="legend-item">
-            <span class="line line--t3" />#03 路径
-          </span>
-        </div>
-      </div>
+        <span class="swatch swatch--walk" aria-hidden="true" />
+        <span>步行</span>
+      </button>
+      <button
+        type="button"
+        class="flow-pill-btn flow-pill-btn--bike"
+        :class="{ 'is-active': showBikeLayer }"
+        :aria-pressed="showBikeLayer"
+        data-testid="layer-toggle-bike"
+        @click="showBikeLayer = !showBikeLayer"
+      >
+        <span class="swatch swatch--bike" aria-hidden="true" />
+        <span>骑行</span>
+      </button>
+      <button
+        type="button"
+        class="flow-pill-btn flow-pill-btn--dispatch"
+        :class="{ 'is-active': showDispatchLayer }"
+        :aria-pressed="showDispatchLayer"
+        data-testid="layer-toggle-dispatch"
+        @click="showDispatchLayer = !showDispatchLayer"
+      >
+        <span class="swatch swatch--dispatch" aria-hidden="true" />
+        <span>调度运输</span>
+      </button>
+    </div>
 
+    <!-- 右上角：常驻缩放百分比 + ⌘ + 滚轮缩放提示 + − / + / 重置 -->
+    <div
+      v-if="map"
+      class="hud-zoom-bar"
+      role="toolbar"
+      aria-label="地图缩放控制"
+      data-testid="zoom-control-bar"
+    >
+      <span class="zoom-readout numeric" data-testid="zoom-percent">{{
+        zoomPercent
+      }}</span>
+      <span class="zoom-hint" data-testid="zoom-hint">⌘ + 滚轮缩放</span>
+      <span class="corner-sep" aria-hidden="true" />
+      <button
+        type="button"
+        class="corner-icon-btn"
+        :disabled="zoom <= MIN_ZOOM"
+        aria-label="缩小地图"
+        title="缩小"
+        data-testid="map-zoom-out"
+        @click="zoomOut"
+      >
+        <Minus class="tool-icon" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="corner-icon-btn"
+        :disabled="zoom >= MAX_ZOOM"
+        aria-label="放大地图"
+        title="放大"
+        data-testid="map-zoom-in"
+        @click="zoomIn"
+      >
+        <Plus class="tool-icon" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        class="corner-icon-btn"
+        :disabled="zoom === 1 && panX === 0 && panY === 0"
+        aria-label="重置地图视图"
+        title="重置视图"
+        data-testid="map-zoom-reset"
+        @click="resetView"
+      >
+        <RotateCcw class="tool-icon" aria-hidden="true" />
+      </button>
+    </div>
+
+    <!-- 左下角：动态图例（与缩放档位和图层开关严格同步） -->
+    <div
+      v-if="map"
+      class="hud-legend"
+      :style="hudLeftOffsetStyle"
+      role="region"
+      aria-label="地图图例"
+      data-testid="map-legend"
+      :data-zoom-tier="zoomTier"
+    >
+      <span
+        v-if="effectiveShowWalk"
+        class="legend-item"
+        data-testid="legend-item-walk"
+      >
+        <span class="line line--walk" />步行
+      </span>
+      <span
+        v-if="showBikeLayer"
+        class="legend-item"
+        data-testid="legend-item-bike"
+      >
+        <span class="line line--bike" />骑行
+      </span>
+      <span
+        v-if="showDispatchLayer"
+        class="legend-item"
+        data-testid="legend-item-dispatch"
+      >
+        <span class="line line--dispatch" />调度运输
+      </span>
+      <span class="legend-sep" aria-hidden="true" />
+      <span class="legend-item"> <span class="dot dot--shortage" />缺车 </span>
+      <span class="legend-item"> <span class="dot dot--surplus" />可调出 </span>
+      <span class="legend-item">
+        <span class="dot dot--dropoff" />还车空位
+      </span>
+    </div>
+
+    <!-- 沉浸模式：右下角极简底图图层切换按钮 -->
+    <div v-if="map && immersive" class="corner-controls">
       <div
         v-if="layerMenuOpen"
         class="corner-popover"
@@ -2764,74 +3455,23 @@ function arrowTransform(arrow: RouteArrow): string {
         </div>
       </div>
 
-      <div class="corner-bar" role="toolbar" aria-label="地图视图工具">
-        <button
-          type="button"
-          class="corner-icon-btn"
-          :class="{ 'is-active': legendOpen }"
-          aria-label="切换图例"
-          title="图例"
-          @click="
-            legendOpen = !legendOpen;
-            layerMenuOpen = false;
-          "
-        >
-          <Info class="tool-icon" aria-hidden="true" />
-        </button>
+      <div class="corner-bar" role="toolbar" aria-label="底图图层工具">
         <button
           type="button"
           class="corner-icon-btn"
           :class="{ 'is-active': layerMenuOpen }"
           aria-label="切换底图图层"
-          title="图层"
-          @click="
-            layerMenuOpen = !layerMenuOpen;
-            legendOpen = false;
-          "
+          title="底图图层"
+          @click="layerMenuOpen = !layerMenuOpen"
         >
           <Layers class="tool-icon" aria-hidden="true" />
-        </button>
-        <span class="corner-sep" aria-hidden="true" />
-        <button
-          type="button"
-          class="corner-icon-btn"
-          :disabled="zoom <= MIN_ZOOM"
-          aria-label="缩小地图"
-          title="缩小"
-          data-testid="map-zoom-out"
-          @click="zoomOut"
-        >
-          <Minus class="tool-icon" aria-hidden="true" />
-        </button>
-        <span class="zoom-readout numeric">{{ zoomPercent }}</span>
-        <button
-          type="button"
-          class="corner-icon-btn"
-          :disabled="zoom >= MAX_ZOOM"
-          aria-label="放大地图"
-          title="放大"
-          data-testid="map-zoom-in"
-          @click="zoomIn"
-        >
-          <Plus class="tool-icon" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          class="corner-icon-btn"
-          :disabled="zoom === 1 && panX === 0 && panY === 0"
-          aria-label="重置地图视图"
-          title="重置视图"
-          data-testid="map-zoom-reset"
-          @click="resetView"
-        >
-          <RotateCcw class="tool-icon" aria-hidden="true" />
         </button>
       </div>
     </div>
 
-    <!-- 非沉浸模式（调度记录回放 / 单元测试）：常规底部控制栏 -->
+    <!-- 非沉浸模式（调度记录回放 / 单元测试）：常规底部底图控制栏 -->
     <div v-else-if="map" class="map-footer">
-      <div class="map-toolbar" role="toolbar" aria-label="地图图层与视图控制">
+      <div class="map-toolbar" role="toolbar" aria-label="地图底图图层控制">
         <div class="toolbar-group" role="group" aria-label="底图图层开关">
           <button
             type="button"
@@ -2865,40 +3505,6 @@ function arrowTransform(arrow: RouteArrow): string {
           >
             <Grid2x2 class="tool-icon" aria-hidden="true" />
             <span>200m 网格</span>
-          </button>
-        </div>
-        <div class="toolbar-group" role="group" aria-label="地图缩放控制">
-          <button
-            type="button"
-            class="map-tool-btn map-tool-icon-btn"
-            :disabled="zoom <= MIN_ZOOM"
-            aria-label="缩小地图"
-            data-testid="map-zoom-out"
-            @click="zoomOut"
-          >
-            <Minus class="tool-icon" aria-hidden="true" />
-          </button>
-          <span class="zoom-readout numeric">{{ zoomPercent }}</span>
-          <button
-            type="button"
-            class="map-tool-btn map-tool-icon-btn"
-            :disabled="zoom >= MAX_ZOOM"
-            aria-label="放大地图"
-            data-testid="map-zoom-in"
-            @click="zoomIn"
-          >
-            <Plus class="tool-icon" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            class="map-tool-btn"
-            :disabled="zoom === 1 && panX === 0 && panY === 0"
-            aria-label="重置地图视图"
-            data-testid="map-zoom-reset"
-            @click="resetView"
-          >
-            <RotateCcw class="tool-icon" aria-hidden="true" />
-            <span>重置</span>
           </button>
         </div>
       </div>
@@ -3237,6 +3843,113 @@ function arrowTransform(arrow: RouteArrow): string {
   cursor: pointer;
 }
 
+/* 左上角独立图层开关胶囊条 */
+.hud-layer-pills {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgb(226 232 240 / 90%);
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 7%);
+}
+
+.flow-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: transparent;
+  color: #64748b;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.flow-pill-btn.is-active {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+}
+
+.swatch--walk {
+  background: #64748b;
+}
+
+.swatch--bike {
+  background: #2563eb;
+}
+
+.swatch--dispatch {
+  background: #ea580c;
+}
+
+/* 右上角常驻缩放控件 */
+.hud-zoom-bar {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border: 1px solid rgb(226 232 240 / 90%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 7%);
+}
+
+.zoom-hint {
+  font-size: 10.5px;
+  color: #64748b;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+/* 左下角动态图例 */
+.hud-legend {
+  position: absolute;
+  bottom: 14px;
+  left: 12px;
+  z-index: 20;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid rgb(226 232 240 / 90%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 7%);
+  font-size: 11px;
+  color: #334155;
+}
+
+.legend-sep {
+  width: 1px;
+  height: 12px;
+  background: #e2e8f0;
+}
+
 /* 右下角极简浮窗控件 */
 .corner-controls {
   position: absolute;
@@ -3288,18 +4001,24 @@ function arrowTransform(arrow: RouteArrow): string {
 }
 
 .dot--normal {
-  background: #ecfdf5;
-  border-color: #10b981;
+  background: #f0f9ff;
+  border-color: #0284c7;
 }
 
-.dot--backlog {
-  background: #fffbeb;
-  border-color: #f59e0b;
+.dot--dropoff {
+  background: #f0f9ff;
+  border-color: #0284c7;
+}
+
+.dot--backlog,
+.dot--surplus {
+  background: #f0fdf4;
+  border-color: #16a34a;
 }
 
 .dot--shortage {
   background: #fef2f2;
-  border-color: #ef4444;
+  border-color: #dc2626;
 }
 
 .line {
@@ -3308,16 +4027,32 @@ function arrowTransform(arrow: RouteArrow): string {
   border-radius: 9999px;
 }
 
+.line--walk {
+  background: repeating-linear-gradient(
+    90deg,
+    #64748b 0 4px,
+    transparent 4px 7px
+  );
+}
+
+.line--bike {
+  background: #2563eb;
+}
+
+.line--dispatch {
+  background: #ea580c;
+}
+
 .line--t1 {
-  background: #10b981;
+  background: #ea580c;
 }
 
 .line--t2 {
-  background: #f59e0b;
+  background: #d97706;
 }
 
 .line--t3 {
-  background: #0ea5e9;
+  background: #e11d48;
 }
 
 .layer-switches {
