@@ -29,6 +29,13 @@ public record PlanningRequest(
     trucks = snapshot(trucks, "trucks");
   }
 
+  /**
+   * 站点规划快照。
+   *
+   * <p>{@code reservedIn} 为该站全部在途预约调入量；{@code onTimeReservedIn}
+   * 为其中预计不晚于本站适用截止时间的部分，缺省等于全部预约以保持旧调用方语义。{@code upcomingBorrowReserve}
+   * 为下一调度窗口内预计发生的学生借车量，从可供调出量中预扣。
+   */
   public record StationSnapshot(
       String stationCode,
       String nodeId,
@@ -36,6 +43,8 @@ public record PlanningRequest(
       int onHand,
       int reservedOut,
       int reservedIn,
+      int onTimeReservedIn,
+      int upcomingBorrowReserve,
       int effectiveTarget,
       int capacity) {
     public StationSnapshot {
@@ -48,10 +57,51 @@ public record PlanningRequest(
           || reservedOut > onHand
           || reservedIn < 0
           || reservedIn > capacity - onHand
+          || onTimeReservedIn < 0
+          || onTimeReservedIn > reservedIn
+          || upcomingBorrowReserve < 0
           || effectiveTarget < 0
           || effectiveTarget > capacity) {
         throw new IllegalArgumentException("Invalid station inventory: " + stationCode);
       }
+    }
+
+    /** 兼容旧调用方：未区分 ETA 时全部预约视为按时，未预扣借车需求。 */
+    public StationSnapshot(
+        String stationCode,
+        String nodeId,
+        String areaCode,
+        int onHand,
+        int reservedOut,
+        int reservedIn,
+        int effectiveTarget,
+        int capacity) {
+      this(
+          stationCode,
+          nodeId,
+          areaCode,
+          onHand,
+          reservedOut,
+          reservedIn,
+          reservedIn,
+          0,
+          effectiveTarget,
+          capacity);
+    }
+
+    /** 迟到预约调入量。 */
+    public int lateReservedIn() {
+      return reservedIn - onTimeReservedIn;
+    }
+
+    /** 截止前剩余缺口：max(0, target - (onHand - reservedOut + onTimeReservedIn))。 */
+    public int remainingGap() {
+      return Math.max(0, effectiveTarget - (onHand - reservedOut + onTimeReservedIn));
+    }
+
+    /** 扣除后续借车预扣后的可供调出量。 */
+    public int availableSupply() {
+      return Math.max(0, onHand - reservedOut - effectiveTarget - upcomingBorrowReserve);
     }
   }
 

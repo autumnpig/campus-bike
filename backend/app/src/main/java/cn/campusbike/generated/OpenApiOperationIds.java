@@ -8,6 +8,7 @@ import javax.annotation.processing.Generated;
 @Generated("scripts/codegen/gen-api.mjs")
 public final class OpenApiOperationIds {
   public static final String CANCEL_TASK = "cancelTask";
+  public static final String COMPARE_EXPERIMENTS = "compareExperiments";
   public static final String CREATE_EVENT = "createEvent";
   public static final String CREATE_MANUAL_TASK = "createManualTask";
   public static final String CREATE_TRUCK = "createTruck";
@@ -20,17 +21,20 @@ public final class OpenApiOperationIds {
   public static final String GET_EVENT = "getEvent";
   public static final String GET_HEALTH = "getHealth";
   public static final String GET_INVENTORY = "getInventory";
+  public static final String GET_LATEST_EXPERIMENT_COMPARISON = "getLatestExperimentComparison";
   public static final String GET_OPERATION_RESULT = "getOperationResult";
   public static final String GET_PLAN = "getPlan";
   public static final String GET_PLAN_EFFECTS = "getPlanEffects";
   public static final String GET_PLAN_PROGRESS = "getPlanProgress";
   public static final String GET_REVERSAL = "getReversal";
   public static final String GET_SIMULATION = "getSimulation";
+  public static final String GET_SIMULATION_MOVEMENTS = "getSimulationMovements";
   public static final String GET_STATION = "getStation";
   public static final String GET_STATION_POLICY = "getStationPolicy";
   public static final String GET_STATION_RIDES = "getStationRides";
   public static final String GET_TASK = "getTask";
   public static final String GET_TRIP_ROUTE = "getTripRoute";
+  public static final String JUMP_SIMULATION = "jumpSimulation";
   public static final String LIST_AUDIT_LOGS = "listAuditLogs";
   public static final String LIST_EVENTS = "listEvents";
   public static final String LIST_PLANS = "listPlans";
@@ -60,6 +64,7 @@ public final class OpenApiOperationIds {
   public static final List<String> ALL =
       List.of(
           CANCEL_TASK,
+          COMPARE_EXPERIMENTS,
           CREATE_EVENT,
           CREATE_MANUAL_TASK,
           CREATE_TRUCK,
@@ -72,17 +77,20 @@ public final class OpenApiOperationIds {
           GET_EVENT,
           GET_HEALTH,
           GET_INVENTORY,
+          GET_LATEST_EXPERIMENT_COMPARISON,
           GET_OPERATION_RESULT,
           GET_PLAN,
           GET_PLAN_EFFECTS,
           GET_PLAN_PROGRESS,
           GET_REVERSAL,
           GET_SIMULATION,
+          GET_SIMULATION_MOVEMENTS,
           GET_STATION,
           GET_STATION_POLICY,
           GET_STATION_RIDES,
           GET_TASK,
           GET_TRIP_ROUTE,
+          JUMP_SIMULATION,
           LIST_AUDIT_LOGS,
           LIST_EVENTS,
           LIST_PLANS,

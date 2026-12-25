@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -54,6 +55,7 @@ public class SimulationClockCoordinator {
   private final OperationLogMapper logs;
   private final IdempotencyGuard idempotency;
   private final ObjectMapper json;
+  private final JdbcTemplate jdbc;
   private final TransactionTemplate transaction;
 
   private long timedRound;
@@ -69,6 +71,7 @@ public class SimulationClockCoordinator {
       OperationLogMapper logs,
       IdempotencyGuard idempotency,
       ObjectMapper json,
+      JdbcTemplate jdbc,
       PlatformTransactionManager transactions) {
     this.runs = runs;
     this.rides = rides;
@@ -77,6 +80,7 @@ public class SimulationClockCoordinator {
     this.logs = logs;
     this.idempotency = idempotency;
     this.json = json;
+    this.jdbc = jdbc;
     transaction = new TransactionTemplate(transactions);
     for (var phase :
         List.of(
@@ -170,6 +174,195 @@ public class SimulationClockCoordinator {
       advanceStep(run, Instant.now());
     }
     return completedOperation(requestId, STEP_ACTION);
+  }
+
+  /**
+   * 确定性跳转到目标仿真时刻。
+   *
+   * <p>仅在暂停状态可用：从当前断点按与单步完全相同的阶段顺序（TRANSPORT → RETRY → RIDE → EVENT → DISPATCH →
+   * AUDIT）逐秒推进到目标时刻，使库存、车辆位置、任务状态与顺序运行到该时刻一致。
+   */
+  public synchronized SimulationState jump(LocalDateTime targetAt, Operator operator) {
+    if (targetAt == null || targetAt.getSecond() != 0 || targetAt.getNano() != 0) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "targetTime 必须为整分钟边界");
+    }
+    Instant realAt = Instant.now();
+    var before = active();
+    if (!targetAt.isAfter(before.simAt())) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "targetTime 必须晚于当前仿真时刻");
+    }
+    if (Duration.between(before.simAt(), targetAt).toMinutes() > 24 * 60) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "targetTime 与当前仿真时刻相差不能超过 24 小时");
+    }
+    transaction.executeWithoutResult(
+        status -> {
+          var run = activeForUpdate();
+          if (clock(run) != Clock.PAUSED || run.stepTargetSimAt() != null) {
+            throw new ApiException(ErrorCode.STATE_CONFLICT, "仅暂停且无待完成单步时可跳转");
+          }
+          progress(
+              run,
+              run.simAt(),
+              run.cursorNo(),
+              phase(run),
+              targetAt,
+              operator.requestId(),
+              run.lastCode());
+        });
+    try {
+      boolean regularDeadlines = hasOnlyMinuteAlignedDeadlines();
+      var current = active();
+      while (current.id() == before.id()
+          && clock(current) == Clock.PAUSED
+          && current.stepTargetSimAt() != null
+          && current.simAt().isBefore(targetAt)) {
+        // 分钟中段没有到期的装卸批次、也没有秒级非常规期限时，这些秒的阶段不会写入任何状态；
+        // 直接跳到下一个实际工作秒或分钟最后一秒，仍按单步相同顺序处理到期秒与分钟边界，结果与顺序运行一致。
+        if (regularDeadlines
+            && phase(current) == SimulationPhase.READY
+            && current.simAt().getSecond() == 0) {
+          LocalDateTime from = current.simAt();
+          LocalDateTime end = from.plusMinutes(1);
+          LocalDateTime nextDue =
+              earliest(nextDueBatch(from, end), nextRouteTransition(before.id(), from, end));
+          LocalDateTime skipTo = nextDue == null ? end.minusSeconds(1) : nextDue.minusSeconds(1);
+          if (skipTo.isAfter(from) && skipTo.isBefore(targetAt)) {
+            LocalDateTime destination = skipTo;
+            transaction.executeWithoutResult(
+                status -> {
+                  var run = activeForUpdate();
+                  progress(
+                      run,
+                      destination,
+                      run.cursorNo(),
+                      SimulationPhase.READY,
+                      targetAt,
+                      operator.requestId(),
+                      run.lastCode());
+                });
+            current = active();
+            continue;
+          }
+        }
+        finishSecond(current, realAt, true);
+        current = active();
+      }
+    } catch (RuntimeException failure) {
+      freeze(before.id(), failure);
+      throw failure;
+    }
+    var after = active();
+    if (!after.simAt().equals(targetAt) || after.stepTargetSimAt() != null) {
+      throw new ApiException(ErrorCode.INTERNAL_ERROR, "仿真跳转未到达目标时刻");
+    }
+    transaction.executeWithoutResult(
+        status -> {
+          var run = activeForUpdate();
+          log(
+              run,
+              operator.adminId(),
+              operator.requestId(),
+              "SIMULATION_JUMP",
+              "SUCCEEDED",
+              json.valueToTree(stateOf(run)).toString());
+        });
+    return stateOf(after);
+  }
+
+  private boolean hasOnlyMinuteAlignedDeadlines() {
+    Integer irregularEvents =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM campus_event WHERE enabled = 1 AND SECOND(local_time) <> 0",
+            Integer.class);
+    if (irregularEvents != null && irregularEvents > 0) {
+      return false;
+    }
+    Integer irregularTasks =
+        jdbc.queryForObject(
+            """
+            SELECT COUNT(*) FROM dispatch_task
+            WHERE state IN ('WAITING', 'CLAIMED', 'EXECUTING') AND cancel_requested = 0
+              AND deadline IS NOT NULL AND SECOND(deadline) <> 0
+            """,
+            Integer.class);
+    return irregularTasks == null || irregularTasks == 0;
+  }
+
+  private LocalDateTime nextDueBatch(LocalDateTime from, LocalDateTime to) {
+    return jdbc.queryForObject(
+        """
+        SELECT MIN(due_at) FROM execution_batch
+        WHERE state IN ('PENDING', 'PROCESSING') AND due_at > ? AND due_at < ?
+        """,
+        LocalDateTime.class,
+        from,
+        to);
+  }
+
+  /** 进行中趟次的到达时刻会驱动车辆状态从 TO_PICKUP/IN_TRANSIT 变为 LOADING/UNLOADING。 */
+  private LocalDateTime nextRouteTransition(long runId, LocalDateTime from, LocalDateTime to) {
+    java.time.Instant fromInstant = from.toInstant(UTC);
+    java.time.Instant toInstant = to.toInstant(UTC);
+    java.time.Instant earliest = null;
+    List<String> routes =
+        jdbc.queryForList(
+            """
+            SELECT t.route FROM dispatch_trip t
+            JOIN dispatch_plan p ON p.id = t.plan_id
+            WHERE p.run_id = ? AND t.state IN ('RESERVED', 'DEPARTED')
+            """,
+            String.class,
+            runId);
+    for (String raw : routes) {
+      if (raw == null || raw.isBlank()) {
+        continue;
+      }
+      try {
+        var node = json.readTree(raw);
+        earliest =
+            earlier(
+                earliest,
+                transition(node.path("pickupArriveAt").asText(null), fromInstant, toInstant));
+        for (var stop : node.path("stops")) {
+          earliest =
+              earlier(
+                  earliest, transition(stop.path("arriveAt").asText(null), fromInstant, toInstant));
+        }
+      } catch (Exception ignored) {
+        // 无法解析的路由快照不影响其余趟次
+      }
+    }
+    return earliest == null ? null : LocalDateTime.ofInstant(earliest, UTC);
+  }
+
+  private static java.time.Instant transition(
+      String text, java.time.Instant from, java.time.Instant to) {
+    if (text == null || text.isBlank()) {
+      return null;
+    }
+    try {
+      java.time.Instant at = java.time.Instant.parse(text);
+      return at.isAfter(from) && at.isBefore(to) ? at : null;
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static java.time.Instant earlier(java.time.Instant current, java.time.Instant candidate) {
+    if (candidate == null) {
+      return current;
+    }
+    return current == null || candidate.isBefore(current) ? candidate : current;
+  }
+
+  private static LocalDateTime earliest(LocalDateTime first, LocalDateTime second) {
+    if (first == null) {
+      return second;
+    }
+    if (second == null) {
+      return first;
+    }
+    return first.isBefore(second) ? first : second;
   }
 
   /** 使用同一进程的单调时间采样驱动业务，真实时间供重试回调判断退避期限。 */
@@ -428,15 +621,16 @@ public class SimulationClockCoordinator {
           logs.findAllByRequestId(run.stepRequestId()).stream()
               .filter(
                   entry -> STEP_ACTION.equals(entry.action()) && "ACCEPTED".equals(entry.state()))
-              .findFirst()
-              .orElseThrow();
-      log(
-          after,
-          accepted.adminId(),
-          run.stepRequestId(),
-          STEP_ACTION,
-          "SUCCEEDED",
-          json.valueToTree(stateOf(after)).toString());
+              .findFirst();
+      if (accepted.isPresent()) {
+        log(
+            after,
+            accepted.get().adminId(),
+            run.stepRequestId(),
+            STEP_ACTION,
+            "SUCCEEDED",
+            json.valueToTree(stateOf(after)).toString());
+      }
     }
     return next == SimulationPhase.READY ? null : activeForUpdate();
   }

@@ -1,5 +1,8 @@
 package cn.campusbike.reporting.application;
 
+import cn.campusbike.dispatch.application.DispatchQueryService;
+import cn.campusbike.dispatch.application.DispatchQueryService.DecisionRationaleView;
+import cn.campusbike.dispatch.domain.FailureReasonText;
 import cn.campusbike.dispatch.persistence.DispatchTaskEntity;
 import cn.campusbike.dispatch.persistence.DispatchTaskMapper;
 import cn.campusbike.dispatch.persistence.DispatchTripEntity;
@@ -7,6 +10,7 @@ import cn.campusbike.dispatch.persistence.DispatchTripMapper;
 import cn.campusbike.http.ApiException;
 import cn.campusbike.http.ErrorCode;
 import cn.campusbike.inventory.application.InventoryQueryService;
+import cn.campusbike.inventory.application.InventoryQueryService.ConservationView;
 import cn.campusbike.inventory.application.InventoryQueryService.InventorySnapshotView;
 import cn.campusbike.inventory.application.InventoryQueryService.StationInventoryItemView;
 import cn.campusbike.inventory.persistence.DispatchTruckEntity;
@@ -17,6 +21,7 @@ import cn.campusbike.simulation.application.TransportVersionCalculator;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -55,6 +60,7 @@ public class DashboardQueryService {
   private final DispatchTripMapper trips;
   private final StationInventoryMapper inventories;
   private final TransportVersionCalculator transportVersions;
+  private final ObjectMapper json;
   private final JdbcTemplate jdbc;
 
   public DashboardQueryService(
@@ -63,12 +69,14 @@ public class DashboardQueryService {
       DispatchTripMapper trips,
       StationInventoryMapper inventories,
       TransportVersionCalculator transportVersions,
+      ObjectMapper json,
       JdbcTemplate jdbc) {
     this.runs = runs;
     this.inventory = inventory;
     this.trips = trips;
     this.inventories = inventories;
     this.transportVersions = transportVersions;
+    this.json = json;
     this.jdbc = jdbc;
   }
 
@@ -143,7 +151,7 @@ public class DashboardQueryService {
                             : Long.toString(activeTripByTruck.get(truck.id())),
                         truck.version()))
             .toList();
-    List<TaskItemView> taskViews = tasks.stream().map(DashboardQueryService::taskView).toList();
+    List<TaskItemView> taskViews = tasks.stream().map(task -> taskView(task, json)).toList();
 
     return new DashboardSnapshotView(
         Long.toString(run.id()),
@@ -157,8 +165,12 @@ public class DashboardQueryService {
         run.configVersion(),
         transportVersion,
         snapshot.atStation(),
+        snapshot.riding(),
         snapshot.inTransit(),
         snapshot.total(),
+        snapshot.expectedTotal(),
+        snapshot.conserved(),
+        snapshot.conservation(),
         totalGap,
         shortageStations,
         transportSummary,
@@ -182,10 +194,11 @@ public class DashboardQueryService {
     return run;
   }
 
-  private static TaskItemView taskView(DispatchTaskEntity task) {
+  private static TaskItemView taskView(DispatchTaskEntity task, ObjectMapper json) {
     boolean terminal = TERMINAL_TASK_STATES.contains(task.state());
     int claimable =
         terminal ? 0 : Math.max(0, task.quantity() - task.claimedPending() - task.delivered());
+    var derived = DispatchQueryService.derive(task, json, List.of());
     return new TaskItemView(
         Long.toString(task.id()),
         Long.toString(task.runId()),
@@ -209,7 +222,17 @@ public class DashboardQueryService {
         claimable,
         task.truckId() == null ? null : Long.toString(task.truckId()),
         task.cancelRequested(),
-        task.resultCode());
+        task.resultCode(),
+        FailureReasonText.of(task.resultCode()),
+        formatTime(task.deadline()),
+        derived.estimatedCompletionAt(),
+        derived.overtimeMinutes(),
+        derived.rationale(),
+        derived.onTimeReservedIn(),
+        derived.lateReservedIn(),
+        derived.remainingGap(),
+        derived.postDeadlineOverflowRisk(),
+        derived.projectedOverflow());
   }
 
   private static String formatTime(LocalDateTime value) {
@@ -235,8 +258,12 @@ public class DashboardQueryService {
       long configVersion,
       String transportVersion,
       long atStation,
+      long riding,
       long inTransit,
       long total,
+      long expectedTotal,
+      boolean conserved,
+      ConservationView conservation,
       long totalGap,
       long shortageStations,
       TransportSummaryView transportSummary,
@@ -281,5 +308,15 @@ public class DashboardQueryService {
       int claimable,
       String truckId,
       boolean cancelRequested,
-      int resultCode) {}
+      int resultCode,
+      String failureReasonText,
+      String deadlineAt,
+      String estimatedCompletionAt,
+      long overtimeMinutes,
+      DecisionRationaleView decisionRationale,
+      int onTimeReservedIn,
+      int lateReservedIn,
+      int remainingGap,
+      boolean postDeadlineOverflowRisk,
+      int projectedOverflow) {}
 }

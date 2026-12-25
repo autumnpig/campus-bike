@@ -10,6 +10,7 @@ import cn.campusbike.campus.persistence.StationMapper;
 import cn.campusbike.http.ApiException;
 import cn.campusbike.http.ErrorCode;
 import cn.campusbike.inventory.domain.ConservationReport;
+import cn.campusbike.inventory.domain.InventoryInvariantValidator;
 import cn.campusbike.inventory.domain.LoadTransfer;
 import cn.campusbike.inventory.domain.MovementResult;
 import cn.campusbike.inventory.domain.ReservationChange;
@@ -479,12 +480,22 @@ public class InventoryService {
         """,
             Long.class,
             runId);
+    long atStation = rows.stream().mapToLong(StockAuditRow::onHand).sum();
+    long riding = 0;
+    long total = atStation + riding + cargo;
+    boolean conserved =
+        InventoryInvariantValidator.conserved(
+            atStation, riding, cargo, InventoryInvariantValidator.TOTAL_SCHOOL_BIKES);
     var report =
         new ConservationReport(
             rows.size(),
             rows.stream().mapToLong(StockAuditRow::capacity).sum(),
-            rows.stream().mapToLong(StockAuditRow::onHand).sum(),
+            atStation,
+            riding,
             cargo,
+            total,
+            InventoryInvariantValidator.TOTAL_SCHOOL_BIKES,
+            conserved,
             rows.stream()
                 .filter(
                     row ->

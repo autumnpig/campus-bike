@@ -367,7 +367,7 @@ public final class DispatchPlanner {
 
     StationStock(StationSnapshot snapshot) {
       this.snapshot = snapshot;
-      supply = Math.max(0, snapshot.onHand() - snapshot.reservedOut() - snapshot.effectiveTarget());
+      supply = snapshot.availableSupply();
       space = snapshot.capacity() - snapshot.onHand() - snapshot.reservedIn();
       onHand = snapshot.onHand();
     }

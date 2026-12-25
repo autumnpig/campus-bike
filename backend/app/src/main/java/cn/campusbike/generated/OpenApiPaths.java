@@ -18,6 +18,8 @@ public final class OpenApiPaths {
   public static final String DISPATCH_MODE = "/api/v1/dispatch-mode";
   public static final String EVENTS = "/api/v1/events";
   public static final String EVENTS_BY_ID = "/api/v1/events/{id}";
+  public static final String EXPERIMENTS_COMPARE = "/api/v1/experiments/compare";
+  public static final String EXPERIMENTS_COMPARE_LATEST = "/api/v1/experiments/compare/latest";
   public static final String HEALTH = "/api/v1/health";
   public static final String INSPECTIONS = "/api/v1/inspections";
   public static final String INVENTORY = "/api/v1/inventory";
@@ -33,6 +35,8 @@ public final class OpenApiPaths {
   public static final String REVERSALS_BY_REQUEST_KEY = "/api/v1/reversals/{requestKey}";
   public static final String SIMULATION = "/api/v1/simulation";
   public static final String SIMULATION_CONFIG = "/api/v1/simulation/config";
+  public static final String SIMULATION_JUMP = "/api/v1/simulation/jump";
+  public static final String SIMULATION_MOVEMENTS = "/api/v1/simulation/movements";
   public static final String SIMULATION_PAUSE = "/api/v1/simulation/pause";
   public static final String SIMULATION_ROUNDS = "/api/v1/simulation/rounds";
   public static final String SIMULATION_START = "/api/v1/simulation/start";
@@ -62,6 +66,8 @@ public final class OpenApiPaths {
           DISPATCH_MODE,
           EVENTS,
           EVENTS_BY_ID,
+          EXPERIMENTS_COMPARE,
+          EXPERIMENTS_COMPARE_LATEST,
           HEALTH,
           INSPECTIONS,
           INVENTORY,
@@ -77,6 +83,8 @@ public final class OpenApiPaths {
           REVERSALS_BY_REQUEST_KEY,
           SIMULATION,
           SIMULATION_CONFIG,
+          SIMULATION_JUMP,
+          SIMULATION_MOVEMENTS,
           SIMULATION_PAUSE,
           SIMULATION_ROUNDS,
           SIMULATION_START,

@@ -8,11 +8,15 @@ import cn.campusbike.http.PageRequest;
 import cn.campusbike.http.PageResult;
 import cn.campusbike.http.RequestIdFilter;
 import cn.campusbike.identity.application.AdminPrincipal;
+import cn.campusbike.inventory.application.InventoryQueryService;
+import cn.campusbike.inventory.application.InventoryQueryService.ConservationView;
 import cn.campusbike.simulation.application.RoundRebuildService;
 import cn.campusbike.simulation.application.RoundRebuildService.RebuildCommand;
 import cn.campusbike.simulation.application.SimulationClockCoordinator;
 import cn.campusbike.simulation.application.SimulationClockCoordinator.Command;
 import cn.campusbike.simulation.application.SimulationClockCoordinator.Operator;
+import cn.campusbike.simulation.application.SimulationMovementService;
+import cn.campusbike.simulation.application.SimulationMovementService.MovementsView;
 import cn.campusbike.simulation.application.SimulationQueryService;
 import cn.campusbike.simulation.application.SimulationQueryService.SimulationRoundItemView;
 import cn.campusbike.simulation.domain.SimulationState;
@@ -20,11 +24,15 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
@@ -47,20 +55,140 @@ public class SimulationController {
   private static final Set<String> SPEED_FIELDS = Set.of("speed");
   private static final Set<String> REBUILD_FIELDS =
       Set.of("roundId", "transportVersion", "scenarioVersion", "startAt", "confirmed");
+  private static final Set<String> JUMP_FIELDS = Set.of("targetTime", "preset");
+  private static final ZoneId CAMPUS_ZONE = ZoneId.of("Asia/Shanghai");
+  private static final Map<String, LocalTime> JUMP_PRESETS =
+      Map.of(
+          "MORNING_PEAK", LocalTime.of(7, 40),
+          "CLASS_END", LocalTime.of(12, 0),
+          "DECISION_MOMENT", LocalTime.of(8, 0));
   private static final Pattern POSITIVE_ID = Pattern.compile("^[1-9][0-9]*$");
   private static final DateTimeFormatter OFFSET_TIME = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
   private final SimulationClockCoordinator clock;
   private final RoundRebuildService rebuilds;
   private final SimulationQueryService queries;
+  private final SimulationMovementService movements;
+  private final InventoryQueryService inventory;
 
   public SimulationController(
       SimulationClockCoordinator clock,
       RoundRebuildService rebuilds,
-      SimulationQueryService queries) {
+      SimulationQueryService queries,
+      SimulationMovementService movements,
+      InventoryQueryService inventory) {
     this.clock = clock;
     this.rebuilds = rebuilds;
     this.queries = queries;
+    this.movements = movements;
+    this.inventory = inventory;
+  }
+
+  @PostMapping("/jump")
+  public ApiResponse<SimulationStateView> jump(
+      @AuthenticationPrincipal AdminPrincipal admin,
+      @RequestBody JsonNode body,
+      @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    if (body == null || !body.isObject()) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "请求体必须为 JSON 对象");
+    }
+    requireOnlyFields(body, JUMP_FIELDS);
+    SimulationState current = clock.state();
+    LocalDateTime targetAt =
+        resolveTargetTime(body, LocalDateTime.ofInstant(current.simAt(), ZoneOffset.UTC));
+    SimulationState state =
+        clock.jump(targetAt, new SimulationClockCoordinator.Operator(admin.id(), requestId));
+    return new ApiResponse<>(0, "已跳转到目标仿真时刻", requestId, view(state));
+  }
+
+  @GetMapping("/movements")
+  public ApiResponse<MovementsView> movements(
+      @RequestParam(name = "since", required = false) String since,
+      @RequestParam(name = "limit", required = false) String limit,
+      @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
+    LocalDateTime parsedSince = since == null ? null : parseSimTime(since);
+    Integer parsedLimit = parseLimit(limit);
+    return new ApiResponse<>(
+        0, "已读取逐笔流水", requestId, movements.movements(parsedSince, parsedLimit));
+  }
+
+  private static LocalDateTime resolveTargetTime(JsonNode body, LocalDateTime simAt) {
+    JsonNode targetNode = body.get("targetTime");
+    JsonNode presetNode = body.get("preset");
+    if (targetNode != null && !targetNode.isNull()) {
+      if (!targetNode.isTextual() || targetNode.asText().isBlank()) {
+        throw new ApiException(
+            ErrorCode.INVALID_ARGUMENT, "targetTime 必须为 HH:mm 或带偏移的 ISO 8601 时刻");
+      }
+      String raw = targetNode.asText().trim();
+      if (raw.matches("^\\d{2}:\\d{2}(:\\d{2})?$")) {
+        LocalTime time;
+        try {
+          time = LocalTime.parse(raw);
+        } catch (DateTimeParseException failure) {
+          throw new ApiException(ErrorCode.INVALID_ARGUMENT, "targetTime 时间无效");
+        }
+        var localDate = simAt.atOffset(ZoneOffset.UTC).atZoneSameInstant(CAMPUS_ZONE).toLocalDate();
+        return localDate
+            .atTime(time)
+            .atZone(CAMPUS_ZONE)
+            .withZoneSameInstant(ZoneOffset.UTC)
+            .toLocalDateTime();
+      }
+      try {
+        return OffsetDateTime.parse(raw, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            .withOffsetSameInstant(ZoneOffset.UTC)
+            .toLocalDateTime();
+      } catch (DateTimeParseException failure) {
+        throw new ApiException(
+            ErrorCode.INVALID_ARGUMENT, "targetTime 必须为 HH:mm 或带偏移的 ISO 8601 时刻");
+      }
+    }
+    if (presetNode != null && !presetNode.isNull()) {
+      if (!presetNode.isTextual() || !JUMP_PRESETS.containsKey(presetNode.asText())) {
+        throw new ApiException(
+            ErrorCode.INVALID_ARGUMENT, "preset 必须为 MORNING_PEAK、CLASS_END 或 DECISION_MOMENT");
+      }
+      var localDate = simAt.atOffset(ZoneOffset.UTC).atZoneSameInstant(CAMPUS_ZONE).toLocalDate();
+      return localDate
+          .atTime(JUMP_PRESETS.get(presetNode.asText()))
+          .atZone(CAMPUS_ZONE)
+          .withZoneSameInstant(ZoneOffset.UTC)
+          .toLocalDateTime();
+    }
+    throw new ApiException(ErrorCode.INVALID_ARGUMENT, "必须提供 targetTime 或 preset");
+  }
+
+  private static LocalDateTime parseSimTime(String value) {
+    if (value == null || value.isBlank()) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "since 不能为空");
+    }
+    try {
+      return OffsetDateTime.parse(value, DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+          .withOffsetSameInstant(ZoneOffset.UTC)
+          .toLocalDateTime();
+    } catch (DateTimeParseException failure) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, "since 必须为带偏移的 ISO 8601 时刻");
+    }
+  }
+
+  private static Integer parseLimit(String value) {
+    if (value == null) {
+      return null;
+    }
+    try {
+      long parsed = Long.parseLong(value);
+      if (parsed < 1 || parsed > SimulationMovementService.MAX_LIMIT) {
+        throw new ApiException(
+            ErrorCode.INVALID_ARGUMENT,
+            "limit 必须为 1 到 " + SimulationMovementService.MAX_LIMIT + " 的整数");
+      }
+      return (int) parsed;
+    } catch (NumberFormatException failure) {
+      throw new ApiException(
+          ErrorCode.INVALID_ARGUMENT,
+          "limit 必须为 1 到 " + SimulationMovementService.MAX_LIMIT + " 的整数");
+    }
   }
 
   @GetMapping
@@ -278,7 +406,8 @@ public class SimulationController {
     }
   }
 
-  private static SimulationStateView view(SimulationState state) {
+  private SimulationStateView view(SimulationState state) {
+    ConservationView conservation = inventory.conservation(state.roundId());
     return new SimulationStateView(
         Long.toString(state.roundId()),
         state.scenarioVersion(),
@@ -294,7 +423,14 @@ public class SimulationController {
         state.phase().name(),
         state.configVersion(),
         formatTime(state.stepTargetSimAt()),
-        state.lastCode());
+        state.lastCode(),
+        conservation.atStation(),
+        conservation.riding(),
+        conservation.inTransit(),
+        conservation.total(),
+        conservation.expectedTotal(),
+        conservation.conserved(),
+        conservation);
   }
 
   private static String formatTime(Instant value) {
@@ -316,5 +452,12 @@ public class SimulationController {
       String phase,
       long configVersion,
       @JsonInclude(JsonInclude.Include.NON_NULL) String stepTargetSimAt,
-      int lastCode) {}
+      int lastCode,
+      long atStation,
+      long riding,
+      long inTransit,
+      long total,
+      long expectedTotal,
+      boolean conserved,
+      ConservationView conservation) {}
 }

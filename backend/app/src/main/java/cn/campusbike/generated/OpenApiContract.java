@@ -8,9 +8,9 @@ import javax.annotation.processing.Generated;
 @Generated("scripts/codegen/gen-api.mjs")
 public final class OpenApiContract {
   public static final String VERSION = "1.0.0";
-  public static final int PATH_COUNT = 41;
-  public static final int OPERATION_COUNT = 49;
-  public static final int SCHEMA_COUNT = 98;
+  public static final int PATH_COUNT = 45;
+  public static final int OPERATION_COUNT = 53;
+  public static final int SCHEMA_COUNT = 110;
 
   private static final Set<String> PATH_SET = Set.copyOf(OpenApiPaths.ALL);
   private static final Set<String> OPERATION_SET = Set.copyOf(OpenApiOperationIds.ALL);

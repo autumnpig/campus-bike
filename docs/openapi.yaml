@@ -900,6 +900,15 @@ paths:
       security:
         - session: []
           csrf: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: 可选重复上报幂等键；相同键或相同 eventKey 重复提交返回已有事件/任务并标记 deduplicated=true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
       requestBody:
         required: true
         content:
@@ -917,6 +926,21 @@ paths:
                   type: string
                   nullable: true
                   maxLength: 256
+                extraDemand:
+                  type: integer
+                  minimum: 1
+                  maximum: 720
+                  description: 可选额外借车缺口辆数，按最新剩余缺口重新核算
+                eventKey:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: 可选事件唯一标识（如 surge-S05-0745），用于幂等去重
+                dueMinutes:
+                  type: integer
+                  minimum: 1
+                  maximum: 1440
+                  description: 可选期望截止分钟数（相对当前仿真时刻）
       responses:
         "200":
           description: 上报处理结果
@@ -2188,6 +2212,191 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/simulation/jump:
+    post:
+      tags: [Simulation]
+      operationId: jumpSimulation
+      summary: 确定性跳转到关键时刻（基于当前断点按顺序阶段推进）
+      security:
+        - session: []
+          csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                targetTime:
+                  type: string
+                  description: HH:mm（校园时区）或带偏移的 ISO 8601 时刻
+                preset:
+                  type: string
+                  enum: [MORNING_PEAK, CLASS_END, DECISION_MOMENT]
+                  description: 关键时刻预设：07:40 / 12:00 / 08:00（校园时区）
+      responses:
+        "200":
+          description: 跳转后的仿真状态快照
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/SimulationState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/simulation/movements:
+    get:
+      tags: [Simulation]
+      operationId: getSimulationMovements
+      summary: 读取逐笔学生借还流水、调度装卸流水与当前时段学生出行 OD 汇总
+      security:
+        - session: []
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: 可选带偏移的 ISO 8601 仿真时刻，仅返回晚于该时刻的流水
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 每类流水最多返回条数，默认 100，上限 500
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+      responses:
+        "200":
+          description: 逐笔流水与出行汇总
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/MovementsView"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/experiments/compare:
+    post:
+      tags: [Reporting]
+      operationId: compareExperiments
+      summary: 运行三组同条件对照实验（无调度 / 固定搬运 / 自动调度）
+      security:
+        - session: []
+          csrf: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                seed:
+                  type: integer
+                  minimum: 1
+                windowStart:
+                  type: string
+                  description: HH:mm 或带偏移的 ISO 8601 时刻，默认 07:30
+                windowEnd:
+                  type: string
+                  description: HH:mm 或带偏移的 ISO 8601 时刻，默认 08:30
+      responses:
+        "200":
+          description: 三组同条件对照实验汇总与逐站改善明细
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ExperimentComparison"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /api/v1/experiments/compare/latest:
+    get:
+      tags: [Reporting]
+      operationId: getLatestExperimentComparison
+      summary: 读取最近一次三组同条件对照实验结果
+      security:
+        - session: []
+      responses:
+        "200":
+          description: 最近一次对照实验结果
+          headers:
+            X-Request-Id:
+              $ref: "#/components/headers/RequestId"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiSuccessEnvelope"
+                  - type: object
+                    additionalProperties: true
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ExperimentComparison"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
 # ==============================================================================
 # Components
 # ==============================================================================
@@ -2476,7 +2685,7 @@ components:
       enum: [SHORTAGE_REPORT, SURPLUS_REPORT]
     ReportDisposition:
       type: string
-      enum: [CREATED_TASK, MERGED_TASK, LINKED_EVENT, RECORDED_ONLY, SUPPRESSED]
+      enum: [CREATED_TASK, MERGED_TASK, LINKED_EVENT, RECORDED_ONLY, SUPPRESSED, DEDUPLICATED]
     Urgency:
       type: string
       enum: [HIGH, LOW, NORMAL]
@@ -2800,6 +3009,32 @@ components:
           $ref: "#/components/schemas/NullableDateTime"
         simAt:
           $ref: "#/components/schemas/DateTime"
+        onTimeReservedIn:
+          type: integer
+          minimum: 0
+          description: 预计不晚于适用截止时间的预约调入量
+        lateReservedIn:
+          type: integer
+          minimum: 0
+          description: 预计晚于适用截止时间的预约调入量
+        remainingGap:
+          type: integer
+          minimum: 0
+          description: 截止前剩余缺口 max(0, target - (onHand - reservedOut + onTimeReservedIn))
+        postDeadlineOverflowRisk:
+          type: boolean
+          description: 新增派车叠加迟到车辆抵达后是否可能超过站点容量
+        projectedOverflow:
+          type: integer
+          minimum: 0
+        donorReservedBorrow:
+          type: integer
+          minimum: 0
+          description: 供车预扣的下一调度窗口预期借车量
+        donorAvailableSupply:
+          type: integer
+          minimum: 0
+          description: 扣除目标与后续借车预扣后的可调出量
     InventorySnapshot:
       type: object
       additionalProperties: false
@@ -2812,12 +3047,22 @@ components:
         atStation:
           type: integer
           minimum: 0
+        riding:
+          type: integer
+          minimum: 0
         inTransit:
           type: integer
           minimum: 0
         total:
           type: integer
           minimum: 0
+        expectedTotal:
+          type: integer
+          minimum: 0
+        conserved:
+          type: boolean
+        conservation:
+          $ref: "#/components/schemas/ConservationView"
         items:
           type: array
           items:
@@ -3083,6 +3328,16 @@ components:
           $ref: "#/components/schemas/ResultCode"
         detail:
           type: string
+        deduplicated:
+          type: boolean
+          description: 相同 Idempotency-Key 或 eventKey 重复上报去重时为 true
+        remainingGap:
+          type: integer
+          minimum: 0
+          description: 按截止时间逐笔核算后的剩余缺口
+        eventKey:
+          type: string
+          nullable: true
     InspectionResult:
       type: object
       additionalProperties: false
@@ -3195,6 +3450,33 @@ components:
           type: boolean
         resultCode:
           $ref: "#/components/schemas/ResultCode"
+        failureReasonText:
+          type: string
+          nullable: true
+          description: 结果码对应的可读中文原因；3003 为“剩余时间不足，无法按期完成运输”
+        deadlineAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        estimatedCompletionAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        overtimeMinutes:
+          type: integer
+          minimum: 0
+        decisionRationale:
+          $ref: "#/components/schemas/DecisionRationale"
+        onTimeReservedIn:
+          type: integer
+          minimum: 0
+        lateReservedIn:
+          type: integer
+          minimum: 0
+        remainingGap:
+          type: integer
+          minimum: 0
+        postDeadlineOverflowRisk:
+          type: boolean
+        projectedOverflow:
+          type: integer
+          minimum: 0
     TaskPage:
       type: object
       additionalProperties: false
@@ -3319,6 +3601,32 @@ components:
           type: boolean
         resultCode:
           $ref: "#/components/schemas/ResultCode"
+        failureReasonText:
+          type: string
+          nullable: true
+        deadlineAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        estimatedCompletionAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        overtimeMinutes:
+          type: integer
+          minimum: 0
+        decisionRationale:
+          $ref: "#/components/schemas/DecisionRationale"
+        onTimeReservedIn:
+          type: integer
+          minimum: 0
+        lateReservedIn:
+          type: integer
+          minimum: 0
+        remainingGap:
+          type: integer
+          minimum: 0
+        postDeadlineOverflowRisk:
+          type: boolean
+        projectedOverflow:
+          type: integer
+          minimum: 0
         allocations:
           type: array
           items:
@@ -3541,6 +3849,18 @@ components:
         traveledM:
           type: integer
           minimum: 0
+        failureReasonText:
+          type: string
+          nullable: true
+        deadlineAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        estimatedCompletionAt:
+          $ref: "#/components/schemas/NullableDateTime"
+        overtimeMinutes:
+          type: integer
+          minimum: 0
+        decisionRationale:
+          $ref: "#/components/schemas/DecisionRationale"
         allocations:
           type: array
           items:
@@ -3763,6 +4083,25 @@ components:
           $ref: "#/components/schemas/NullableDateTime"
         lastCode:
           $ref: "#/components/schemas/ResultCode"
+        atStation:
+          type: integer
+          minimum: 0
+        riding:
+          type: integer
+          minimum: 0
+        inTransit:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+        expectedTotal:
+          type: integer
+          minimum: 0
+        conserved:
+          type: boolean
+        conservation:
+          $ref: "#/components/schemas/ConservationView"
     SimulationRoundItem:
       type: object
       additionalProperties: false
@@ -3895,12 +4234,22 @@ components:
         atStation:
           type: integer
           minimum: 0
+        riding:
+          type: integer
+          minimum: 0
         inTransit:
           type: integer
           minimum: 0
         total:
           type: integer
           minimum: 0
+        expectedTotal:
+          type: integer
+          minimum: 0
+        conserved:
+          type: boolean
+        conservation:
+          $ref: "#/components/schemas/ConservationView"
         totalGap:
           type: integer
           minimum: 0
@@ -4267,3 +4616,345 @@ components:
         detail:
           type: object
           additionalProperties: true
+
+    ConservationView:
+      type: object
+      additionalProperties: false
+      required: [atStation, riding, inTransit, total, expectedTotal, conserved]
+      properties:
+        atStation:
+          type: integer
+          minimum: 0
+        riding:
+          type: integer
+          minimum: 0
+          description: 学生骑行中车辆数；当前模型同一分钟完成站间转移，恒为 0
+        inTransit:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+        expectedTotal:
+          type: integer
+          minimum: 0
+        conserved:
+          type: boolean
+    DecisionRationale:
+      type: object
+      additionalProperties: true
+      properties:
+        targetStock:
+          type: integer
+        currentStock:
+          type: integer
+        reservedOut:
+          type: integer
+        reservedIn:
+          type: integer
+        onTimeReservedIn:
+          type: integer
+        lateReservedIn:
+          type: integer
+        remainingGap:
+          type: integer
+        postDeadlineOverflowRisk:
+          type: boolean
+        donorStationCode:
+          type: string
+          nullable: true
+        donorReservedBorrow:
+          type: integer
+        donorAvailableSupply:
+          type: integer
+        donorDistanceM:
+          type: integer
+        truckCode:
+          type: string
+          nullable: true
+        truckCapacity:
+          type: integer
+        plannedQuantity:
+          type: integer
+        estimatedCompletionAt:
+          type: string
+          nullable: true
+        overtimeMinutes:
+          type: integer
+        strategy:
+          type: string
+        greedyNote:
+          type: string
+        sameAreaPreferred:
+          type: boolean
+    StudentMovement:
+      type: object
+      additionalProperties: false
+      required: [id, movementId, kind, stationId, fromStationId, toStationId, delta, reasonLabel, simTime]
+      properties:
+        id:
+          type: string
+        movementId:
+          type: integer
+        kind:
+          type: string
+          enum: [BORROW, RETURN]
+        stationId:
+          $ref: "#/components/schemas/EntityId"
+        stationName:
+          type: string
+          nullable: true
+        fromStationId:
+          $ref: "#/components/schemas/EntityId"
+        toStationId:
+          $ref: "#/components/schemas/EntityId"
+        delta:
+          type: integer
+        reasonLabel:
+          type: string
+        simTime:
+          $ref: "#/components/schemas/DateTime"
+    DispatchMovement:
+      type: object
+      additionalProperties: false
+      required: [id, movementId, stationId, kind, delta, reasonLabel, simTime]
+      properties:
+        id:
+          type: string
+        movementId:
+          type: integer
+        batchId:
+          $ref: "#/components/schemas/NullableEntityId"
+        tripId:
+          $ref: "#/components/schemas/NullableEntityId"
+        truckId:
+          $ref: "#/components/schemas/NullableEntityId"
+        truckCode:
+          type: string
+          nullable: true
+        stationId:
+          $ref: "#/components/schemas/EntityId"
+        stationName:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          enum: [LOAD, UNLOAD]
+        delta:
+          type: integer
+        reasonLabel:
+          type: string
+        simTime:
+          $ref: "#/components/schemas/DateTime"
+    StudentFlow:
+      type: object
+      additionalProperties: false
+      required: [fromStationId, toStationId, mode, rideCount, walkCount, totalCount]
+      properties:
+        fromStationId:
+          $ref: "#/components/schemas/EntityId"
+        fromStationCode:
+          type: string
+          nullable: true
+        fromStationName:
+          type: string
+          nullable: true
+        toStationId:
+          $ref: "#/components/schemas/EntityId"
+        toStationCode:
+          type: string
+          nullable: true
+        toStationName:
+          type: string
+          nullable: true
+        mode:
+          type: string
+          enum: [RIDE, WALK]
+        rideCount:
+          type: integer
+          minimum: 0
+        walkCount:
+          type: integer
+          minimum: 0
+        totalCount:
+          type: integer
+          minimum: 0
+    MovementsView:
+      type: object
+      additionalProperties: false
+      required: [roundId, simAt, limit, studentMovements, dispatchMovements, studentFlows, note]
+      properties:
+        roundId:
+          $ref: "#/components/schemas/EntityId"
+        simAt:
+          $ref: "#/components/schemas/DateTime"
+        since:
+          $ref: "#/components/schemas/NullableDateTime"
+        limit:
+          type: integer
+          minimum: 1
+        studentMovements:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentMovement"
+        dispatchMovements:
+          type: array
+          items:
+            $ref: "#/components/schemas/DispatchMovement"
+        studentFlows:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentFlow"
+        note:
+          type: string
+    ExperimentConditions:
+      type: object
+      additionalProperties: false
+      properties:
+        seed:
+          type: integer
+        windowStart:
+          $ref: "#/components/schemas/DateTime"
+        windowEnd:
+          $ref: "#/components/schemas/DateTime"
+        windowMinutes:
+          type: integer
+        initialBikesTotal:
+          type: integer
+        stationCount:
+          type: integer
+        truckCount:
+          type: integer
+        truckCapacityTotal:
+          type: integer
+        scenarioVersion:
+          type: string
+        fixedRebalanceRule:
+          type: string
+        autoDispatchRule:
+          type: string
+        metricDefinitions:
+          type: string
+    ExperimentStationMetrics:
+      type: object
+      additionalProperties: false
+      properties:
+        stationCode:
+          type: string
+        stationName:
+          type: string
+        area:
+          type: string
+        capacity:
+          type: integer
+        baseTarget:
+          type: integer
+        initialOnHand:
+          type: integer
+        borrowFailures:
+          type: integer
+        returnFailures:
+          type: integer
+        shortageMinutes:
+          type: integer
+        relocatedBikesIn:
+          type: integer
+        relocatedBikesOut:
+          type: integer
+        finalOnHand:
+          type: integer
+    ExperimentScenarioSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          enum: [NO_DISPATCH, FIXED_REBALANCE, AUTO_DISPATCH]
+        label:
+          type: string
+        algorithmNote:
+          type: string
+        borrowFailures:
+          type: integer
+        returnFailures:
+          type: integer
+        shortageMinutes:
+          type: integer
+        relocatedBikes:
+          type: integer
+        truckDistanceMeters:
+          type: integer
+        finalAtStation:
+          type: integer
+        finalInTransit:
+          type: integer
+        stations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExperimentStationMetrics"
+    ExperimentImprovement:
+      type: object
+      additionalProperties: false
+      properties:
+        borrowFailuresReduced:
+          type: integer
+        returnFailuresReduced:
+          type: integer
+        shortageMinutesReduced:
+          type: integer
+        autoRelocatedBikesIn:
+          type: integer
+        autoRelocatedBikesOut:
+          type: integer
+        improved:
+          type: boolean
+        capacityLimited:
+          type: boolean
+    ExperimentStationImprovement:
+      type: object
+      additionalProperties: false
+      properties:
+        stationCode:
+          type: string
+        stationName:
+          type: string
+        area:
+          type: string
+        capacity:
+          type: integer
+        baseTarget:
+          type: integer
+        initialOnHand:
+          type: integer
+        noDispatch:
+          $ref: "#/components/schemas/ExperimentStationMetrics"
+        fixedRebalance:
+          $ref: "#/components/schemas/ExperimentStationMetrics"
+        autoDispatch:
+          $ref: "#/components/schemas/ExperimentStationMetrics"
+        improvement:
+          $ref: "#/components/schemas/ExperimentImprovement"
+    ExperimentComparison:
+      type: object
+      additionalProperties: false
+      properties:
+        conditions:
+          $ref: "#/components/schemas/ExperimentConditions"
+        scenarios:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExperimentScenarioSummary"
+        stations:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExperimentStationImprovement"
+        unimprovedStations:
+          type: array
+          items:
+            type: string
+        capacityLimitedStations:
+          type: array
+          items:
+            type: string
+        limitationsNote:
+          type: string

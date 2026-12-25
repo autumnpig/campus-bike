@@ -16,6 +16,7 @@ import cn.campusbike.campus.persistence.StationQuery;
 import cn.campusbike.campus.persistence.StationSortColumn;
 import cn.campusbike.dispatch.domain.DemandRules;
 import cn.campusbike.dispatch.domain.EventWindow;
+import cn.campusbike.dispatch.domain.FailureReasonText;
 import cn.campusbike.dispatch.persistence.DispatchPlanEntity;
 import cn.campusbike.dispatch.persistence.DispatchPlanMapper;
 import cn.campusbike.dispatch.persistence.DispatchTaskEntity;
@@ -105,6 +106,8 @@ public class DispatchSchedulingService {
   private final InventoryService inventory;
   private final CampusRoadMatrixProvider roads;
   private final IdempotencyGuard idempotency;
+  private final ReservationEtaProvider reservationEtas;
+  private final BorrowForecastService borrowForecast;
   private final ObjectMapper json;
   private final JdbcTemplate jdbc;
   private final ApplicationEventPublisher diagnostics;
@@ -130,6 +133,8 @@ public class DispatchSchedulingService {
       InventoryService inventory,
       CampusRoadMatrixProvider roads,
       IdempotencyGuard idempotency,
+      ReservationEtaProvider reservationEtas,
+      BorrowForecastService borrowForecast,
       ObjectMapper json,
       JdbcTemplate jdbc,
       ApplicationEventPublisher diagnostics,
@@ -151,6 +156,8 @@ public class DispatchSchedulingService {
     this.inventory = inventory;
     this.roads = roads;
     this.idempotency = idempotency;
+    this.reservationEtas = reservationEtas;
+    this.borrowForecast = borrowForecast;
     this.json = json;
     this.jdbc = jdbc;
     this.diagnostics = diagnostics;
@@ -314,13 +321,40 @@ public class DispatchSchedulingService {
         policies.findAll().stream()
             .collect(toMap(StationPolicyEntity::stationId, Function.identity()));
     Map<String, StationView> stationViews = new TreeMap<>();
+    var pendingUnloads = reservationEtas.pendingUnloads(run.id());
+    var upcomingBorrows = borrowForecast.upcomingBorrowsByStationId(run.id(), run.simAt());
     for (var stock : stocks.findByRunId(run.id())) {
       var station = definitions.get(stock.stationId());
       var policy = stationPolicies.get(stock.stationId());
       var event = activeEvents.get(stock.stationId());
+      int effectiveTarget = target(station, policy, event);
+      LocalDateTime dueAt = event == null ? null : event.window().deadline();
+      var split =
+          DemandRules.splitReservations(
+              dueAt, pendingUnloads.getOrDefault(station.id(), List.of()));
+      int reservedIn = stock.reservedIn();
+      int late = Math.min(split.lateReservedIn(), reservedIn);
+      int onTime = Math.min(split.onTimeReservedIn(), reservedIn - late);
+      onTime += reservedIn - late - onTime;
+      var deadlineGap =
+          DemandRules.deadlineGap(
+              effectiveTarget,
+              stock.onHand(),
+              stock.reservedOut(),
+              station.capacity(),
+              onTime,
+              late);
+      int upcomingBorrow = upcomingBorrows.getOrDefault(station.id(), 0);
       stationViews.put(
           station.code(),
-          new StationView(station, stock, policy.version(), target(station, policy, event), event));
+          new StationView(
+              station,
+              stock,
+              policy.version(),
+              effectiveTarget,
+              event,
+              deadlineGap,
+              upcomingBorrow));
     }
     return new Read(null, new Snapshot(run, requests, waiting, fleet, stationViews));
   }
@@ -376,6 +410,7 @@ public class DispatchSchedulingService {
     DistanceMatrix distances = roads.distances(snapshot.run().sceneVersion());
     var prepared = new ArrayList<PreparedTrip>();
     var unmetReasons = new LinkedHashMap<Long, Integer>();
+    var unmetDecisions = new HashMap<Long, ObjectNode>();
     var availableGap = new HashMap<String, Integer>();
     Map<String, DispatchTruckEntity> availableTrucks = new TreeMap<>(snapshot.trucks());
     Map<Long, Integer> addedReservedOut = new HashMap<>();
@@ -452,6 +487,9 @@ public class DispatchSchedulingService {
                               + addedReservedOut.getOrDefault(view.station().id(), 0),
                           view.stock().reservedIn()
                               + addedReservedIn.getOrDefault(view.station().id(), 0),
+                          view.deadlineGap().onTimeReservedIn()
+                              + addedReservedIn.getOrDefault(view.station().id(), 0),
+                          view.upcomingBorrow(),
                           view.target(),
                           view.station().capacity()))
               .toList();
@@ -486,7 +524,16 @@ public class DispatchSchedulingService {
       }
       for (var outcome : plan.taskOutcomes()) {
         if (outcome.reason() != null) {
-          unmetReasons.put(Long.parseLong(outcome.taskId()), outcome.reason().code());
+          long taskId = Long.parseLong(outcome.taskId());
+          unmetReasons.put(taskId, outcome.reason().code());
+          var entity = eligible.get(taskId);
+          var destination = entity == null ? null : stationViews.get(entity.stationId());
+          if (entity != null && destination != null) {
+            unmetDecisions.put(
+                taskId,
+                decisionRationale(
+                    cycle, stationViews, destination, entity, distances, snapshot.trucks()));
+          }
         }
       }
     }
@@ -499,7 +546,137 @@ public class DispatchSchedulingService {
             .anyMatch(task -> task.deadline() != null && !task.deadline().isAfter(cycle.simAt()))) {
       code = ErrorCode.INSUFFICIENT_TIME.code();
     }
-    return new Proposal(List.copyOf(prepared), eligible, Map.copyOf(unmetReasons), code);
+    return new Proposal(
+        List.copyOf(prepared),
+        eligible,
+        Map.copyOf(unmetReasons),
+        Map.copyOf(unmetDecisions),
+        code);
+  }
+
+  private ObjectNode decisionRationale(
+      Cycle cycle,
+      Map<Long, StationView> stationViews,
+      StationView destination,
+      DispatchTaskEntity task,
+      DistanceMatrix distances,
+      Map<String, DispatchTruckEntity> trucks) {
+    Instant simNow = cycle.simAt().toInstant(UTC);
+    int wanted = remaining(task);
+    Instant bestFinish = null;
+    long bestDistance = Long.MAX_VALUE;
+    StationView bestPickup = null;
+    DispatchTruckEntity bestTruck = null;
+    int bestQuantity = 0;
+    boolean bestSameArea = false;
+    for (var pickup : stationViews.values()) {
+      if (pickup.station().id() == destination.station().id()) {
+        continue;
+      }
+      int supply =
+          DemandRules.availableSupply(
+              pickup.target(),
+              pickup.stock().onHand(),
+              pickup.stock().reservedOut(),
+              pickup.upcomingBorrow());
+      if (supply <= 0) {
+        continue;
+      }
+      var loaded = distances.path(pickup.station().nodeCode(), destination.station().nodeCode());
+      if (loaded.isEmpty()) {
+        continue;
+      }
+      for (var truck : trucks.values()) {
+        if (truck.cargo() != 0 || truck.capacity() <= 0) {
+          continue;
+        }
+        var deadhead = distances.path(truck.nodeCode(), pickup.station().nodeCode());
+        if (deadhead.isEmpty()) {
+          continue;
+        }
+        int quantity = Math.min(wanted, Math.min(supply, truck.capacity()));
+        if (quantity <= 0) {
+          continue;
+        }
+        Instant departAt =
+            simNow.isAfter(truck.availableAt().toInstant(UTC))
+                ? simNow
+                : truck.availableAt().toInstant(UTC);
+        Instant finish =
+            TRAVEL.earliestFinish(
+                departAt, deadhead.get().distanceM(), loaded.get().distanceM(), quantity);
+        long totalDistance = deadhead.get().distanceM() + loaded.get().distanceM();
+        boolean sameArea = Objects.equals(truck.area(), pickup.station().area());
+        int cmp = bestFinish == null ? -1 : finish.compareTo(bestFinish);
+        if (cmp == 0) {
+          cmp = Long.compare(totalDistance, bestDistance);
+        }
+        if (cmp == 0) {
+          cmp = Boolean.compare(!sameArea, !bestSameArea);
+        }
+        if (cmp == 0) {
+          cmp = truck.code().compareTo(bestTruck.code());
+        }
+        if (cmp == 0) {
+          cmp = pickup.station().code().compareTo(bestPickup.station().code());
+        }
+        if (bestFinish == null || cmp < 0) {
+          bestFinish = finish;
+          bestDistance = totalDistance;
+          bestPickup = pickup;
+          bestTruck = truck;
+          bestQuantity = quantity;
+          bestSameArea = sameArea;
+        }
+      }
+    }
+    var node = json.createObjectNode();
+    node.put("targetStock", destination.target())
+        .put("currentStock", destination.stock().onHand())
+        .put("reservedOut", destination.stock().reservedOut())
+        .put("reservedIn", destination.stock().reservedIn())
+        .put("onTimeReservedIn", destination.deadlineGap().onTimeReservedIn())
+        .put("lateReservedIn", destination.deadlineGap().lateReservedIn())
+        .put("remainingGap", destination.deadlineGap().remainingGap())
+        .put("postDeadlineOverflowRisk", destination.deadlineGap().postDeadlineOverflowRisk())
+        .put("projectedOverflow", destination.deadlineGap().projectedOverflow())
+        .put("strategy", "Dijkstra 最短路径 + 多趟贪心")
+        .put("greedyNote", "按完成时间、总距离、本区优先、车辆编号、来源站编号依次比较；贪心不保证全局最优");
+    if (bestPickup != null && bestTruck != null && bestFinish != null) {
+      node.put("donorStationCode", bestPickup.station().code())
+          .put("donorReservedBorrow", bestPickup.upcomingBorrow())
+          .put(
+              "donorAvailableSupply",
+              DemandRules.availableSupply(
+                  bestPickup.target(),
+                  bestPickup.stock().onHand(),
+                  bestPickup.stock().reservedOut(),
+                  bestPickup.upcomingBorrow()))
+          .put("donorDistanceM", bestDistance)
+          .put("truckCode", bestTruck.code())
+          .put("truckCapacity", bestTruck.capacity())
+          .put("plannedQuantity", bestQuantity)
+          .put("estimatedCompletionAt", bestFinish.toString())
+          .put(
+              "overtimeMinutes",
+              task.deadline() == null
+                  ? 0
+                  : FailureReasonText.overtimeMinutes(bestFinish, task.deadline().toInstant(UTC)))
+          .put("sameAreaPreferred", bestSameArea);
+    } else {
+      node.putNull("donorStationCode")
+          .put("donorReservedBorrow", 0)
+          .put("donorAvailableSupply", 0)
+          .put("donorDistanceM", 0)
+          .putNull("truckCode")
+          .put("truckCapacity", 0)
+          .put("plannedQuantity", 0)
+          .putNull("estimatedCompletionAt")
+          .put("overtimeMinutes", 0)
+          .put("sameAreaPreferred", false)
+          .put("greedyNote", "当前无可用供车、车辆或可达路径");
+    }
+    return node;
   }
 
   private int planSingleCompensationTask(
@@ -530,6 +707,7 @@ public class DispatchSchedulingService {
         pickup.stock().reservedOut() + addedReservedOut.getOrDefault(pickup.station().id(), 0);
     int currentReservedIn =
         dest.stock().reservedIn() + addedReservedIn.getOrDefault(dest.station().id(), 0);
+    // 反向补偿沿用原保护口径：仅供出超过有效目标的余量，不叠加借车预扣，避免冻结撤销补偿额度。
     int supply =
         DemandRules.availableSupply(pickup.target(), pickup.stock().onHand(), currentReservedOut);
     int slots = Math.max(0, dest.station().capacity() - dest.stock().onHand() - currentReservedIn);
@@ -683,7 +861,8 @@ public class DispatchSchedulingService {
           "MANUAL".equals(run.mode()) && pending.isEmpty() && proposal.tasks().isEmpty()
               ? ErrorCode.STATE_CONFLICT.code()
               : proposal.resultCode();
-      recordUnmetReasons(proposal.unmetReasons(), proposal.tasks(), Map.of());
+      recordUnmetReasons(
+          proposal.unmetReasons(), proposal.unmetDecisions(), proposal.tasks(), Map.of());
       var empty = new Result(null, 0, code);
       finishRequests(cycle, pending, Map.of(), proposal.unmetReasons(), empty);
       if (!snapshot.waiting().isEmpty() || !pending.isEmpty()) {
@@ -760,7 +939,8 @@ public class DispatchSchedulingService {
         != STANDARD_TOTAL_INITIAL_BIKES) {
       inventory.verifyConservation(run.id());
     }
-    recordUnmetReasons(proposal.unmetReasons(), proposal.tasks(), claimedTasks);
+    recordUnmetReasons(
+        proposal.unmetReasons(), proposal.unmetDecisions(), proposal.tasks(), claimedTasks);
     var result = new Result(planId, claimed, 0);
     finishRequests(cycle, pending, claimedTasks, proposal.unmetReasons(), result);
     auditCycle(cycle, run.id(), source, result);
@@ -845,7 +1025,7 @@ public class DispatchSchedulingService {
         snapshot.trucks().get(trip.truckCode()),
         pickup,
         List.copyOf(stops),
-        route(snapshot.run(), pickup, trip, stops));
+        route(snapshot, pickup, trip, stops));
   }
 
   private void persistTrip(
@@ -1004,15 +1184,32 @@ public class DispatchSchedulingService {
     return root;
   }
 
+  private static int truckCapacity(Snapshot snapshot, String truckCode) {
+    var truck = snapshot.trucks().get(truckCode);
+    return truck == null ? 0 : truck.capacity();
+  }
+
   private ObjectNode route(
-      SimulationRunEntity run, StationView pickup, DispatchPlan.Trip trip, List<StopView> stops) {
+      Snapshot snapshot, StationView pickup, DispatchPlan.Trip trip, List<StopView> stops) {
+    var run = snapshot.run();
     var route =
         json.createObjectNode()
             .put("scenarioVersion", run.sceneVersion())
             .put("modeEpoch", run.modeEpoch())
             .put("manualAuthorized", isManual(trip))
+            .put("pickupStationCode", pickup.station().code())
+            .put("truckCode", trip.truckCode())
+            .put("truckCapacity", truckCapacity(snapshot, trip.truckCode()))
             .put("pickupNodeCode", pickup.station().nodeCode())
             .put("pickupStationName", pickup.station().name())
+            .put("donorReservedBorrow", pickup.upcomingBorrow())
+            .put(
+                "donorAvailableSupply",
+                DemandRules.availableSupply(
+                    pickup.target(),
+                    pickup.stock().onHand(),
+                    pickup.stock().reservedOut(),
+                    pickup.upcomingBorrow()))
             .put("pickupNodeIndex", trip.deadheadPath().nodeIds().size() - 1)
             .put("distanceM", trip.totalDistanceM())
             .put("departAt", trip.departAt().toString())
@@ -1047,7 +1244,14 @@ public class DispatchSchedulingService {
           .put("nodeIndex", stopNodeIndex)
           .put("quantity", stop.quantity())
           .put("arriveAt", stop.arriveAt().toString())
-          .put("unloadFinishAt", stop.finishAt().toString());
+          .put("unloadFinishAt", stop.finishAt().toString())
+          .put("targetStock", stop.station().target())
+          .put("currentStock", stop.station().stock().onHand())
+          .put("onTimeReservedIn", stop.station().deadlineGap().onTimeReservedIn())
+          .put("lateReservedIn", stop.station().deadlineGap().lateReservedIn())
+          .put("remainingGap", stop.station().deadlineGap().remainingGap())
+          .put("postDeadlineOverflowRisk", stop.station().deadlineGap().postDeadlineOverflowRisk())
+          .put("projectedOverflow", stop.station().deadlineGap().projectedOverflow());
     }
     return route;
   }
@@ -1099,6 +1303,7 @@ public class DispatchSchedulingService {
 
   private void recordUnmetReasons(
       Map<Long, Integer> unmetReasons,
+      Map<Long, ObjectNode> unmetDecisions,
       Map<Long, DispatchTaskEntity> eligibleTasks,
       Map<Long, DispatchTaskEntity> claimedTasks) {
     if (unmetReasons.isEmpty()) {
@@ -1120,12 +1325,29 @@ public class DispatchSchedulingService {
       if (current != null
           && "WAITING".equals(current.state())
           && current.resultCode() != reasonCode) {
-        jdbc.update(
-            "UPDATE dispatch_task SET result_code = ?, version = version + 1"
-                + " WHERE id = ? AND version = ?",
-            reasonCode,
-            taskId,
-            current.version());
+        var decision = unmetDecisions == null ? null : unmetDecisions.get(taskId);
+        if (decision != null) {
+          jdbc.update(
+              """
+              UPDATE dispatch_task
+              SET result_code = ?, snapshot = JSON_SET(snapshot, '$.decisionRationale', CAST(? AS JSON),
+                  '$.estimatedCompletionAt', ?, '$.overtimeMinutes', ?), version = version + 1
+              WHERE id = ? AND version = ?
+              """,
+              reasonCode,
+              decision.toString(),
+              decision.path("estimatedCompletionAt").asText(null),
+              decision.path("overtimeMinutes").asLong(0),
+              taskId,
+              current.version());
+        } else {
+          jdbc.update(
+              "UPDATE dispatch_task SET result_code = ?, version = version + 1"
+                  + " WHERE id = ? AND version = ?",
+              reasonCode,
+              taskId,
+              current.version());
+        }
       }
     }
   }
@@ -1378,21 +1600,11 @@ public class DispatchSchedulingService {
       StationInventoryEntity stock,
       long policyVersion,
       int target,
-      EffectiveEvent event) {
+      EffectiveEvent event,
+      DemandRules.DeadlineGap deadlineGap,
+      int upcomingBorrow) {
     int gap() {
-      return DemandRules.netGap(target, stock.onHand(), stock.reservedOut(), stock.reservedIn());
-    }
-
-    PlanningRequest.StationSnapshot plannerInput() {
-      return new PlanningRequest.StationSnapshot(
-          station.code(),
-          station.nodeCode(),
-          station.area(),
-          stock.onHand(),
-          stock.reservedOut(),
-          stock.reservedIn(),
-          target,
-          station.capacity());
+      return deadlineGap.remainingGap();
     }
   }
 
@@ -1414,6 +1626,7 @@ public class DispatchSchedulingService {
       List<PreparedTrip> trips,
       Map<Long, DispatchTaskEntity> tasks,
       Map<Long, Integer> unmetReasons,
+      Map<Long, ObjectNode> unmetDecisions,
       int resultCode) {}
 
   private record PreparedTrip(

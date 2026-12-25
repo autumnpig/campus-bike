@@ -18,10 +18,12 @@ import type {
   EventKind,
   EventPage,
   EventUpdateRequest,
+  ExperimentComparison,
   InspectionResult,
   InventorySnapshot,
   LocalDate,
   Mode,
+  MovementsView,
   OperationResult,
   PlanDetail,
   PlanEffects,
@@ -84,6 +86,30 @@ export interface OpenApiOperations {
     };
     response: ApiSuccessEnvelope & {
       data?: ReversalSummary;
+    };
+  };
+  compareExperiments: {
+    method: "POST";
+    path: "/api/v1/experiments/compare";
+    requiresCsrf: true;
+    pathParams: never;
+    query: never;
+    headers: never;
+    body: {
+      seed?: number;
+      windowStart?: string;
+      windowEnd?: string;
+    };
+    request: {
+      body?: {
+        seed?: number;
+        windowStart?: string;
+        windowEnd?: string;
+      };
+      signal?: AbortSignal;
+    };
+    response: ApiSuccessEnvelope & {
+      data?: ExperimentComparison;
     };
   };
   createEvent: {
@@ -322,6 +348,21 @@ export interface OpenApiOperations {
       data?: InventorySnapshot;
     };
   };
+  getLatestExperimentComparison: {
+    method: "GET";
+    path: "/api/v1/experiments/compare/latest";
+    requiresCsrf: false;
+    pathParams: never;
+    query: never;
+    headers: never;
+    body: undefined;
+    request: {
+      signal?: AbortSignal;
+    };
+    response: ApiSuccessEnvelope & {
+      data?: ExperimentComparison;
+    };
+  };
   getOperationResult: {
     method: "GET";
     path: "/api/v1/operations/{requestId}";
@@ -437,6 +478,28 @@ export interface OpenApiOperations {
       data?: SimulationState;
     };
   };
+  getSimulationMovements: {
+    method: "GET";
+    path: "/api/v1/simulation/movements";
+    requiresCsrf: false;
+    pathParams: never;
+    query: {
+      since?: string;
+      limit?: number;
+    };
+    headers: never;
+    body: undefined;
+    request: {
+      query?: {
+        since?: string;
+        limit?: number;
+      };
+      signal?: AbortSignal;
+    };
+    response: ApiSuccessEnvelope & {
+      data?: MovementsView;
+    };
+  };
   getStation: {
     method: "GET";
     path: "/api/v1/stations/{id}";
@@ -548,6 +611,28 @@ export interface OpenApiOperations {
     };
     response: ApiSuccessEnvelope & {
       data?: TripRoute;
+    };
+  };
+  jumpSimulation: {
+    method: "POST";
+    path: "/api/v1/simulation/jump";
+    requiresCsrf: true;
+    pathParams: never;
+    query: never;
+    headers: never;
+    body: {
+      targetTime?: string;
+      preset?: "MORNING_PEAK" | "CLASS_END" | "DECISION_MOMENT";
+    };
+    request: {
+      body: {
+        targetTime?: string;
+        preset?: "MORNING_PEAK" | "CLASS_END" | "DECISION_MOMENT";
+      };
+      signal?: AbortSignal;
+    };
+    response: ApiSuccessEnvelope & {
+      data?: SimulationState;
     };
   };
   listAuditLogs: {
@@ -1004,17 +1089,28 @@ export interface OpenApiOperations {
     requiresCsrf: true;
     pathParams: never;
     query: never;
-    headers: never;
+    headers: {
+      "Idempotency-Key"?: string;
+    };
     body: {
       stationId: EntityId;
       reason: ReportReason;
       note?: string | null;
+      extraDemand?: number;
+      eventKey?: string;
+      dueMinutes?: number;
     };
     request: {
+      headers?: {
+        "Idempotency-Key"?: string;
+      };
       body: {
         stationId: EntityId;
         reason: ReportReason;
         note?: string | null;
+        extraDemand?: number;
+        eventKey?: string;
+        dueMinutes?: number;
       };
       signal?: AbortSignal;
     };
@@ -1251,6 +1347,13 @@ export const OPENAPI_OPERATION_META: Readonly<
     requiresCsrf: true,
     bodyRequired: true,
   },
+  compareExperiments: {
+    method: "POST",
+    path: "/api/v1/experiments/compare",
+    tag: "Reporting",
+    requiresCsrf: true,
+    bodyRequired: false,
+  },
   createEvent: {
     method: "POST",
     path: "/api/v1/events",
@@ -1335,6 +1438,13 @@ export const OPENAPI_OPERATION_META: Readonly<
     requiresCsrf: false,
     bodyRequired: false,
   },
+  getLatestExperimentComparison: {
+    method: "GET",
+    path: "/api/v1/experiments/compare/latest",
+    tag: "Reporting",
+    requiresCsrf: false,
+    bodyRequired: false,
+  },
   getOperationResult: {
     method: "GET",
     path: "/api/v1/operations/{requestId}",
@@ -1377,6 +1487,13 @@ export const OPENAPI_OPERATION_META: Readonly<
     requiresCsrf: false,
     bodyRequired: false,
   },
+  getSimulationMovements: {
+    method: "GET",
+    path: "/api/v1/simulation/movements",
+    tag: "Simulation",
+    requiresCsrf: false,
+    bodyRequired: false,
+  },
   getStation: {
     method: "GET",
     path: "/api/v1/stations/{id}",
@@ -1411,6 +1528,13 @@ export const OPENAPI_OPERATION_META: Readonly<
     tag: "Reporting",
     requiresCsrf: false,
     bodyRequired: false,
+  },
+  jumpSimulation: {
+    method: "POST",
+    path: "/api/v1/simulation/jump",
+    tag: "Simulation",
+    requiresCsrf: true,
+    bodyRequired: true,
   },
   listAuditLogs: {
     method: "GET",

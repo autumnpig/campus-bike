@@ -7,6 +7,9 @@ import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
 import cn.campusbike.campus.persistence.StationPolicyEntity;
 import cn.campusbike.campus.persistence.StationPolicyMapper;
+import cn.campusbike.dispatch.application.BorrowForecastService;
+import cn.campusbike.dispatch.application.ReservationEtaProvider;
+import cn.campusbike.dispatch.domain.DemandRules;
 import cn.campusbike.http.ApiException;
 import cn.campusbike.http.ErrorCode;
 import cn.campusbike.inventory.persistence.DispatchTruckMapper;
@@ -53,6 +56,8 @@ public class InventoryQueryService {
   private final StationInventoryMapper inventories;
   private final DispatchTruckMapper trucks;
   private final ReportingQueryMapper reporting;
+  private final ReservationEtaProvider reservationEtas;
+  private final BorrowForecastService borrowForecast;
   private final ObjectMapper json;
 
   public InventoryQueryService(
@@ -64,6 +69,8 @@ public class InventoryQueryService {
       StationInventoryMapper inventories,
       DispatchTruckMapper trucks,
       ReportingQueryMapper reporting,
+      ReservationEtaProvider reservationEtas,
+      BorrowForecastService borrowForecast,
       ObjectMapper json) {
     this.runs = runs;
     this.stations = stations;
@@ -73,6 +80,8 @@ public class InventoryQueryService {
     this.inventories = inventories;
     this.trucks = trucks;
     this.reporting = reporting;
+    this.reservationEtas = reservationEtas;
+    this.borrowForecast = borrowForecast;
     this.json = json;
   }
 
@@ -85,19 +94,64 @@ public class InventoryQueryService {
     long inTransit = trucks.sumCargoByRunId(run.id());
 
     ResolvedConfig config = resolveConfig(run);
+    var pendingUnloads = reservationEtas.pendingUnloads(run.id());
+    var upcomingBorrows = borrowForecast.upcomingBorrowsByStationId(run.id(), run.simAt());
 
     List<StationInventoryItemView> items =
         rows.stream()
             .filter(row -> stationId == null || row.stationId() == stationId)
-            .map(row -> item(row, config))
+            .map(
+                row ->
+                    item(
+                        row,
+                        config,
+                        pendingUnloads.getOrDefault(row.stationId(), List.of()),
+                        upcomingBorrows))
             .toList();
+    var conservation = conservationOf(run.id(), atStation, inTransit);
     return new InventorySnapshotView(
         Long.toString(run.id()),
         formatSimTime(run.simAt()),
         atStation,
+        riding(conservation),
         inTransit,
         atStation + inTransit,
+        expectedTotal(conservation),
+        conserved(conservation),
+        conservation,
         items);
+  }
+
+  /** 只读核对当前轮次三元守恒：站内 + 骑行中 + 调度在途 == 720。 */
+  @Transactional(readOnly = true)
+  public ConservationView conservation(long runId) {
+    long atStation =
+        inventories.findByRunId(runId).stream().mapToLong(StationInventoryEntity::onHand).sum();
+    long inTransit = trucks.sumCargoByRunId(runId);
+    return conservationOf(runId, atStation, inTransit);
+  }
+
+  private static long riding(ConservationView conservation) {
+    return conservation.riding();
+  }
+
+  private static long expectedTotal(ConservationView conservation) {
+    return conservation.expectedTotal();
+  }
+
+  private static boolean conserved(ConservationView conservation) {
+    return conservation.conserved();
+  }
+
+  private static ConservationView conservationOf(long runId, long atStation, long inTransit) {
+    long riding = 0;
+    long total = atStation + riding + inTransit;
+    long expectedTotal =
+        cn.campusbike.inventory.domain.InventoryInvariantValidator.TOTAL_SCHOOL_BIKES;
+    boolean conserved =
+        cn.campusbike.inventory.domain.InventoryInvariantValidator.conserved(
+            atStation, riding, inTransit, expectedTotal);
+    return new ConservationView(atStation, riding, inTransit, total, expectedTotal, conserved);
   }
 
   /** 按左闭右开仿真时间窗读取单站自然骑行曲线，仅统计 RIDE 流水。 */
@@ -195,7 +249,8 @@ public class InventoryQueryService {
                       eventId,
                       t.path("stationId").asLong(),
                       t.path("targetMode").asText(),
-                      t.path("targetValue").asInt()));
+                      t.path("targetValue").asInt(),
+                      instance.deadline()));
             }
             frozenEvents.add(new FrozenEvent(instance, eventTargetList));
           }
@@ -255,7 +310,11 @@ public class InventoryQueryService {
         selected.putIfAbsent(
             target.stationId(),
             new ActiveEventTarget(
-                instance.eventId(), target.stationId(), target.targetMode(), target.targetValue()));
+                instance.eventId(),
+                target.stationId(),
+                target.targetMode(),
+                target.targetValue(),
+                instance.deadline()));
       }
     }
     return selected;
@@ -290,7 +349,11 @@ public class InventoryQueryService {
     return null;
   }
 
-  private StationInventoryItemView item(StationInventoryEntity row, ResolvedConfig config) {
+  private StationInventoryItemView item(
+      StationInventoryEntity row,
+      ResolvedConfig config,
+      List<DemandRules.ReservedInEta> reservations,
+      Map<Long, Integer> upcomingBorrows) {
     StationMeta meta = config.stationsById().get(row.stationId());
     if (meta == null) {
       StationEntity live = stations.findById(row.stationId());
@@ -315,6 +378,18 @@ public class InventoryQueryService {
     }
     long gap = Math.max(0L, (long) target - (row.onHand() - row.reservedOut() + row.reservedIn()));
     long surplus = Math.max(0L, (long) row.onHand() - row.reservedOut() - target);
+    LocalDateTime dueAt = activeEventTarget == null ? null : activeEventTarget.deadline();
+    var split = DemandRules.splitReservations(dueAt, reservations);
+    int reservedIn = row.reservedIn();
+    int late = Math.min(split.lateReservedIn(), reservedIn);
+    int onTime = Math.min(split.onTimeReservedIn(), reservedIn - late);
+    onTime += reservedIn - late - onTime;
+    var deadlineGap =
+        DemandRules.deadlineGap(
+            target, row.onHand(), row.reservedOut(), meta.capacity(), onTime, late);
+    int donorReservedBorrow = upcomingBorrows.getOrDefault(row.stationId(), 0);
+    long donorAvailableSupply =
+        DemandRules.availableSupply(target, row.onHand(), row.reservedOut(), donorReservedBorrow);
     return new StationInventoryItemView(
         Long.toString(row.stationId()),
         meta.code(),
@@ -332,7 +407,14 @@ public class InventoryQueryService {
         row.alertOpen(),
         row.alertCycle(),
         row.cooldownUntil() == null ? null : formatSimTime(row.cooldownUntil()),
-        formatSimTime(row.simAt()));
+        formatSimTime(row.simAt()),
+        deadlineGap.onTimeReservedIn(),
+        deadlineGap.lateReservedIn(),
+        deadlineGap.remainingGap(),
+        deadlineGap.postDeadlineOverflowRisk(),
+        deadlineGap.projectedOverflow(),
+        donorReservedBorrow,
+        donorAvailableSupply);
   }
 
   private static StationRidePointView ridePoint(StationRideAggregate aggregate) {
@@ -349,7 +431,7 @@ public class InventoryQueryService {
   private record ActiveEventInstance(long eventId, LocalDateTime deadline) {}
 
   private record ActiveEventTarget(
-      long eventId, long stationId, String targetMode, int targetValue) {}
+      long eventId, long stationId, String targetMode, int targetValue, LocalDateTime deadline) {}
 
   private record FrozenEvent(ActiveEventInstance instance, List<ActiveEventTarget> targets) {}
 
@@ -362,9 +444,21 @@ public class InventoryQueryService {
       String roundId,
       String simAt,
       long atStation,
+      long riding,
       long inTransit,
       long total,
+      long expectedTotal,
+      boolean conserved,
+      ConservationView conservation,
       List<StationInventoryItemView> items) {}
+
+  public record ConservationView(
+      long atStation,
+      long riding,
+      long inTransit,
+      long total,
+      long expectedTotal,
+      boolean conserved) {}
 
   public record StationInventoryItemView(
       String stationId,
@@ -383,7 +477,14 @@ public class InventoryQueryService {
       boolean alertOpen,
       long alertCycle,
       @JsonInclude(JsonInclude.Include.NON_NULL) String cooldownUntil,
-      String simAt) {}
+      String simAt,
+      int onTimeReservedIn,
+      int lateReservedIn,
+      int remainingGap,
+      boolean postDeadlineOverflowRisk,
+      int projectedOverflow,
+      int donorReservedBorrow,
+      long donorAvailableSupply) {}
 
   public record StationRidesView(
       String roundId, String stationId, List<StationRidePointView> items) {}

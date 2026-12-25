@@ -56,6 +56,27 @@ public record TravelTimeCalculator(int loadSecondsPerBike, int unloadSecondsPerB
     return fit(departAt, deadheadM.getAsLong(), loadedM.getAsLong(), quantity, deadline);
   }
 
+  /** 忽略截止时间，按给定车辆数计算最早完成时刻，用于说明 3003 的超时程度。 */
+  public Instant earliestFinish(Instant departAt, long deadheadM, long loadedM, int quantity) {
+    if (departAt == null || deadheadM < 0 || loadedM < 0 || quantity <= 0) {
+      throw new IllegalArgumentException("Invalid trip timing input");
+    }
+    long drivingSeconds = drivingSeconds(deadheadM) + drivingSeconds(loadedM);
+    long handlingSecondsPerBike = (long) loadSecondsPerBike + unloadSecondsPerBike;
+    return departAt.plusSeconds(drivingSeconds + quantity * handlingSecondsPerBike);
+  }
+
+  /** 估算按给定车辆数完成时相对截止时刻的超时分钟数（向上取整），未超时返回 0。 */
+  public long overtimeMinutes(
+      Instant departAt, long deadheadM, long loadedM, int quantity, Instant deadline) {
+    Instant finishAt = earliestFinish(departAt, deadheadM, loadedM, quantity);
+    if (deadline == null || !finishAt.isAfter(deadline)) {
+      return 0;
+    }
+    long overtimeSeconds = finishAt.getEpochSecond() - deadline.getEpochSecond();
+    return (overtimeSeconds + 59) / 60;
+  }
+
   Fit fit(Instant departAt, long deadheadM, long loadedM, int quantity, Instant deadline) {
     long drivingSeconds = drivingSeconds(deadheadM) + drivingSeconds(loadedM);
     long handlingSecondsPerBike = (long) loadSecondsPerBike + unloadSecondsPerBike;

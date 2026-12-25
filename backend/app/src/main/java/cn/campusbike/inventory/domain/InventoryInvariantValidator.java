@@ -23,4 +23,13 @@ public final class InventoryInvariantValidator {
   public static boolean conserved(long atStation, long inTransit) {
     return atStation >= 0 && inTransit >= 0 && atStation + inTransit == TOTAL_SCHOOL_BIKES;
   }
+
+  /** 三元守恒：站内 + 骑行中 + 调度在途 == 场景预期总量。 */
+  public static boolean conserved(long atStation, long riding, long inTransit, long expectedTotal) {
+    return atStation >= 0
+        && riding >= 0
+        && inTransit >= 0
+        && expectedTotal == TOTAL_SCHOOL_BIKES
+        && atStation + riding + inTransit == expectedTotal;
+  }
 }

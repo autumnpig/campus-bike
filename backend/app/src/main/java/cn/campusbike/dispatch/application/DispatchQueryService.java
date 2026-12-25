@@ -3,6 +3,7 @@ package cn.campusbike.dispatch.application;
 import cn.campusbike.campus.persistence.StationEntity;
 import cn.campusbike.campus.persistence.StationMapper;
 import cn.campusbike.dispatch.application.ReversalService.ReversalDetailResult;
+import cn.campusbike.dispatch.domain.FailureReasonText;
 import cn.campusbike.dispatch.persistence.BatchFailureEntity;
 import cn.campusbike.dispatch.persistence.BatchFailureMapper;
 import cn.campusbike.dispatch.persistence.DispatchPlanEntity;
@@ -27,7 +28,11 @@ import cn.campusbike.inventory.persistence.DispatchTruckMapper;
 import cn.campusbike.simulation.persistence.SimulationRunEntity;
 import cn.campusbike.simulation.persistence.SimulationRunMapper;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
@@ -71,6 +76,7 @@ public class DispatchQueryService {
   private final ExecutionBatchMapper batches;
   private final BatchFailureMapper failures;
   private final ReversalService reversals;
+  private final ObjectMapper json;
 
   public DispatchQueryService(
       SimulationRunMapper runs,
@@ -82,7 +88,8 @@ public class DispatchQueryService {
       TripAllocationMapper allocations,
       ExecutionBatchMapper batches,
       BatchFailureMapper failures,
-      ReversalService reversals) {
+      ReversalService reversals,
+      ObjectMapper json) {
     this.runs = runs;
     this.stations = stations;
     this.trucks = trucks;
@@ -93,6 +100,7 @@ public class DispatchQueryService {
     this.batches = batches;
     this.failures = failures;
     this.reversals = reversals;
+    this.json = json;
   }
 
   /** 分页查询统一任务池，默认按调度优先级升序稳定排序。 */
@@ -129,7 +137,7 @@ public class DispatchQueryService {
     List<TaskItemView> items =
         total == 0
             ? List.of()
-            : tasks.findPage(query).stream().map(DispatchQueryService::taskItem).toList();
+            : tasks.findPage(query).stream().map(task -> taskItem(task, json, List.of())).toList();
     return PageResult.of(page, total, items);
   }
 
@@ -140,7 +148,7 @@ public class DispatchQueryService {
     if (task == null) {
       throw new ApiException(ErrorCode.NOT_FOUND, "任务不存在");
     }
-    return taskItem(task);
+    return taskItem(task, json, List.of());
   }
 
   /** 查询任务详情与全部历史分配明细。 */
@@ -170,6 +178,7 @@ public class DispatchQueryService {
                       formatTime(allocation.eta()));
                 })
             .toList();
+    var derived = derive(task, json, allocationViews);
     return new TaskDetailView(
         Long.toString(task.id()),
         Long.toString(task.runId()),
@@ -194,6 +203,16 @@ public class DispatchQueryService {
         task.truckId() == null ? null : Long.toString(task.truckId()),
         task.cancelRequested(),
         task.resultCode(),
+        FailureReasonText.of(task.resultCode()),
+        formatTime(task.deadline()),
+        derived.estimatedCompletionAt(),
+        derived.overtimeMinutes(),
+        derived.rationale(),
+        derived.onTimeReservedIn(),
+        derived.lateReservedIn(),
+        derived.remainingGap(),
+        derived.postDeadlineOverflowRisk(),
+        derived.projectedOverflow(),
         allocationViews);
   }
 
@@ -246,8 +265,9 @@ public class DispatchQueryService {
                 trip -> {
                   String truckCode = truckCode(trucks, truckCodes, trip.truckId());
                   String pickupName = stationName(stations, stationNames, trip.pickupId());
+                  var allocationEntities = allocations.findByTripId(trip.id());
                   List<TripAllocationSummaryView> tripAllocations =
-                      allocations.findByTripId(trip.id()).stream()
+                      allocationEntities.stream()
                           .map(
                               allocation ->
                                   new TripAllocationSummaryView(
@@ -260,6 +280,24 @@ public class DispatchQueryService {
                                       allocation.delivered(),
                                       formatTime(allocation.eta())))
                           .toList();
+                  LocalDateTime deadline = null;
+                  for (var allocation : allocationEntities) {
+                    var task = tasks.findById(allocation.taskId());
+                    if (task != null
+                        && task.deadline() != null
+                        && (deadline == null || task.deadline().isBefore(deadline))) {
+                      deadline = task.deadline();
+                    }
+                  }
+                  String estimated = formatTime(trip.eta() != null ? trip.eta() : trip.finishAt());
+                  long overtime = 0;
+                  if (deadline != null && estimated != null) {
+                    overtime =
+                        FailureReasonText.overtimeMinutes(
+                            Instant.parse(estimated), deadline.toInstant(ZoneOffset.UTC));
+                  }
+                  var routeNode = readSnapshot(json, trip.route());
+                  var rationale = tripRationale(routeNode, trip, truckCode, estimated, overtime);
                   return new TripDetailView(
                       Long.toString(trip.id()),
                       trip.tripNo(),
@@ -274,6 +312,11 @@ public class DispatchQueryService {
                       formatTime(trip.finishAt()),
                       trip.distanceM(),
                       trip.traveledM(),
+                      FailureReasonText.of(plan.resultCode()),
+                      formatTime(deadline),
+                      estimated,
+                      overtime,
+                      rationale,
                       tripAllocations);
                 })
             .toList();
@@ -411,7 +454,9 @@ public class DispatchQueryService {
     return run;
   }
 
-  private static TaskItemView taskItem(DispatchTaskEntity task) {
+  private static TaskItemView taskItem(
+      DispatchTaskEntity task, ObjectMapper json, List<TaskAllocationView> allocations) {
+    var derived = derive(task, json, allocations);
     return new TaskItemView(
         Long.toString(task.id()),
         Long.toString(task.runId()),
@@ -435,7 +480,137 @@ public class DispatchQueryService {
         claimable(task),
         task.truckId() == null ? null : Long.toString(task.truckId()),
         task.cancelRequested(),
-        task.resultCode());
+        task.resultCode(),
+        FailureReasonText.of(task.resultCode()),
+        formatTime(task.deadline()),
+        derived.estimatedCompletionAt(),
+        derived.overtimeMinutes(),
+        derived.rationale(),
+        derived.onTimeReservedIn(),
+        derived.lateReservedIn(),
+        derived.remainingGap(),
+        derived.postDeadlineOverflowRisk(),
+        derived.projectedOverflow());
+  }
+
+  private static JsonNode readSnapshot(ObjectMapper json, String raw) {
+    if (raw == null || raw.isBlank()) {
+      return json.createObjectNode();
+    }
+    try {
+      JsonNode node = json.readTree(raw);
+      return node != null && node.isObject() ? node : json.createObjectNode();
+    } catch (Exception ignored) {
+      return json.createObjectNode();
+    }
+  }
+
+  public static TaskDerived derive(
+      DispatchTaskEntity task, ObjectMapper json, List<TaskAllocationView> allocations) {
+    var snapshot = readSnapshot(json, task.snapshot());
+    int targetStock = snapshot.path("target").asInt(0);
+    int currentStock = snapshot.path("onHand").asInt(0);
+    int reservedOut = snapshot.path("reservedOut").asInt(0);
+    int reservedIn = snapshot.path("reservedIn").asInt(0);
+    int onTime =
+        snapshot.has("onTimeReservedIn")
+            ? snapshot.path("onTimeReservedIn").asInt(reservedIn)
+            : reservedIn;
+    int late = snapshot.path("lateReservedIn").asInt(0);
+    int remainingGap =
+        snapshot.has("remainingGap")
+            ? snapshot.path("remainingGap").asInt()
+            : Math.max(0, targetStock - (currentStock - reservedOut + reservedIn));
+    boolean overflowRisk = snapshot.path("postDeadlineOverflowRisk").asBoolean(false);
+    int projectedOverflow = snapshot.path("projectedOverflow").asInt(0);
+    JsonNode decisionNode = snapshot.path("decisionRationale");
+    String donorStationCode =
+        decisionNode.isObject() ? decisionNode.path("donorStationCode").asText(null) : null;
+    int donorReservedBorrow =
+        decisionNode.isObject() ? decisionNode.path("donorReservedBorrow").asInt(0) : 0;
+    int donorAvailableSupply =
+        decisionNode.isObject() ? decisionNode.path("donorAvailableSupply").asInt(0) : 0;
+    int donorDistanceM = decisionNode.isObject() ? decisionNode.path("donorDistanceM").asInt(0) : 0;
+    String truckCode = decisionNode.isObject() ? decisionNode.path("truckCode").asText(null) : null;
+    int truckCapacity = decisionNode.isObject() ? decisionNode.path("truckCapacity").asInt(0) : 0;
+    int plannedQuantity =
+        decisionNode.isObject() ? decisionNode.path("plannedQuantity").asInt(0) : 0;
+    boolean sameArea =
+        decisionNode.isObject() && decisionNode.path("sameAreaPreferred").asBoolean(false);
+    String strategy =
+        decisionNode.isObject()
+            ? decisionNode.path("strategy").asText("Dijkstra 最短路径 + 多趟贪心")
+            : "Dijkstra 最短路径 + 多趟贪心";
+    String greedyNote =
+        decisionNode.isObject()
+            ? decisionNode.path("greedyNote").asText("按完成时间、总距离、本区优先、车辆编号、来源站编号依次比较")
+            : "按完成时间、总距离、本区优先、车辆编号、来源站编号依次比较；贪心不保证全局最优";
+
+    String estimated = snapshot.path("estimatedCompletionAt").asText(null);
+    if (estimated == null) {
+      Instant latest = null;
+      for (var allocation : allocations) {
+        if (allocation.eta() == null) {
+          continue;
+        }
+        try {
+          Instant eta =
+              OffsetDateTime.parse(allocation.eta(), DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                  .toInstant();
+          if (latest == null || eta.isAfter(latest)) {
+            latest = eta;
+          }
+        } catch (Exception ignored) {
+          // 保留快照估算值
+        }
+      }
+      if (latest != null) {
+        estimated = DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(latest.atOffset(ZoneOffset.UTC));
+      }
+    }
+    long overtime = 0;
+    if (task.deadline() != null && estimated != null) {
+      try {
+        overtime =
+            FailureReasonText.overtimeMinutes(
+                Instant.parse(estimated), task.deadline().toInstant(ZoneOffset.UTC));
+      } catch (Exception ignored) {
+        overtime = snapshot.path("overtimeMinutes").asLong(0);
+      }
+    } else if (snapshot.has("overtimeMinutes")) {
+      overtime = snapshot.path("overtimeMinutes").asLong(0);
+    }
+    var rationale =
+        new DecisionRationaleView(
+            targetStock,
+            currentStock,
+            reservedOut,
+            reservedIn,
+            onTime,
+            late,
+            remainingGap,
+            overflowRisk,
+            donorStationCode,
+            donorReservedBorrow,
+            donorAvailableSupply,
+            donorDistanceM,
+            truckCode,
+            truckCapacity,
+            plannedQuantity,
+            estimated,
+            overtime,
+            strategy,
+            greedyNote,
+            sameArea);
+    return new TaskDerived(
+        onTime,
+        late,
+        remainingGap,
+        overflowRisk,
+        projectedOverflow,
+        estimated,
+        overtime,
+        rationale);
   }
 
   private static int claimable(DispatchTaskEntity task) {
@@ -582,7 +757,17 @@ public class DispatchQueryService {
       int claimable,
       String truckId,
       boolean cancelRequested,
-      int resultCode) {}
+      int resultCode,
+      String failureReasonText,
+      String deadlineAt,
+      String estimatedCompletionAt,
+      long overtimeMinutes,
+      DecisionRationaleView decisionRationale,
+      int onTimeReservedIn,
+      int lateReservedIn,
+      int remainingGap,
+      boolean postDeadlineOverflowRisk,
+      int projectedOverflow) {}
 
   public record TaskDetailView(
       String id,
@@ -608,6 +793,16 @@ public class DispatchQueryService {
       String truckId,
       boolean cancelRequested,
       int resultCode,
+      String failureReasonText,
+      String deadlineAt,
+      String estimatedCompletionAt,
+      long overtimeMinutes,
+      DecisionRationaleView decisionRationale,
+      int onTimeReservedIn,
+      int lateReservedIn,
+      int remainingGap,
+      boolean postDeadlineOverflowRisk,
+      int projectedOverflow,
       List<TaskAllocationView> allocations) {}
 
   public record TaskAllocationView(
@@ -666,7 +861,74 @@ public class DispatchQueryService {
       String finishAt,
       int distanceM,
       int traveledM,
+      String failureReasonText,
+      String deadlineAt,
+      String estimatedCompletionAt,
+      long overtimeMinutes,
+      DecisionRationaleView decisionRationale,
       List<TripAllocationSummaryView> allocations) {}
+
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record DecisionRationaleView(
+      int targetStock,
+      int currentStock,
+      int reservedOut,
+      int reservedIn,
+      int onTimeReservedIn,
+      int lateReservedIn,
+      int remainingGap,
+      boolean postDeadlineOverflowRisk,
+      String donorStationCode,
+      int donorReservedBorrow,
+      int donorAvailableSupply,
+      int donorDistanceM,
+      String truckCode,
+      int truckCapacity,
+      int plannedQuantity,
+      String estimatedCompletionAt,
+      long overtimeMinutes,
+      String strategy,
+      String greedyNote,
+      boolean sameAreaPreferred) {}
+
+  public record TaskDerived(
+      int onTimeReservedIn,
+      int lateReservedIn,
+      int remainingGap,
+      boolean postDeadlineOverflowRisk,
+      int projectedOverflow,
+      String estimatedCompletionAt,
+      long overtimeMinutes,
+      DecisionRationaleView rationale) {}
+
+  private static DecisionRationaleView tripRationale(
+      JsonNode route, DispatchTripEntity trip, String truckCode, String estimated, long overtime) {
+    JsonNode stop =
+        route.path("stops").isArray() && !route.path("stops").isEmpty()
+            ? route.path("stops").get(0)
+            : route;
+    return new DecisionRationaleView(
+        stop.path("targetStock").asInt(0),
+        stop.path("currentStock").asInt(0),
+        0,
+        0,
+        stop.path("onTimeReservedIn").asInt(0),
+        stop.path("lateReservedIn").asInt(0),
+        stop.path("remainingGap").asInt(0),
+        stop.path("postDeadlineOverflowRisk").asBoolean(false),
+        route.path("pickupStationCode").asText(null),
+        route.path("donorReservedBorrow").asInt(0),
+        route.path("donorAvailableSupply").asInt(0),
+        route.path("distanceM").asInt(trip.distanceM()),
+        truckCode,
+        route.path("truckCapacity").asInt(0),
+        trip.quantity(),
+        estimated,
+        overtime,
+        "Dijkstra 最短路径 + 多趟贪心",
+        "按完成时间、总距离、本区优先、车辆编号、来源站编号依次比较；贪心不保证全局最优",
+        false);
+  }
 
   public record TripAllocationSummaryView(
       String id,

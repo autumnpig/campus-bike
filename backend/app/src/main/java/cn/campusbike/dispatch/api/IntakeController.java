@@ -21,6 +21,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -28,7 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 public class IntakeController {
-  private static final Set<String> REPORT_FIELDS = Set.of("stationId", "reason", "note");
+  private static final Set<String> REPORT_FIELDS =
+      Set.of("stationId", "reason", "note", "extraDemand", "eventKey", "dueMinutes");
   private static final Set<String> INSPECTION_FIELDS = Set.of("stationId");
   private static final Pattern POSITIVE_ID = Pattern.compile("^[1-9][0-9]*$");
   private static final int MAX_NOTE_LENGTH = 256;
@@ -43,6 +45,7 @@ public class IntakeController {
   @PostMapping("/reports")
   public ApiResponse<ReportResultView> submitReport(
       @AuthenticationPrincipal AdminPrincipal admin,
+      @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
       @RequestBody JsonNode body,
       @RequestAttribute(RequestIdFilter.REQUEST_ID) String requestId) {
     if (body == null || !body.isObject()) {
@@ -52,7 +55,20 @@ public class IntakeController {
     long stationId = parseId(body.get("stationId"), "stationId");
     ReportReason reason = parseReason(body.get("reason"));
     String note = parseNote(body.get("note"));
-    ReportResult result = intake.submitReport(stationId, reason, note, admin.id(), requestId);
+    String eventKey = parseOptionalText(body.get("eventKey"), "eventKey", 128);
+    Integer extraDemand = parseOptionalPositiveInt(body.get("extraDemand"), "extraDemand", 720);
+    Integer dueMinutes = parseOptionalPositiveInt(body.get("dueMinutes"), "dueMinutes", 1440);
+    ReportResult result =
+        intake.submitReport(
+            stationId,
+            reason,
+            note,
+            eventKey,
+            extraDemand,
+            dueMinutes,
+            idempotencyKey,
+            admin.id(),
+            requestId);
     return new ApiResponse<>(
         0,
         "已处理上报",
@@ -61,7 +77,10 @@ public class IntakeController {
             result.taskId() == null ? null : Long.toString(result.taskId()),
             result.disposition(),
             result.resultCode(),
-            result.detail()));
+            result.detail(),
+            result.deduplicated(),
+            result.remainingGap(),
+            result.eventKey()));
   }
 
   @PostMapping("/inspections")
@@ -140,12 +159,49 @@ public class IntakeController {
     return note;
   }
 
+  private static String parseOptionalText(JsonNode node, String field, int maxLength) {
+    if (node == null || node.isNull()) {
+      return null;
+    }
+    if (!node.isTextual()) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, field + " 必须为字符串");
+    }
+    String value = node.asText();
+    if (value.isBlank() || value.codePointCount(0, value.length()) > maxLength) {
+      throw new ApiException(
+          ErrorCode.INVALID_ARGUMENT, field + " 必须为 1 到 " + maxLength + " 个字符的字符串");
+    }
+    return value;
+  }
+
+  private static Integer parseOptionalPositiveInt(JsonNode node, String field, int max) {
+    if (node == null || node.isNull()) {
+      return null;
+    }
+    if (!node.isIntegralNumber() || !node.canConvertToInt()) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, field + " 必须为正整数");
+    }
+    int value = node.intValue();
+    if (value <= 0 || value > max) {
+      throw new ApiException(ErrorCode.INVALID_ARGUMENT, field + " 必须为 1 到 " + max + " 的整数");
+    }
+    return value;
+  }
+
   private static String formatTime(LocalDateTime value) {
     return value == null ? null : OFFSET_TIME.format(value.atOffset(ZoneOffset.UTC));
   }
 
   public record ReportResultView(
-      String taskId, String disposition, int resultCode, String detail) {}
+      String taskId,
+      String disposition,
+      int resultCode,
+      String detail,
+      boolean deduplicated,
+      int remainingGap,
+      @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String eventKey) {}
 
   public record InspectionResultView(
       int checked, int shortages, String simAt, String mode, List<String> taskIds) {}

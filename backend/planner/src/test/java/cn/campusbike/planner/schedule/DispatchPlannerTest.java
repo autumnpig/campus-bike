@@ -487,4 +487,30 @@ class DispatchPlannerTest {
   private static DistanceMatrix matrix(List<String> nodes, DirectedEdge... edges) {
     return ShortestPathSolver.solve(new RoadGraph(nodes, List.of(edges)));
   }
+
+  @Test
+  void upcomingBorrowReserveReducesDonorSupplyAndTravelCalculatorExplainsOvertime() {
+    var distances = matrix(List.of("P", "D"), edge("P", "D", 100), edge("D", "P", 100));
+    var donor = new StationSnapshot("P", "P", "east", 40, 0, 0, 0, 15, 20, 60);
+    var destination = new StationSnapshot("D", "D", "east", 0, 0, 0, 0, 0, 24, 60);
+    assertEquals(5, donor.availableSupply());
+    assertEquals(0, donor.remainingGap());
+    var plan =
+        plan(
+            distances,
+            List.of(donor, destination),
+            List.of(task("d", "D", HIGH, 10, null, "auto")),
+            List.of(truck("T", "P", "east", 20)),
+            120);
+    assertEquals(5, plan.totalBikes());
+    assertEquals(
+        new DispatchPlan.TaskOutcome("d", 5, 0, 5, NO_SOURCE), plan.taskOutcomes().getFirst());
+
+    Instant depart = Instant.parse("2026-12-21T07:50:00Z");
+    Instant finish = TRAVEL.earliestFinish(depart, 100, 100, 8);
+    assertEquals(depart.plusSeconds(24 + 24 + 8 * 30), finish);
+    assertEquals(0L, TRAVEL.overtimeMinutes(depart, 100, 100, 8, finish));
+    assertEquals(2L, TRAVEL.overtimeMinutes(depart, 100, 100, 8, finish.minusSeconds(120)));
+    assertEquals(3L, TRAVEL.overtimeMinutes(depart, 100, 100, 8, finish.minusSeconds(121)));
+  }
 }

@@ -142,6 +142,15 @@ export type CampusMap = {
 
 export type Clock = "STOPPED" | "RUNNING" | "PAUSED" | "FAULTED";
 
+export type ConservationView = {
+  atStation: number;
+  riding: number;
+  inTransit: number;
+  total: number;
+  expectedTotal: number;
+  conserved: boolean;
+};
+
 export type DashboardSnapshot = {
   roundId: EntityId;
   activeRound: boolean;
@@ -154,8 +163,12 @@ export type DashboardSnapshot = {
   configVersion: number;
   transportVersion: string;
   atStation: number;
+  riding?: number;
   inTransit: number;
   total: number;
+  expectedTotal?: number;
+  conserved?: boolean;
+  conservation?: ConservationView;
   totalGap: number;
   shortageStations: number;
   transportSummary: TransportSummary;
@@ -166,10 +179,48 @@ export type DashboardSnapshot = {
 
 export type DateTime = string;
 
+export type DecisionRationale = {
+  targetStock?: number;
+  currentStock?: number;
+  reservedOut?: number;
+  reservedIn?: number;
+  onTimeReservedIn?: number;
+  lateReservedIn?: number;
+  remainingGap?: number;
+  postDeadlineOverflowRisk?: boolean;
+  donorStationCode?: string | null;
+  donorReservedBorrow?: number;
+  donorAvailableSupply?: number;
+  donorDistanceM?: number;
+  truckCode?: string | null;
+  truckCapacity?: number;
+  plannedQuantity?: number;
+  estimatedCompletionAt?: string | null;
+  overtimeMinutes?: number;
+  strategy?: string;
+  greedyNote?: string;
+  sameAreaPreferred?: boolean;
+};
+
 export type DispatchModeState = {
   mode: Mode;
   modeEpoch: number;
   configVersion: number;
+};
+
+export type DispatchMovement = {
+  id: string;
+  movementId: number;
+  batchId?: NullableEntityId;
+  tripId?: NullableEntityId;
+  truckId?: NullableEntityId;
+  truckCode?: string | null;
+  stationId: EntityId;
+  stationName?: string | null;
+  kind: "LOAD" | "UNLOAD";
+  delta: number;
+  reasonLabel: string;
+  simTime: DateTime;
 };
 
 export type EntityId = string;
@@ -234,6 +285,82 @@ export type EventUpdateRequest = {
   targets?: EventTargetInput[];
 };
 
+export type ExperimentComparison = {
+  conditions?: ExperimentConditions;
+  scenarios?: ExperimentScenarioSummary[];
+  stations?: ExperimentStationImprovement[];
+  unimprovedStations?: string[];
+  capacityLimitedStations?: string[];
+  limitationsNote?: string;
+};
+
+export type ExperimentConditions = {
+  seed?: number;
+  windowStart?: DateTime;
+  windowEnd?: DateTime;
+  windowMinutes?: number;
+  initialBikesTotal?: number;
+  stationCount?: number;
+  truckCount?: number;
+  truckCapacityTotal?: number;
+  scenarioVersion?: string;
+  fixedRebalanceRule?: string;
+  autoDispatchRule?: string;
+  metricDefinitions?: string;
+};
+
+export type ExperimentImprovement = {
+  borrowFailuresReduced?: number;
+  returnFailuresReduced?: number;
+  shortageMinutesReduced?: number;
+  autoRelocatedBikesIn?: number;
+  autoRelocatedBikesOut?: number;
+  improved?: boolean;
+  capacityLimited?: boolean;
+};
+
+export type ExperimentScenarioSummary = {
+  key?: "NO_DISPATCH" | "FIXED_REBALANCE" | "AUTO_DISPATCH";
+  label?: string;
+  algorithmNote?: string;
+  borrowFailures?: number;
+  returnFailures?: number;
+  shortageMinutes?: number;
+  relocatedBikes?: number;
+  truckDistanceMeters?: number;
+  finalAtStation?: number;
+  finalInTransit?: number;
+  stations?: ExperimentStationMetrics[];
+};
+
+export type ExperimentStationImprovement = {
+  stationCode?: string;
+  stationName?: string;
+  area?: string;
+  capacity?: number;
+  baseTarget?: number;
+  initialOnHand?: number;
+  noDispatch?: ExperimentStationMetrics;
+  fixedRebalance?: ExperimentStationMetrics;
+  autoDispatch?: ExperimentStationMetrics;
+  improvement?: ExperimentImprovement;
+};
+
+export type ExperimentStationMetrics = {
+  stationCode?: string;
+  stationName?: string;
+  area?: string;
+  capacity?: number;
+  baseTarget?: number;
+  initialOnHand?: number;
+  borrowFailures?: number;
+  returnFailures?: number;
+  shortageMinutes?: number;
+  relocatedBikesIn?: number;
+  relocatedBikesOut?: number;
+  finalOnHand?: number;
+};
+
 export type InspectionResult = {
   checked: number;
   shortages: number;
@@ -246,8 +373,12 @@ export type InventorySnapshot = {
   roundId: EntityId;
   simAt: DateTime;
   atStation: number;
+  riding?: number;
   inTransit: number;
   total: number;
+  expectedTotal?: number;
+  conserved?: boolean;
+  conservation?: ConservationView;
   items: StationInventoryItem[];
 };
 
@@ -294,6 +425,17 @@ export type Message = string;
 export type Mode = "AUTO" | "MANUAL";
 
 export type MovementKind = "INIT" | "RIDE" | "LOAD" | "UNLOAD";
+
+export type MovementsView = {
+  roundId: EntityId;
+  simAt: DateTime;
+  since?: NullableDateTime;
+  limit: number;
+  studentMovements: StudentMovement[];
+  dispatchMovements: DispatchMovement[];
+  studentFlows: StudentFlow[];
+  note: string;
+};
 
 export type NullableAdminId = string | null;
 
@@ -467,7 +609,8 @@ export type ReportDisposition =
   | "MERGED_TASK"
   | "LINKED_EVENT"
   | "RECORDED_ONLY"
-  | "SUPPRESSED";
+  | "SUPPRESSED"
+  | "DEDUPLICATED";
 
 export type ReportReason = "SHORTAGE_REPORT" | "SURPLUS_REPORT";
 
@@ -476,6 +619,9 @@ export type ReportResult = {
   disposition: ReportDisposition;
   resultCode: ResultCode;
   detail: string;
+  deduplicated?: boolean;
+  remainingGap?: number;
+  eventKey?: string | null;
 };
 
 export type RequestId = string;
@@ -581,6 +727,13 @@ export type SimulationState = {
   configVersion: number;
   stepTargetSimAt?: NullableDateTime;
   lastCode: ResultCode;
+  atStation?: number;
+  riding?: number;
+  inTransit?: number;
+  total?: number;
+  expectedTotal?: number;
+  conserved?: boolean;
+  conservation?: ConservationView;
 };
 
 export type Source = "EVENT" | "PATROL" | "REPORT" | "MANUAL" | "COMPENSATION";
@@ -616,6 +769,13 @@ export type StationInventoryItem = {
   alertCycle: number;
   cooldownUntil?: NullableDateTime;
   simAt: DateTime;
+  onTimeReservedIn?: number;
+  lateReservedIn?: number;
+  remainingGap?: number;
+  postDeadlineOverflowRisk?: boolean;
+  projectedOverflow?: number;
+  donorReservedBorrow?: number;
+  donorAvailableSupply?: number;
 };
 
 export type StationPage = {
@@ -639,6 +799,32 @@ export type StationRidePoint = {
   simAt: DateTime;
   out: number;
   in: number;
+};
+
+export type StudentFlow = {
+  fromStationId: EntityId;
+  fromStationCode?: string | null;
+  fromStationName?: string | null;
+  toStationId: EntityId;
+  toStationCode?: string | null;
+  toStationName?: string | null;
+  mode: "RIDE" | "WALK";
+  rideCount: number;
+  walkCount: number;
+  totalCount: number;
+};
+
+export type StudentMovement = {
+  id: string;
+  movementId: number;
+  kind: "BORROW" | "RETURN";
+  stationId: EntityId;
+  stationName?: string | null;
+  fromStationId: EntityId;
+  toStationId: EntityId;
+  delta: number;
+  reasonLabel: string;
+  simTime: DateTime;
 };
 
 export type TargetMode = "ABSOLUTE" | "DELTA";
@@ -679,6 +865,16 @@ export type TaskDetail = {
   truckId: NullableEntityId;
   cancelRequested: boolean;
   resultCode: ResultCode;
+  failureReasonText?: string | null;
+  deadlineAt?: NullableDateTime;
+  estimatedCompletionAt?: NullableDateTime;
+  overtimeMinutes?: number;
+  decisionRationale?: DecisionRationale;
+  onTimeReservedIn?: number;
+  lateReservedIn?: number;
+  remainingGap?: number;
+  postDeadlineOverflowRisk?: boolean;
+  projectedOverflow?: number;
   allocations: TaskAllocationItem[];
   snapshot?: Record<string, unknown>;
 };
@@ -707,6 +903,16 @@ export type TaskItem = {
   truckId: NullableEntityId;
   cancelRequested: boolean;
   resultCode: ResultCode;
+  failureReasonText?: string | null;
+  deadlineAt?: NullableDateTime;
+  estimatedCompletionAt?: NullableDateTime;
+  overtimeMinutes?: number;
+  decisionRationale?: DecisionRationale;
+  onTimeReservedIn?: number;
+  lateReservedIn?: number;
+  remainingGap?: number;
+  postDeadlineOverflowRisk?: boolean;
+  projectedOverflow?: number;
 };
 
 export type TaskPage = {
@@ -760,6 +966,11 @@ export type TripDetail = {
   finishAt?: NullableDateTime;
   distanceM: number;
   traveledM: number;
+  failureReasonText?: string | null;
+  deadlineAt?: NullableDateTime;
+  estimatedCompletionAt?: NullableDateTime;
+  overtimeMinutes?: number;
+  decisionRationale?: DecisionRationale;
   allocations: TripAllocationSummary[];
 };
 
