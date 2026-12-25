@@ -10,6 +10,8 @@ import type {
   PageQuery,
   RoundRebuildRequest,
   SimulationConfigRequest,
+  SimulationJumpRequest,
+  SimulationMovementsResponse,
   SimulationRoundPage,
   SimulationState,
 } from "./types";
@@ -64,6 +66,30 @@ export function stepSimulation(options: MatchAndIdempotencyOptions) {
     ifMatch: options.ifMatch,
     idempotencyKey: options.idempotencyKey,
     signal: options.signal,
+  });
+}
+
+/** POST /api/v1/simulation/jump：跳转到关键潮汐时刻（演示辅助接口）。 */
+export function jumpSimulation(
+  body: SimulationJumpRequest,
+  options: Partial<MatchAndIdempotencyOptions> = {},
+) {
+  return post<SimulationState>("/simulation/jump", {
+    body,
+    ifMatch: options.ifMatch,
+    idempotencyKey: options.idempotencyKey,
+    signal: options.signal,
+  });
+}
+
+/** GET /api/v1/simulation/movements：拉取两次刷新间的学生借还与调度装卸事件。 */
+export function getSimulationMovements(
+  query: { since?: string; limit?: number } = {},
+  options: ReadOptions = {},
+) {
+  return get<SimulationMovementsResponse>("/simulation/movements", {
+    query: { ...query },
+    ...options,
   });
 }
 

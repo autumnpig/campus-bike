@@ -34,9 +34,16 @@ import type {
 
 /* ------------------------------ 上报与巡检 ------------------------------ */
 
-/** POST /api/v1/reports */
-export function submitReport(body: ReportRequest) {
-  return post<ReportResult>("/reports", { body });
+/** POST /api/v1/reports：支持可选 Idempotency-Key 用于突发缺车与重复事件去重演示。 */
+export function submitReport(
+  body: ReportRequest,
+  options: Partial<IdempotencyOptions> = {},
+) {
+  return post<ReportResult>("/reports", {
+    body,
+    idempotencyKey: options.idempotencyKey,
+    signal: options.signal,
+  });
 }
 
 /** POST /api/v1/inspections：请求体可省略或仅含 stationId。 */

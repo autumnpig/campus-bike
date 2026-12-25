@@ -226,10 +226,73 @@ function truckLabel(task: TaskItem): string {
 }
 
 function dueLabel(task: TaskItem): string {
-  if (task.deadline) {
-    return `截止 ${formatSimDateTime(task.deadline)}`;
+  const deadline = task.deadlineAt ?? task.deadline;
+  if (deadline) {
+    return `截止 ${formatSimDateTime(deadline)}`;
   }
   return `紧急度 ${URGENCY_LABELS[task.urgency]}`;
+}
+
+function readableResultReason(task: TaskItem): string {
+  if (task.resultCode === 3003) {
+    return "剩余时间不足，无法按期完成运输";
+  }
+  return task.reasonText || `任务异常（状态 ${TASK_STATE_LABELS[task.state]}）`;
+}
+
+function taskOvertimeMinutes(task: TaskItem): number | null {
+  if (
+    typeof task.overtimeMinutes === "number" &&
+    Number.isFinite(task.overtimeMinutes)
+  ) {
+    return task.overtimeMinutes;
+  }
+  const deadline = task.deadlineAt ?? task.deadline;
+  if (!deadline || !task.estimatedCompletionAt) {
+    return null;
+  }
+  const diffMs =
+    new Date(task.estimatedCompletionAt).getTime() -
+    new Date(deadline).getTime();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    return null;
+  }
+  return Math.ceil(diffMs / 60_000);
+}
+
+function decisionSummaryText(task: TaskItem): string {
+  const ds = task.decisionSummary;
+  if (ds) {
+    const parts: string[] = [];
+    if (ds.supplyStationName || ds.supplyStationCode) {
+      parts.push(
+        `供车站 ${[ds.supplyStationCode, ds.supplyStationName].filter(Boolean).join(" ")}`,
+      );
+    }
+    if (ds.supplySelectionReason) {
+      parts.push(ds.supplySelectionReason);
+    }
+    if (typeof ds.reservedFutureDemand === "number") {
+      parts.push(`预留后续需求 ${ds.reservedFutureDemand} 辆`);
+    }
+    if (typeof ds.shortestPathDistanceM === "number") {
+      parts.push(`最短路 ${ds.shortestPathDistanceM} m`);
+    }
+    if (typeof ds.truckCapacity === "number") {
+      parts.push(`车容量 ${ds.truckCapacity} 辆`);
+    }
+    if (ds.strategyNote) {
+      parts.push(ds.strategyNote);
+    }
+    if (parts.length > 0) {
+      return parts.join(" · ");
+    }
+  }
+  const truck = task.truckId
+    ? props.trucks.find((item) => item.id === task.truckId)
+    : undefined;
+  const capacityText = truck ? `车容量 ${truck.capacity} 辆` : "按车辆容量约束";
+  return `供车依据：优先本区且预留后续需求 · Dijkstra 最短路径 · ${capacityText} · 多趟贪心分配`;
 }
 
 function describeError(cause: unknown): Notice {
@@ -650,9 +713,54 @@ async function onSubmitCancel() {
               <span v-if="task.cancelRequested" class="cancel-flag">
                 撤销已请求
               </span>
-              <span v-if="task.resultCode !== 0" class="result-code numeric">
-                结果码 {{ task.resultCode }}
+            </span>
+            <span
+              v-if="task.resultCode === 3003"
+              class="task-reason-box"
+              data-testid="task-3003-reason"
+            >
+              <strong class="reason-headline">
+                {{ readableResultReason(task) }}
+              </strong>
+              <span class="reason-meta numeric">
+                截止
+                {{
+                  (task.deadlineAt ?? task.deadline)
+                    ? formatSimDateTime(
+                        (task.deadlineAt ?? task.deadline) as string,
+                      )
+                    : "—"
+                }}
+                · 预计卸车完成
+                {{
+                  task.estimatedCompletionAt
+                    ? formatSimDateTime(task.estimatedCompletionAt)
+                    : "—"
+                }}
+                <template v-if="taskOvertimeMinutes(task) !== null">
+                  · 预计超时 {{ taskOvertimeMinutes(task) }} 分钟
+                </template>
               </span>
+              <details class="tech-details" @click.stop>
+                <summary>技术详情</summary>
+                <span class="numeric">结果码 {{ task.resultCode }}</span>
+              </details>
+            </span>
+            <span v-else-if="task.resultCode !== 0" class="task-reason-box">
+              <span class="reason-headline">{{
+                readableResultReason(task)
+              }}</span>
+              <details class="tech-details" @click.stop>
+                <summary>技术详情</summary>
+                <span class="numeric">结果码 {{ task.resultCode }}</span>
+              </details>
+            </span>
+            <span
+              v-if="task.id === selectedTaskId || task.decisionSummary"
+              class="decision-basis"
+              data-testid="task-decision-basis"
+            >
+              决策依据：{{ decisionSummaryText(task) }}
             </span>
           </span>
         </button>
@@ -1068,6 +1176,49 @@ async function onSubmitCancel() {
   color: var(--color-text-muted);
   text-align: center;
   flex: 1 1 auto;
+}
+
+.task-reason-box {
+  display: grid;
+  gap: 2px;
+  padding: 5px 7px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.reason-headline {
+  font-weight: 700;
+}
+
+.reason-meta {
+  color: #7f1d1d;
+  font-size: 10.5px;
+}
+
+.tech-details {
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 10.5px;
+}
+
+.tech-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: #475569;
+}
+
+.decision-basis {
+  padding: 4px 7px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 10.5px;
+  line-height: 1.4;
 }
 
 .quota-guardrail {

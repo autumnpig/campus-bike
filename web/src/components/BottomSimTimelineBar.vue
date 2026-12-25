@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
- * 底部居中极简悬浮条：合并仿真播放控制（播放/暂停、+60s 单步、1x/2x/5x 倍速、重建）
- * 与横向 6 大潮汐时间轴（早课/开馆/下课/午饭/晚饭/闭馆）。
+ * 底部居中极简悬浮条：合并仿真播放控制（播放/暂停、播放早高峰、+60s 单步、统一倍速、
+ * 关键事件自动暂停、重建）与可点击跳转的关键潮汐时间轴。
  * 所有仿真写操作均复用真实后端 API 并携带 If-Match 与 Idempotency-Key。
  */
 import { computed, ref, shallowRef } from "vue";
 import { Pause, Play, RotateCcw, StepForward } from "lucide-vue-next";
 import { ApiError, ApiTimeoutError } from "@/api/client";
 import {
+  jumpSimulation,
   pauseSimulation,
   startSimulation,
   stepSimulation,
@@ -20,31 +21,77 @@ import {
 } from "@/stores/dashboardHudState";
 import RebuildRoundDialog from "./RebuildRoundDialog.vue";
 
-const props = defineProps<{
-  simAt?: string | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    simAt?: string | null;
+    autoPause?: boolean;
+  }>(),
+  {
+    simAt: null,
+    autoPause: false,
+  },
+);
 
 const emit = defineEmits<{
   updated: [];
+  "update:autoPause": [value: boolean];
 }>();
 
 interface TidalNode {
   code: string;
   label: string;
   timeText: string;
+  targetTime: string;
   startMin: number;
   endMin: number;
 }
 
 const TIDAL_NODES: readonly TidalNode[] = [
-  { code: "E1", label: "早课", timeText: "08:00", startMin: 450, endMin: 480 },
-  { code: "E2", label: "开馆", timeText: "09:00", startMin: 510, endMin: 540 },
-  { code: "E3", label: "下课", timeText: "12:00", startMin: 690, endMin: 720 },
-  { code: "E4", label: "午饭", timeText: "13:00", startMin: 750, endMin: 780 },
+  {
+    code: "M1",
+    label: "07:40 早高峰",
+    timeText: "07:40",
+    targetTime: "07:40",
+    startMin: 450,
+    endMin: 475,
+  },
+  {
+    code: "E1",
+    label: "早课",
+    timeText: "08:00",
+    targetTime: "08:00",
+    startMin: 476,
+    endMin: 500,
+  },
+  {
+    code: "M2",
+    label: "09:50 下课前",
+    timeText: "09:50",
+    targetTime: "09:50",
+    startMin: 580,
+    endMin: 598,
+  },
+  {
+    code: "D1",
+    label: "派车决策时刻",
+    timeText: "10:00",
+    targetTime: "10:00",
+    startMin: 599,
+    endMin: 625,
+  },
+  {
+    code: "E3",
+    label: "午饭",
+    timeText: "12:00",
+    targetTime: "12:00",
+    startMin: 690,
+    endMin: 780,
+  },
   {
     code: "E5",
     label: "晚饭",
     timeText: "18:00",
+    targetTime: "18:00",
     startMin: 1050,
     endMin: 1080,
   },
@@ -52,15 +99,17 @@ const TIDAL_NODES: readonly TidalNode[] = [
     code: "E6",
     label: "闭馆",
     timeText: "22:00",
+    targetTime: "22:00",
     startMin: 1290,
     endMin: 1320,
   },
 ];
 
-const SPEED_PRESETS = [1, 2, 5] as const;
+const SPEED_PRESETS = [1, 2, 5, 10, 60, 300, 600] as const;
 
 const busy = ref(false);
 const errorHint = ref("");
+const infoHint = ref("");
 const rebuildOpen = ref(false);
 const rebuildReturnTo = shallowRef<HTMLElement | null>(null);
 
@@ -120,12 +169,24 @@ function broadcast(next: SimulationState) {
   emit("updated");
 }
 
+function resolveTargetIso(targetTime: string): string {
+  const base = effectiveSimAt.value;
+  if (base && /^\d{4}-\d{2}-\d{2}T/.test(base)) {
+    const datePart = base.slice(0, 10);
+    const offsetMatch = /([+-]\d{2}:\d{2}|Z)$/.exec(base);
+    const offset = offsetMatch ? offsetMatch[1] : "+08:00";
+    return `${datePart}T${targetTime}:00${offset}`;
+  }
+  return `2026-12-21T${targetTime}:00+08:00`;
+}
+
 async function runAction(run: (version: number) => Promise<SimulationState>) {
   if (busy.value || configVersion.value === null) {
     return;
   }
   busy.value = true;
   errorHint.value = "";
+  infoHint.value = "";
   try {
     const next = await run(configVersion.value);
     broadcast(next);
@@ -138,6 +199,79 @@ async function runAction(run: (version: number) => Promise<SimulationState>) {
   } finally {
     busy.value = false;
   }
+}
+
+async function onPlayMorningPeak() {
+  if (!canPlayPause.value || isRunning.value || busy.value) {
+    return;
+  }
+  if (configVersion.value === null) {
+    return;
+  }
+  busy.value = true;
+  errorHint.value = "";
+  infoHint.value = "";
+  try {
+    let version = configVersion.value;
+    if (speed.value !== 60) {
+      const configured = await updateSimulationConfig(
+        { speed: 60 },
+        { ifMatch: version },
+      );
+      broadcast(configured);
+      version = configured.configVersion;
+    }
+    const started = await startSimulation({
+      ifMatch: version,
+      idempotencyKey: nextKey(),
+    });
+    broadcast(started);
+  } catch (cause) {
+    if (cause instanceof ApiTimeoutError || cause instanceof ApiError) {
+      errorHint.value = cause.message;
+    } else {
+      errorHint.value = "播放早高峰未完成，请稍后重试";
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onJumpToNode(node: TidalNode) {
+  if (busy.value) {
+    return;
+  }
+  busy.value = true;
+  errorHint.value = "";
+  infoHint.value = "";
+  try {
+    const next = await jumpSimulation(
+      { targetSimAt: resolveTargetIso(node.targetTime) },
+      configVersion.value !== null
+        ? { ifMatch: configVersion.value, idempotencyKey: nextKey() }
+        : { idempotencyKey: nextKey() },
+    );
+    broadcast(next);
+    infoHint.value = `已跳转至 ${node.label}（${node.timeText}）`;
+  } catch (cause) {
+    if (
+      cause instanceof ApiError &&
+      (cause.status === 404 || cause.status === 405 || cause.status === 501)
+    ) {
+      infoHint.value = `跳转接口暂不可用，可使用倍速或 +60s 单步前往 ${node.label}`;
+    } else if (cause instanceof ApiTimeoutError || cause instanceof ApiError) {
+      errorHint.value = cause.message;
+    } else {
+      infoHint.value = `跳转接口暂不可用，可使用倍速或 +60s 单步前往 ${node.label}`;
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+function onToggleAutoPause(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked;
+  emit("update:autoPause", checked);
 }
 
 function onTogglePlay() {
@@ -214,6 +348,19 @@ function onRebuilt(next: SimulationState) {
         <span class="numeric">+60s</span>
       </button>
 
+      <button
+        v-if="!isRunning && canPlayPause"
+        type="button"
+        class="dock-peak-btn"
+        data-testid="play-morning-peak-btn"
+        :disabled="busy"
+        title="切换 60× 倍速并启动早高峰演示"
+        @click="onPlayMorningPeak"
+      >
+        <Play class="size-3.5" aria-hidden="true" />
+        <span>播放早高峰</span>
+      </button>
+
       <div class="speed-group" role="group" aria-label="快捷倍速">
         <button
           v-for="preset in SPEED_PRESETS"
@@ -225,9 +372,22 @@ function onRebuilt(next: SimulationState) {
           :aria-pressed="speed === preset"
           @click="onSelectSpeed(preset)"
         >
-          {{ preset }}x
+          {{ preset }}×
         </button>
       </div>
+
+      <label
+        class="autopause-toggle"
+        title="检测到学生还车、调度卸车或新缺口事件时自动暂停"
+      >
+        <input
+          type="checkbox"
+          :checked="autoPause"
+          data-testid="auto-pause-toggle"
+          @change="onToggleAutoPause"
+        />
+        <span>关键事件自动暂停</span>
+      </label>
 
       <button
         type="button"
@@ -242,20 +402,30 @@ function onRebuilt(next: SimulationState) {
 
     <span class="dock-sep" aria-hidden="true" />
 
-    <ol class="tidal-axis" aria-label="6大潮汐事件时间轴">
+    <ol class="tidal-axis" aria-label="关键潮汐时刻跳转轴">
       <li
         v-for="node in TIDAL_NODES"
         :key="node.code"
         class="tidal-step"
         :class="`is-${nodeState(node)}`"
       >
-        <span class="step-dot" aria-hidden="true" />
-        <span class="step-label">{{ node.label }}</span>
-        <span class="step-time numeric">{{ node.timeText }}</span>
+        <button
+          type="button"
+          class="tidal-jump-btn"
+          :disabled="busy"
+          :data-jump-time="node.targetTime"
+          :title="`跳转到 ${node.label}（${node.timeText}）`"
+          @click="onJumpToNode(node)"
+        >
+          <span class="step-dot" aria-hidden="true" />
+          <span class="step-label">{{ node.label }}</span>
+          <span class="step-time numeric">{{ node.timeText }}</span>
+        </button>
       </li>
     </ol>
 
     <p v-if="errorHint" class="dock-error" role="alert">{{ errorHint }}</p>
+    <p v-else-if="infoHint" class="dock-info" role="status">{{ infoHint }}</p>
 
     <RebuildRoundDialog
       v-if="rebuildOpen"
@@ -276,14 +446,15 @@ function onRebuilt(next: SimulationState) {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 14px;
-  max-width: calc(100% - 420px);
-  padding: 7px 14px;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 7px 12px;
   border: 1px solid rgb(226 232 240 / 85%);
   border-radius: 14px;
-  background: rgb(255 255 255 / 92%);
+  background: rgb(255 255 255 / 94%);
   backdrop-filter: blur(12px);
   box-shadow: 0 4px 20px rgb(15 23 42 / 8%);
+  overflow-x: auto;
 }
 
 .dock-controls {
@@ -384,20 +555,71 @@ function onRebuilt(next: SimulationState) {
   flex-shrink: 0;
 }
 
+.dock-peak-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #d97706;
+  border-radius: 8px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.dock-peak-btn:hover:not(:disabled) {
+  background: #d97706;
+}
+
+.dock-peak-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.autopause-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  height: 28px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.autopause-toggle input {
+  width: 13px;
+  height: 13px;
+  accent-color: #0f172a;
+}
+
 .tidal-axis {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(6, minmax(46px, auto));
-  gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
+  flex-shrink: 0;
 }
 
 .tidal-axis::before {
   content: "";
   position: absolute;
-  top: 5px;
+  top: 9px;
   left: 16px;
   right: 16px;
   height: 1.5px;
@@ -409,7 +631,31 @@ function onRebuilt(next: SimulationState) {
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.tidal-jump-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 1px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.tidal-jump-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.tidal-jump-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .step-dot {
@@ -452,7 +698,8 @@ function onRebuilt(next: SimulationState) {
   color: #94a3b8;
 }
 
-.dock-error {
+.dock-error,
+.dock-info {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 50%;
@@ -460,11 +707,20 @@ function onRebuilt(next: SimulationState) {
   margin: 0;
   padding: 4px 10px;
   border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dock-error {
   border: 1px solid #fecaca;
   background: #fef2f2;
   color: #b91c1c;
-  font-size: 11px;
-  white-space: nowrap;
+}
+
+.dock-info {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 @media (max-width: 1280px) {

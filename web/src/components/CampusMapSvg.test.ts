@@ -175,6 +175,23 @@ interface MountOptions {
   routeCapturedAt?: string | null;
   truckSpeedMps?: number;
   layoutMode?: "schematic" | "real-campus";
+  immersive?: boolean;
+  studentFlows?: Array<{
+    id: string;
+    fromStationId: number;
+    toStationId: number;
+    mode: "WALK" | "RIDE";
+    count: number;
+  }>;
+  inventoryDeltas?: Array<{
+    id: string;
+    stationId: number;
+    label: string;
+    kind: "student" | "dispatch";
+    delta: number;
+  }>;
+  highlightedStationIds?: number[];
+  simTimeLabel?: string;
 }
 
 let mounted: {
@@ -740,6 +757,259 @@ describe("离线 SVG 校园地图渲染", () => {
     expect(container.querySelectorAll("g.station")).toHaveLength(24);
     expect(
       container.querySelector('[data-testid="route-layer"]'),
+    ).not.toBeNull();
+  });
+
+  it("三档缩放信息密度切换、动态图例同步与三个独立图层开关", async () => {
+    const fixture = buildFixture();
+    const { container } = mountMap({
+      layoutMode: "real-campus",
+      selectedTripRoute: fixture.route,
+      studentFlows: [
+        {
+          id: "f-walk",
+          fromStationId: 1,
+          toStationId: 2,
+          mode: "WALK",
+          count: 6,
+        },
+        {
+          id: "f-ride",
+          fromStationId: 1,
+          toStationId: 3,
+          mode: "RIDE",
+          count: 12,
+        },
+      ],
+      inventoryDeltas: [
+        {
+          id: "d-1",
+          stationId: 1,
+          label: "学生借车 −1",
+          kind: "student",
+          delta: -1,
+        },
+        {
+          id: "d-2",
+          stationId: 2,
+          label: "调度卸车 +12",
+          kind: "dispatch",
+          delta: 12,
+        },
+      ],
+      highlightedStationIds: [1, 2],
+    });
+
+    const legend = () => container.querySelector('[data-testid="map-legend"]')!;
+    const zoomInBtn = container.querySelector(
+      '[data-testid="map-zoom-in"]',
+    ) as HTMLButtonElement;
+
+    // 100% overview 档：隐藏步行项与步行细线
+    expect(legend().getAttribute("data-zoom-tier")).toBe("overview");
+    expect(
+      container.querySelector('[data-testid="legend-item-walk"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('.student-flow-path[data-flow-mode="WALK"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('.student-flow-path[data-flow-mode="RIDE"]'),
+    ).not.toBeNull();
+
+    // 点击 + 两次进入 150% mid 档：图例和地图同时显示步行
+    zoomInBtn.click();
+    zoomInBtn.click();
+    await Promise.resolve();
+    expect(legend().getAttribute("data-zoom-tier")).toBe("mid");
+    expect(
+      container
+        .querySelector('[data-testid="zoom-percent"]')
+        ?.textContent?.trim(),
+    ).toBe("150%");
+    expect(
+      container.querySelector('[data-testid="legend-item-walk"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('.student-flow-path[data-flow-mode="WALK"]'),
+    ).not.toBeNull();
+
+    // 继续点击 + 四次进入 250% detail 档
+    zoomInBtn.click();
+    zoomInBtn.click();
+    zoomInBtn.click();
+    zoomInBtn.click();
+    await Promise.resolve();
+    expect(legend().getAttribute("data-zoom-tier")).toBe("detail");
+    expect(
+      container
+        .querySelector('[data-testid="route-layer"]')
+        ?.getAttribute("data-zoom-tier"),
+    ).toBe("detail");
+
+    // 三个独立图层开关：步行 / 骑行 / 调度运输
+    const walkToggle = container.querySelector(
+      '[data-testid="layer-toggle-walk"]',
+    ) as HTMLButtonElement;
+    const bikeToggle = container.querySelector(
+      '[data-testid="layer-toggle-bike"]',
+    ) as HTMLButtonElement;
+    const dispatchToggle = container.querySelector(
+      '[data-testid="layer-toggle-dispatch"]',
+    ) as HTMLButtonElement;
+
+    walkToggle.click();
+    await Promise.resolve();
+    expect(
+      container.querySelector('[data-testid="legend-item-walk"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('.student-flow-path[data-flow-mode="WALK"]'),
+    ).toBeNull();
+
+    bikeToggle.click();
+    await Promise.resolve();
+    expect(
+      container.querySelector('[data-testid="legend-item-bike"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-testid="student-flow-layer"]'),
+    ).toBeNull();
+
+    dispatchToggle.click();
+    await Promise.resolve();
+    expect(
+      container.querySelector('[data-testid="legend-item-dispatch"]'),
+    ).toBeNull();
+    expect(container.querySelector('[data-testid="route-layer"]')).toBeNull();
+    expect(container.querySelector('[data-testid="truck-layer"]')).toBeNull();
+
+    // 首屏引导高亮环 & 库存变化浮标存在
+    expect(
+      container.querySelectorAll('[data-testid="station-guide-ring"]').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      container.querySelector('[data-testid="inventory-delta-layer"]'),
+    ).not.toBeNull();
+  });
+
+  it("站点圆屏幕直径锁定 32px 且严格遵循 SVG 图层顺序与 pointer-events 约束", async () => {
+    const fixture = buildFixture();
+    const { container } = mountMap({
+      layoutMode: "real-campus",
+      selectedTripRoute: fixture.route,
+      studentFlows: [
+        {
+          id: "f-ride",
+          fromStationId: 1,
+          toStationId: 2,
+          mode: "RIDE",
+          count: 9,
+        },
+      ],
+      inventoryDeltas: [
+        {
+          id: "d-1",
+          stationId: 1,
+          label: "调度装车 −12",
+          kind: "dispatch",
+          delta: -12,
+        },
+      ],
+    });
+
+    const svg = container.querySelector("svg")!;
+    const layerOrder = Array.from(svg.children)
+      .map((el) => el.getAttribute("data-testid"))
+      .filter((id): id is string =>
+        [
+          "standard-basemap-layer",
+          "route-layer",
+          "student-flow-layer",
+          "student-icon-layer",
+          "truck-layer",
+          "station-layer",
+          "inventory-delta-layer",
+        ].includes(id ?? ""),
+      );
+    expect(layerOrder).toEqual([
+      "standard-basemap-layer",
+      "route-layer",
+      "student-flow-layer",
+      "student-icon-layer",
+      "truck-layer",
+      "station-layer",
+      "inventory-delta-layer",
+    ]);
+
+    // 学生图标层与库存变化浮标层 pointer-events: none
+    expect(
+      (
+        container.querySelector(
+          '[data-testid="student-icon-layer"]',
+        ) as HTMLElement
+      ).style.pointerEvents,
+    ).toBe("none");
+    expect(
+      (
+        container.querySelector(
+          '[data-testid="inventory-delta-layer"]',
+        ) as HTMLElement
+      ).style.pointerEvents,
+    ).toBe("none");
+
+    // 站点圆屏幕直径恒定 32px，缩放至 280% 不膨胀
+    const checkDiameter = () => {
+      const st = container.querySelector('g.station[data-station-code="S01"]')!;
+      expect(Number(st.getAttribute("data-screen-diameter"))).toBe(32);
+    };
+    checkDiameter();
+    const zoomInBtn = container.querySelector(
+      '[data-testid="map-zoom-in"]',
+    ) as HTMLButtonElement;
+    for (let i = 0; i < 8; i += 1) {
+      zoomInBtn.click();
+    }
+    await Promise.resolve();
+    expect(
+      container
+        .querySelector('[data-testid="zoom-percent"]')
+        ?.textContent?.trim(),
+    ).toBe("280%");
+    checkDiameter();
+  });
+
+  it("停靠在站点的调度车向外侧偏移 22px 配短引导线，且关闭标准底图时保留兜底道路", async () => {
+    const fixture = buildFixture();
+    // 让 T01 直接停靠在 S01（IDLE）
+    fixture.trucks[0] = {
+      ...fixture.trucks[0],
+      state: "IDLE",
+      nodeCode: "S01",
+      activeTripId: null,
+    };
+    const { container } = mountMap({
+      layoutMode: "real-campus",
+      trucks: fixture.trucks,
+    });
+
+    const truck = container.querySelector('g.truck[data-truck-code="T01"]')!;
+    expect(truck.getAttribute("data-docked-station-id")).toBe("id-S01");
+    expect(
+      truck.querySelector('[data-testid="truck-dock-leader"]'),
+    ).not.toBeNull();
+
+    // 关闭标准底图后，仍保留 readable fallback road layer
+    const standardToggle = container.querySelector(
+      '[data-testid="toggle-standard-layer"]',
+    ) as HTMLButtonElement;
+    standardToggle.click();
+    await Promise.resolve();
+    expect(
+      container.querySelector('[data-testid="standard-basemap-layer"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-testid="fallback-road-layer"]'),
     ).not.toBeNull();
   });
 });

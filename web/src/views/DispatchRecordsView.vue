@@ -62,6 +62,7 @@ import {
   type TripState,
 } from "../api/types";
 import CampusMapSvg from "../components/CampusMapSvg.vue";
+import ComparisonExperimentPanel from "../components/ComparisonExperimentPanel.vue";
 import PlanEffectsPanel from "../components/PlanEffectsPanel.vue";
 import RoundReplayBar from "../components/RoundReplayBar.vue";
 
@@ -1609,6 +1610,8 @@ onBeforeUnmount(() => {
                       :loading="effectsLoading"
                       :error="effectsError"
                     />
+
+                    <ComparisonExperimentPanel />
 
                     <section aria-label="趟次、任务分配与执行批次">
                       <h3>趟次、任务分配与执行批次</h3>

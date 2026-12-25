@@ -52,7 +52,7 @@ const MODE_LABELS: Record<Mode, string> = {
   MANUAL: "手动发起",
 };
 
-const SPEED_OPTIONS = [1, 10, 60, 300, 600] as const;
+const SPEED_OPTIONS = [1, 2, 5, 10, 60, 300, 600] as const;
 const STEP_REASON_ID = "simulation-step-disabled-reason";
 
 interface UiError {
@@ -509,7 +509,7 @@ onBeforeUnmount(() => {
                 :key="option"
                 :value="option"
               >
-                {{ option }}x
+                {{ option }}×
               </option>
             </select>
           </label>
