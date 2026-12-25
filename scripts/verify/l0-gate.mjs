@@ -59,16 +59,26 @@ export function planL0Checks(changedFiles, options = {}) {
 
   if (hasWeb) {
     categories.push("web");
+    const webFiles = files.filter((f) => f.startsWith("web/"));
+    const webL0Script = path.join(options.repoRoot || process.cwd(), "scripts", "web-l0.mjs");
     commands.push({
       name: "verify-web-fast",
       cmd: "node scripts/verify/verify-fast.mjs --checks offline-check,secrets-scan",
       cwd: options.repoRoot || process.cwd(),
     });
-    commands.push({
-      name: "web-l0",
-      cmd: "npm --prefix web run lint && npm --prefix web run typecheck && npm --prefix web run test:unit",
-      cwd: options.repoRoot || process.cwd(),
-    });
+    if (fs.existsSync(webL0Script) && webFiles.length > 0) {
+      commands.push({
+        name: "web-l0",
+        cmd: `node scripts/web-l0.mjs --files "${webFiles.join(",")}"`,
+        cwd: options.repoRoot || process.cwd(),
+      });
+    } else {
+      commands.push({
+        name: "web-l0",
+        cmd: "npm --prefix web run lint && npm --prefix web run typecheck && npm --prefix web run test:unit",
+        cwd: options.repoRoot || process.cwd(),
+      });
+    }
   }
 
   if (hasBackend) {

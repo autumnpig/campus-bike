@@ -185,9 +185,9 @@ test("planL0Checks routes docs, web, and backend changes accurately", () => {
   assert.deepEqual(docsPlan.categories, ["docs"]);
   assert.equal(docsPlan.commands.length, 1);
 
-  const webPlan = planL0Checks(["web/src/CampusBikeApp.vue"]);
+  const webPlan = planL0Checks(["web/src/CampusBikeApp.vue"], { repoRoot });
   assert.deepEqual(webPlan.categories, ["web"]);
-  assert.ok(webPlan.commands.some((c) => c.name === "web-l0"));
+  assert.ok(webPlan.commands.some((c) => c.name === "web-l0" && c.cmd.includes("scripts/web-l0.mjs")));
 
   const backendPlan = planL0Checks(["backend/planner/src/main/java/Foo.java"]);
   assert.deepEqual(backendPlan.categories, ["backend"]);
