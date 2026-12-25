@@ -1,22 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import SimulationBar from "./components/SimulationBar.vue";
-import DispatchDashboardView from "./views/DispatchDashboardView.vue";
-import DispatchRecordsView from "./views/DispatchRecordsView.vue";
-import StationManagementView from "./views/StationManagementView.vue";
+import { adminPages, resolveAdminPage } from "./router/registry";
 
 const props = defineProps<{ username: string; path: string; busy: boolean }>();
 defineEmits<{ logout: [] }>();
 
-const home = { name: "调度首页", path: "/" };
-const pages = [
-  home,
-  { name: "站点管理", path: "/stations" },
-  { name: "调度记录", path: "/dispatch-records" },
-];
-const activePage = computed(
-  () => pages.find((page) => page.path === props.path) ?? home,
-);
+const activePage = computed(() => resolveAdminPage(adminPages, props.path));
 </script>
 
 <template>
@@ -25,7 +15,7 @@ const activePage = computed(
       <strong>校骑潮汐</strong>
       <nav aria-label="管理导航">
         <a
-          v-for="page in pages"
+          v-for="page in adminPages"
           :key="page.path"
           :href="page.path"
           :aria-current="activePage.path === page.path ? 'page' : undefined"
@@ -46,9 +36,7 @@ const activePage = computed(
   <main class="admin-page">
     <slot />
     <h1>{{ activePage.name }}</h1>
-    <DispatchDashboardView v-if="activePage.path === '/'" />
-    <StationManagementView v-else-if="activePage.path === '/stations'" />
-    <DispatchRecordsView v-else />
+    <component :is="activePage.component" />
   </main>
 </template>
 
