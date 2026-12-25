@@ -282,6 +282,12 @@ export interface StationInventoryItem {
   remainingGap?: number;
   /** 截止后是否存在迟到调入导致的溢出风险（可选新字段）。 */
   postDeadlineOverflowRisk?: boolean;
+  /** 扣除按时/迟到预约调入后的预计溢出辆数（可选新字段）。 */
+  projectedOverflow?: number;
+  /** 供车站未来窗口预留借出量（可选新字段）。 */
+  donorReservedBorrow?: number;
+  /** 供车站扣除预留借出后的真实可供调出量（可选新字段）。 */
+  donorAvailableSupply?: number;
   /** 站点当前预计空位（可选新字段，缺省按 capacity - onHand 计算）。 */
   emptySlots?: number;
   alertOpen: boolean;
@@ -407,6 +413,8 @@ export interface ReportRequest {
   extraDemand?: number;
   /** 事件幂等编号（可选演示字段）。 */
   eventKey?: string;
+  /** 期望完成分钟数（可选演示字段）。 */
+  dueMinutes?: number;
 }
 
 export interface ReportResult {
@@ -416,6 +424,8 @@ export interface ReportResult {
   detail: string;
   /** 重复事件去重标记（可选新字段）。 */
   deduplicated?: boolean;
+  /** 上报后站点的剩余净缺口（可选新字段）。 */
+  remainingGap?: number;
   /** 回传的事件编号（可选新字段）。 */
   eventKey?: string;
 }
@@ -466,16 +476,53 @@ export interface TaskItem {
   truckId: EntityId | null;
   cancelRequested: boolean;
   resultCode: ResultCode;
+  /** 可读失败/结果原因（与后端 failureReasonText 对齐）。 */
+  failureReasonText?: string | null;
   /** 截止时间（新字段别名，缺省回退 deadline）。 */
   deadlineAt?: DateTime | null;
   /** 预计卸车完成时间（3003 超时说明字段）。 */
   estimatedCompletionAt?: DateTime | null;
   /** 预计超时分钟数（3003 超时说明字段）。 */
   overtimeMinutes?: number | null;
-  /** 可读原因描述（可选新字段）。 */
+  /** 调度决策依据明细（与后端 decisionRationale 对齐）。 */
+  decisionRationale?: DecisionRationale | null;
+  /** 预约调入中按时送达数量。 */
+  onTimeReservedIn?: number;
+  /** 预约调入中迟到送达数量。 */
+  lateReservedIn?: number;
+  /** 扣除按时送达后的截止前剩余缺口。 */
+  remainingGap?: number;
+  /** 截止后是否存在迟到调入导致的溢出风险。 */
+  postDeadlineOverflowRisk?: boolean;
+  /** 预计溢出辆数。 */
+  projectedOverflow?: number;
+  /** 可读原因描述（旧别名，优先使用 failureReasonText）。 */
   reasonText?: string | null;
-  /** 调度决策依据摘要（可选新字段）。 */
+  /** 调度决策依据摘要（旧别名，优先使用 decisionRationale）。 */
   decisionSummary?: TaskDecisionSummary | null;
+}
+
+export interface DecisionRationale {
+  targetStock: number;
+  currentStock: number;
+  reservedOut: number;
+  reservedIn: number;
+  onTimeReservedIn: number;
+  lateReservedIn: number;
+  remainingGap: number;
+  postDeadlineOverflowRisk: boolean;
+  donorStationCode?: string | null;
+  donorReservedBorrow: number;
+  donorAvailableSupply: number;
+  donorDistanceM: number;
+  truckCode?: string | null;
+  truckCapacity: number;
+  plannedQuantity: number;
+  estimatedCompletionAt?: DateTime | null;
+  overtimeMinutes: number;
+  strategy: string;
+  greedyNote: string;
+  sameAreaPreferred: boolean;
 }
 
 export interface TaskDecisionSummary {
@@ -593,6 +640,11 @@ export interface TripDetail {
   finishAt?: DateTime | null;
   distanceM: number;
   traveledM: number;
+  failureReasonText?: string | null;
+  deadlineAt?: DateTime | null;
+  estimatedCompletionAt?: DateTime | null;
+  overtimeMinutes?: number | null;
+  decisionRationale?: DecisionRationale | null;
   allocations: TripAllocationSummary[];
 }
 
@@ -686,6 +738,13 @@ export interface SimulationState {
   configVersion: number;
   stepTargetSimAt?: DateTime | null;
   lastCode: ResultCode;
+  atStation?: number;
+  riding?: number;
+  inTransit?: number;
+  total?: number;
+  expectedTotal?: number;
+  conserved?: boolean;
+  conservation?: ConservationSummary;
 }
 
 export interface SimulationConfigRequest {
@@ -730,68 +789,184 @@ export interface ConservationSummary {
   riding: number;
   inTransit: number;
   total: number;
+  expectedTotal?: number;
   conserved: boolean;
+}
+
+export interface StudentMovementItem {
+  id: string;
+  movementId: number;
+  kind: "BORROW" | "RETURN";
+  stationId: EntityId;
+  stationName?: string | null;
+  fromStationId: EntityId;
+  toStationId: EntityId;
+  delta: number;
+  reasonLabel: string;
+  simTime: DateTime;
+}
+
+export interface DispatchMovementItem {
+  id: string;
+  movementId: number;
+  batchId?: EntityId | null;
+  tripId?: EntityId | null;
+  truckId?: EntityId | null;
+  truckCode?: string | null;
+  stationId: EntityId;
+  stationName?: string | null;
+  kind: "LOAD" | "UNLOAD";
+  delta: number;
+  reasonLabel: string;
+  simTime: DateTime;
+}
+
+export interface StudentFlowRecord {
+  fromStationId: EntityId;
+  fromStationCode?: string | null;
+  fromStationName?: string | null;
+  toStationId: EntityId;
+  toStationCode?: string | null;
+  toStationName?: string | null;
+  mode: "RIDE" | "WALK";
+  rideCount: number;
+  walkCount: number;
+  totalCount: number;
 }
 
 export interface SimulationMovementItem {
   id: string;
+  movementId?: number;
   kind:
+    | "BORROW"
+    | "RETURN"
     | "STUDENT_BORROW"
     | "STUDENT_RETURN"
     | "DISPATCH_LOAD"
     | "DISPATCH_UNLOAD"
     | MovementKind;
   stationId: EntityId;
-  stationName?: string;
+  stationName?: string | null;
+  fromStationId?: EntityId | null;
   toStationId?: EntityId | null;
+  batchId?: EntityId | null;
+  tripId?: EntityId | null;
   taskId?: EntityId | null;
   truckId?: EntityId | null;
   truckCode?: string | null;
   mode?: "WALK" | "RIDE";
   delta: number;
+  reasonLabel?: string;
   label?: string;
+  simTime?: DateTime;
   simAt: DateTime;
 }
 
 export interface SimulationMovementsResponse {
   roundId?: EntityId;
+  simAt?: DateTime;
+  since?: DateTime | null;
+  limit?: number;
+  studentMovements?: StudentMovementItem[];
+  dispatchMovements?: DispatchMovementItem[];
+  studentFlows?: StudentFlowRecord[];
+  note?: string;
+  /** 兼容旧结构（可选）。 */
   fromSimAt?: DateTime | null;
   toSimAt?: DateTime | null;
-  items: SimulationMovementItem[];
+  items?: SimulationMovementItem[];
 }
 
+export type SimulationJumpPreset =
+  "MORNING_PEAK" | "CLASS_END" | "DECISION_MOMENT";
+
 export interface SimulationJumpRequest {
-  /** 目标仿真时间（ISO 8601 或 HH:mm）。 */
-  targetSimAt: string;
+  /** 目标仿真时间（HH:mm 或带偏移的 ISO 8601）。 */
+  targetTime?: string;
+  /** 预设潮汐时刻。 */
+  preset?: SimulationJumpPreset;
 }
 
 export interface ExperimentCompareRequest {
-  seed: number;
-  startAt?: string;
-  endAt?: string;
-  durationMinutes?: number;
+  seed?: number;
+  windowStart?: string;
+  windowEnd?: string;
 }
 
-export interface ExperimentGroupResult {
-  key: "NO_DISPATCH" | "FIXED_SCHEDULE" | "AUTO_DISPATCH";
-  label: string;
+export interface ExperimentConditions {
+  seed: number;
+  windowStart: string;
+  windowEnd: string;
+  windowMinutes: number;
+  initialBikesTotal: number;
+  stationCount: number;
+  truckCount: number;
+  truckCapacityTotal: number;
+  scenarioVersion: string;
+  fixedRebalanceRule: string;
+  autoDispatchRule: string;
+  metricDefinitions: string;
+}
+
+export interface ExperimentStationMetrics {
+  stationCode: string;
+  stationName: string;
+  area: string;
+  capacity: number;
+  baseTarget: number;
+  initialOnHand: number;
   borrowFailures: number;
   returnFailures: number;
   shortageMinutes: number;
-  movedBikes: number;
-  travelDistanceM: number;
-  note?: string;
+  relocatedBikesIn: number;
+  relocatedBikesOut: number;
+  finalOnHand: number;
+}
+
+export interface ExperimentScenarioSummary {
+  key: "NO_DISPATCH" | "FIXED_REBALANCE" | "AUTO_DISPATCH";
+  label: string;
+  algorithmNote: string;
+  borrowFailures: number;
+  returnFailures: number;
+  shortageMinutes: number;
+  relocatedBikes: number;
+  truckDistanceMeters: number;
+  finalAtStation: number;
+  finalInTransit: number;
+  stations: ExperimentStationMetrics[];
+}
+
+export interface ExperimentImprovement {
+  borrowFailuresReduced: number;
+  returnFailuresReduced: number;
+  shortageMinutesReduced: number;
+  autoRelocatedBikesIn: number;
+  autoRelocatedBikesOut: number;
+  improved: boolean;
+  capacityLimited: boolean;
+}
+
+export interface ExperimentStationImprovement {
+  stationCode: string;
+  stationName: string;
+  area: string;
+  capacity: number;
+  baseTarget: number;
+  initialOnHand: number;
+  noDispatch: ExperimentStationMetrics;
+  fixedRebalance: ExperimentStationMetrics;
+  autoDispatch: ExperimentStationMetrics;
+  improvement: ExperimentImprovement;
 }
 
 export interface ExperimentCompareResult {
-  seed: number;
-  periodLabel: string;
-  scenarioVersion: string;
-  stationCount?: number;
-  totalBikes?: number;
-  truckCount?: number;
-  algorithmNote?: string;
-  groups: ExperimentGroupResult[];
+  conditions: ExperimentConditions;
+  scenarios: ExperimentScenarioSummary[];
+  stations: ExperimentStationImprovement[];
+  unimprovedStations: string[];
+  capacityLimitedStations: string[];
+  limitationsNote: string;
 }
 
 export interface DashboardSnapshot {

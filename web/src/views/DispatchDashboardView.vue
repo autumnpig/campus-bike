@@ -87,6 +87,7 @@ const autoPauseEnabled = ref(false);
 const compareModalOpen = ref(false);
 const peakBusy = ref(false);
 const movements = ref<SimulationMovementItem[]>([]);
+const backendStudentFlows = ref<StudentFlowItem[]>([]);
 const lastMovementCursor = ref<string | null>(null);
 const lastShortageCount = ref<number | null>(null);
 const autoPauseNotice = ref("");
@@ -169,16 +170,21 @@ const highlightedStationIds = computed<number[]>(() => {
 });
 
 const studentFlows = computed<StudentFlowItem[]>(() => {
+  if (backendStudentFlows.value.length > 0) {
+    return backendStudentFlows.value;
+  }
   const out: StudentFlowItem[] = [];
   for (const item of movements.value) {
     if (
+      item.kind !== "BORROW" &&
+      item.kind !== "RETURN" &&
       item.kind !== "STUDENT_BORROW" &&
       item.kind !== "STUDENT_RETURN" &&
       item.kind !== "RIDE"
     ) {
       continue;
     }
-    const fromId = Number(item.stationId);
+    const fromId = Number(item.fromStationId ?? item.stationId);
     const toId = Number(item.toStationId ?? item.stationId);
     if (!Number.isFinite(fromId) || !Number.isFinite(toId)) {
       continue;
@@ -422,17 +428,78 @@ async function loadMovementsAndCheckAutoPause(snapshot: DashboardSnapshot) {
   try {
     const res = await getSimulationMovements({
       since: lastMovementCursor.value ?? undefined,
-      limit: 60,
+      limit: 100,
     });
-    if (res && Array.isArray(res.items) && res.items.length > 0) {
-      newItems = res.items;
-      const existingIds = new Set(movements.value.map((m) => m.id));
-      const merged = [
-        ...res.items.filter((m) => !existingIds.has(m.id)),
-        ...movements.value,
-      ].slice(0, 80);
-      movements.value = merged;
-      lastMovementCursor.value = res.toSimAt ?? snapshot.simAt;
+    if (res) {
+      if (
+        Array.isArray(res.studentMovements) ||
+        Array.isArray(res.dispatchMovements)
+      ) {
+        const studentItems: SimulationMovementItem[] = (
+          res.studentMovements ?? []
+        ).map((m) => ({
+          id: m.id,
+          movementId: m.movementId,
+          kind: m.kind,
+          stationId: m.stationId,
+          stationName: m.stationName,
+          fromStationId: m.fromStationId,
+          toStationId: m.toStationId,
+          delta: m.delta,
+          reasonLabel: m.reasonLabel,
+          label: m.reasonLabel,
+          simTime: m.simTime,
+          simAt: m.simTime,
+          mode: "RIDE",
+        }));
+        const dispatchItems: SimulationMovementItem[] = (
+          res.dispatchMovements ?? []
+        ).map((m) => ({
+          id: m.id,
+          movementId: m.movementId,
+          batchId: m.batchId,
+          tripId: m.tripId,
+          truckId: m.truckId,
+          truckCode: m.truckCode,
+          stationId: m.stationId,
+          stationName: m.stationName,
+          kind: m.kind,
+          delta: m.delta,
+          reasonLabel: m.reasonLabel,
+          label: m.reasonLabel,
+          simTime: m.simTime,
+          simAt: m.simTime,
+        }));
+        newItems = [...dispatchItems, ...studentItems];
+      } else if (Array.isArray(res.items) && res.items.length > 0) {
+        newItems = res.items;
+      }
+
+      if (newItems.length > 0) {
+        const existingIds = new Set(movements.value.map((m) => m.id));
+        const merged = [
+          ...newItems.filter((m) => !existingIds.has(m.id)),
+          ...movements.value,
+        ].slice(0, 120);
+        movements.value = merged;
+        lastMovementCursor.value = res.simAt ?? res.toSimAt ?? snapshot.simAt;
+      }
+
+      if (Array.isArray(res.studentFlows)) {
+        backendStudentFlows.value = res.studentFlows
+          .map((f, index) => ({
+            id: `${f.fromStationId}-${f.toStationId}-${f.mode}-${index}`,
+            fromStationId: Number(f.fromStationId),
+            toStationId: Number(f.toStationId),
+            mode: f.mode === "WALK" ? ("WALK" as const) : ("RIDE" as const),
+            count: Math.max(1, f.totalCount),
+          }))
+          .filter(
+            (f) =>
+              Number.isFinite(f.fromStationId) &&
+              Number.isFinite(f.toStationId),
+          );
+      }
     }
   } catch {
     // 新流水接口暂不可用时平滑降级，不报错。
@@ -445,6 +512,7 @@ async function loadMovementsAndCheckAutoPause(snapshot: DashboardSnapshot) {
   }
   const hasKeyMovement = newItems.some(
     (m) =>
+      m.kind === "RETURN" ||
       m.kind === "STUDENT_RETURN" ||
       m.kind === "DISPATCH_UNLOAD" ||
       m.kind === "UNLOAD",

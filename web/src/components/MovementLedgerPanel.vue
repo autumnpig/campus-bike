@@ -26,6 +26,8 @@ const activeTab = ref<"student" | "dispatch">("student");
 const studentRecords = computed(() =>
   props.movements.filter(
     (item) =>
+      item.kind === "BORROW" ||
+      item.kind === "RETURN" ||
       item.kind === "STUDENT_BORROW" ||
       item.kind === "STUDENT_RETURN" ||
       item.kind === "RIDE",
@@ -57,14 +59,17 @@ function formatClock(iso: string): string {
 }
 
 function recordLabel(item: SimulationMovementItem): string {
+  if (item.reasonLabel) {
+    return item.reasonLabel;
+  }
   if (item.label) {
     return item.label;
   }
   const abs = Math.abs(item.delta || 1);
-  if (item.kind === "STUDENT_BORROW") {
+  if (item.kind === "BORROW" || item.kind === "STUDENT_BORROW") {
     return `学生借车 −${abs}`;
   }
-  if (item.kind === "STUDENT_RETURN") {
+  if (item.kind === "RETURN" || item.kind === "STUDENT_RETURN") {
     return `学生还车 +${abs}`;
   }
   if (item.kind === "RIDE") {

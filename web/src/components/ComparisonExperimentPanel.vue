@@ -10,19 +10,19 @@ import { ApiError } from "@/api/client";
 import { runComparisonExperiment } from "@/api/reporting";
 import type {
   ExperimentCompareResult,
-  ExperimentGroupResult,
+  ExperimentScenarioSummary,
 } from "@/api/types";
 
 const seed = ref(20261219);
-const startAt = ref("2026-12-21T07:30:00+08:00");
-const durationMinutes = ref(120);
+const windowStart = ref("07:30");
+const windowEnd = ref("08:30");
 const loading = ref(false);
 const error = ref("");
 const result = ref<ExperimentCompareResult | null>(null);
 
-const GROUP_TAG_MAP: Record<ExperimentGroupResult["key"], string> = {
+const GROUP_TAG_MAP: Record<ExperimentScenarioSummary["key"], string> = {
   NO_DISPATCH: "基准组",
-  FIXED_SCHEDULE: "固定搬运（规则对照）",
+  FIXED_REBALANCE: "固定搬运（规则对照）",
   AUTO_DISPATCH: "实验组（贪心多趟）",
 };
 
@@ -35,8 +35,8 @@ async function onRunExperiment() {
   try {
     result.value = await runComparisonExperiment({
       seed: Number(seed.value) || 20261219,
-      startAt: startAt.value.trim() || undefined,
-      durationMinutes: Number(durationMinutes.value) || 120,
+      windowStart: windowStart.value.trim() || undefined,
+      windowEnd: windowEnd.value.trim() || undefined,
     });
   } catch (cause) {
     if (
@@ -82,21 +82,19 @@ async function onRunExperiment() {
         <label>
           起始时刻
           <input
-            v-model="startAt"
+            v-model="windowStart"
             type="text"
             class="numeric start-input"
             aria-label="实验起始时刻"
           />
         </label>
         <label>
-          时长（分）
+          结束时刻
           <input
-            v-model.number="durationMinutes"
-            type="number"
-            min="10"
-            max="1440"
+            v-model="windowEnd"
+            type="text"
             class="numeric duration-input"
-            aria-label="实验仿真时长"
+            aria-label="实验结束时刻"
           />
         </label>
         <button
@@ -122,23 +120,24 @@ async function onRunExperiment() {
 
     <div v-if="result" class="compare-result">
       <div class="params-strip numeric" data-testid="comparison-params">
-        <span>种子 {{ result.seed }}</span>
-        <span>时段 {{ result.periodLabel }}</span>
-        <span>场景 {{ result.scenarioVersion }}</span>
-        <span v-if="result.totalBikes !== undefined">
-          单车总量 {{ result.totalBikes }} 辆
+        <span>种子 {{ result.conditions.seed }}</span>
+        <span>
+          窗口 {{ result.conditions.windowMinutes }} 分（{{
+            result.conditions.windowStart.slice(11, 16)
+          }}–{{ result.conditions.windowEnd.slice(11, 16) }}）
         </span>
-        <span v-if="result.stationCount !== undefined">
-          站点数 {{ result.stationCount }}
-        </span>
-        <span v-if="result.truckCount !== undefined">
-          调度车 {{ result.truckCount }} 辆
+        <span>场景 {{ result.conditions.scenarioVersion }}</span>
+        <span>单车总量 {{ result.conditions.initialBikesTotal }} 辆</span>
+        <span>站点数 {{ result.conditions.stationCount }}</span>
+        <span>
+          调度车 {{ result.conditions.truckCount }} 辆（总载重
+          {{ result.conditions.truckCapacityTotal }} 辆）
         </span>
       </div>
 
       <div class="groups-grid">
         <article
-          v-for="group in result.groups"
+          v-for="group in result.scenarios"
           :key="group.key"
           class="group-card"
           :class="`group-card--${group.key.toLowerCase()}`"
@@ -163,19 +162,36 @@ async function onRunExperiment() {
             </div>
             <div>
               <dt>搬运数量</dt>
-              <dd>{{ group.movedBikes }} 辆</dd>
+              <dd>{{ group.relocatedBikes }} 辆</dd>
             </div>
             <div>
               <dt>运输里程</dt>
-              <dd>{{ group.travelDistanceM }} m</dd>
+              <dd>{{ group.truckDistanceMeters }} m</dd>
             </div>
           </dl>
-          <p v-if="group.note" class="group-note">{{ group.note }}</p>
+          <p v-if="group.algorithmNote" class="group-note">
+            {{ group.algorithmNote }}
+          </p>
         </article>
       </div>
 
-      <p v-if="result.algorithmNote" class="result-note">
-        {{ result.algorithmNote }}
+      <p
+        v-if="
+          result.unimprovedStations.length > 0 ||
+          result.capacityLimitedStations.length > 0
+        "
+        class="result-note"
+      >
+        <span v-if="result.unimprovedStations.length > 0">
+          未改善站点：{{ result.unimprovedStations.join("、") }}；
+        </span>
+        <span v-if="result.capacityLimitedStations.length > 0">
+          运力受限/仍有失败站点：{{ result.capacityLimitedStations.join("、") }}
+        </span>
+      </p>
+
+      <p v-if="result.limitationsNote" class="result-note">
+        {{ result.limitationsNote }}
       </p>
     </div>
 
@@ -314,7 +330,7 @@ async function onRunExperiment() {
   background: #ffffff;
 }
 
-.group-card--fixed_schedule {
+.group-card--fixed_rebalance {
   border-style: dashed;
   border-color: #f59e0b;
   background: #fffdf5;

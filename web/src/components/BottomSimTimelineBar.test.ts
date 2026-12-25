@@ -6,6 +6,7 @@ import { dashboardHudState } from "@/stores/dashboardHudState";
 import BottomSimTimelineBar from "./BottomSimTimelineBar.vue";
 import {
   jumpSimulation,
+  pauseSimulation,
   startSimulation,
   updateSimulationConfig,
 } from "@/api/simulation";
@@ -132,7 +133,7 @@ describe("BottomSimTimelineBar", () => {
     await flush();
 
     expect(jumpSimulation).toHaveBeenCalledWith(
-      { targetSimAt: "2026-12-21T07:40:00+08:00" },
+      { targetTime: "07:40" },
       expect.objectContaining({ ifMatch: 5 }),
     );
     expect(el.textContent).toContain("跳转接口暂不可用");
@@ -143,6 +144,33 @@ describe("BottomSimTimelineBar", () => {
     expect(el.querySelector('[data-jump-time="10:00"]')?.textContent).toContain(
       "派车决策时刻",
     );
+  });
+
+  it("播放中点击跳转时先自动暂停再调用 jumpSimulation", async () => {
+    dashboardHudState.clock = "RUNNING";
+    vi.mocked(pauseSimulation).mockResolvedValueOnce(
+      baseState({ clock: "PAUSED", configVersion: 6 }),
+    );
+    vi.mocked(jumpSimulation).mockResolvedValueOnce(
+      baseState({
+        clock: "PAUSED",
+        configVersion: 7,
+        simAt: "2026-12-21T07:40:00+08:00",
+      }),
+    );
+    const el = mountBar();
+
+    el.querySelector<HTMLButtonElement>('[data-jump-time="07:40"]')?.click();
+    await flush();
+
+    expect(pauseSimulation).toHaveBeenCalledWith(
+      expect.objectContaining({ ifMatch: 5 }),
+    );
+    expect(jumpSimulation).toHaveBeenCalledWith(
+      { targetTime: "07:40" },
+      expect.objectContaining({ ifMatch: 6 }),
+    );
+    expect(el.textContent).toContain("已跳转至 07:40 早高峰");
   });
 
   it("切换关键事件自动暂停开关会发出 update:autoPause 事件", async () => {

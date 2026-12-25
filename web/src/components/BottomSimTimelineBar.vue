@@ -169,17 +169,6 @@ function broadcast(next: SimulationState) {
   emit("updated");
 }
 
-function resolveTargetIso(targetTime: string): string {
-  const base = effectiveSimAt.value;
-  if (base && /^\d{4}-\d{2}-\d{2}T/.test(base)) {
-    const datePart = base.slice(0, 10);
-    const offsetMatch = /([+-]\d{2}:\d{2}|Z)$/.exec(base);
-    const offset = offsetMatch ? offsetMatch[1] : "+08:00";
-    return `${datePart}T${targetTime}:00${offset}`;
-  }
-  return `2026-12-21T${targetTime}:00+08:00`;
-}
-
 async function runAction(run: (version: number) => Promise<SimulationState>) {
   if (busy.value || configVersion.value === null) {
     return;
@@ -245,8 +234,16 @@ async function onJumpToNode(node: TidalNode) {
   errorHint.value = "";
   infoHint.value = "";
   try {
+    // 后端要求仿真处于暂停态才允许跳转；播放中时先自动暂停。
+    if (clock.value === "RUNNING" && configVersion.value !== null) {
+      const paused = await pauseSimulation({
+        ifMatch: configVersion.value,
+        idempotencyKey: nextKey(),
+      });
+      broadcast(paused);
+    }
     const next = await jumpSimulation(
-      { targetSimAt: resolveTargetIso(node.targetTime) },
+      { targetTime: node.targetTime },
       configVersion.value !== null
         ? { ifMatch: configVersion.value, idempotencyKey: nextKey() }
         : { idempotencyKey: nextKey() },

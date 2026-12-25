@@ -66,11 +66,16 @@ export function getPlanEffects(id: EntityId, options: ReadOptions = {}) {
 
 /** POST /api/v1/experiments/compare：同条件三组对照实验（无调度 / 固定搬运 / 自动调度）。 */
 export function runComparisonExperiment(
-  body: ExperimentCompareRequest,
+  body: ExperimentCompareRequest = {},
   options: ReadOptions = {},
 ) {
   return post<ExperimentCompareResult>("/experiments/compare", {
     body,
     signal: options.signal,
   });
+}
+
+/** GET /api/v1/experiments/compare/latest：读取最近一次对照实验结果。 */
+export function getLatestComparisonExperiment(options: ReadOptions = {}) {
+  return get<ExperimentCompareResult>("/experiments/compare/latest", options);
 }

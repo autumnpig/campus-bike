@@ -234,6 +234,9 @@ function dueLabel(task: TaskItem): string {
 }
 
 function readableResultReason(task: TaskItem): string {
+  if (task.failureReasonText) {
+    return task.failureReasonText;
+  }
   if (task.resultCode === 3003) {
     return "剩余时间不足，无法按期完成运输";
   }
@@ -261,6 +264,35 @@ function taskOvertimeMinutes(task: TaskItem): number | null {
 }
 
 function decisionSummaryText(task: TaskItem): string {
+  const dr = task.decisionRationale;
+  if (dr) {
+    const parts: string[] = [];
+    if (dr.donorStationCode) {
+      parts.push(`供车站 ${dr.donorStationCode}`);
+    }
+    if (dr.donorAvailableSupply > 0 || dr.donorReservedBorrow > 0) {
+      parts.push(
+        `可供 ${dr.donorAvailableSupply} 辆（预留借出 ${dr.donorReservedBorrow} 辆）`,
+      );
+    }
+    if (dr.donorDistanceM > 0) {
+      parts.push(`距离 ${dr.donorDistanceM} m`);
+    }
+    if (dr.truckCode || dr.truckCapacity > 0) {
+      parts.push(
+        `${dr.truckCode ?? "调度车"}（容量 ${dr.truckCapacity} 辆，计划 ${dr.plannedQuantity} 辆）`,
+      );
+    }
+    if (dr.sameAreaPreferred) {
+      parts.push("本区优先");
+    }
+    if (dr.strategy) {
+      parts.push(dr.strategy);
+    }
+    if (parts.length > 0) {
+      return parts.join(" · ");
+    }
+  }
   const ds = task.decisionSummary;
   if (ds) {
     const parts: string[] = [];
@@ -756,7 +788,11 @@ async function onSubmitCancel() {
               </details>
             </span>
             <span
-              v-if="task.id === selectedTaskId || task.decisionSummary"
+              v-if="
+                task.id === selectedTaskId ||
+                task.decisionRationale ||
+                task.decisionSummary
+              "
               class="decision-basis"
               data-testid="task-decision-basis"
             >
