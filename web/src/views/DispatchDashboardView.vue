@@ -18,29 +18,45 @@ import {
 import { PanelLeftOpen, Truck } from "lucide-vue-next";
 import { ApiError, createLatestGuard } from "../api/client";
 import { getCampusMap, getDashboard, getTripRoute } from "../api/reporting";
+import {
+  getSimulationMovements,
+  pauseSimulation,
+  startSimulation,
+  updateSimulationConfig,
+} from "../api/simulation";
 import type {
   CampusMap,
   DashboardSnapshot,
   EntityId,
+  SimulationMovementItem,
   StationInventoryItem,
   TaskItem,
   TripRoute,
   TruckItem,
 } from "../api/types";
+import type {
+  InventoryDeltaItem,
+  StudentFlowItem,
+} from "../utils/mapFlowLayers";
 import BottomSimTimelineBar from "../components/BottomSimTimelineBar.vue";
 import CampusMapSvg from "../components/CampusMapSvg.vue";
+import ComparisonExperimentPanel from "../components/ComparisonExperimentPanel.vue";
+import MovementLedgerPanel from "../components/MovementLedgerPanel.vue";
 import StationDrawer from "../components/StationDrawer.vue";
 import TaskPoolPanel from "../components/TaskPoolPanel.vue";
 import TruckDrawer from "../components/TruckDrawer.vue";
 import { Alert } from "../components/ui/alert";
-import { dashboardHudState } from "../stores/dashboardHudState";
+import {
+  dashboardHudState,
+  resolveCampusMinutes,
+} from "../stores/dashboardHudState";
 
 interface UiError {
   message: string;
   requestId: string;
 }
 
-const POLL_INTERVAL_MS = 5_000;
+const POLL_INTERVAL_MS = 1_000;
 const TRUCK_DOT_COLORS = ["#10B981", "#F59E0B", "#0EA5E9"] as const;
 
 const dashboard = ref<DashboardSnapshot | null>(null);
@@ -67,6 +83,13 @@ const routeLoading = ref(false);
 const routeError = ref<string | null>(null);
 
 const reducedMotion = ref(false);
+const autoPauseEnabled = ref(false);
+const compareModalOpen = ref(false);
+const peakBusy = ref(false);
+const movements = ref<SimulationMovementItem[]>([]);
+const lastMovementCursor = ref<string | null>(null);
+const lastShortageCount = ref<number | null>(null);
+const autoPauseNotice = ref("");
 
 const dataGuard = createLatestGuard();
 const routeGuard = createLatestGuard();
@@ -79,6 +102,144 @@ const stations = computed<StationInventoryItem[]>(
 );
 const trucks = computed<TruckItem[]>(() => dashboard.value?.trucks ?? []);
 const tasks = computed<TaskItem[]>(() => dashboard.value?.activeTasks ?? []);
+
+const simTimeLabel = computed(() => {
+  const simAt = dashboard.value?.simAt;
+  if (!simAt) {
+    return "";
+  }
+  const d = new Date(simAt);
+  if (Number.isNaN(d.getTime())) {
+    return "";
+  }
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(d);
+});
+
+const scenarioName = computed(() => {
+  const min = resolveCampusMinutes(dashboard.value?.simAt);
+  if (min === null) {
+    return "早八上课前";
+  }
+  if (min < 460) {
+    return "早八上课前";
+  }
+  if (min < 510) {
+    return "早高峰潮汐";
+  }
+  if (min < 600) {
+    return "上午课程与下课潮汐";
+  }
+  if (min < 780) {
+    return "午饭高峰";
+  }
+  if (min < 1050) {
+    return "下午教学时段";
+  }
+  if (min < 1140) {
+    return "晚饭高峰";
+  }
+  return "夜间闭馆回流";
+});
+
+const isPausedOrStopped = computed(() => {
+  const clock = dashboard.value?.clock;
+  return clock === "PAUSED" || clock === "STOPPED";
+});
+
+const highlightedStationIds = computed<number[]>(() => {
+  const ids = new Set<number>();
+  for (const st of stations.value) {
+    const numericId = Number(st.stationId);
+    if (!Number.isFinite(numericId)) {
+      continue;
+    }
+    const isShortage = st.gap > 0;
+    const isSupply = (st.availableSurplus ?? 0) > 0;
+    const isTeaching = /教学|明德|尚贤|逸夫|图书馆/.test(st.name);
+    if (isShortage || isSupply || isTeaching) {
+      ids.add(numericId);
+    }
+  }
+  return Array.from(ids);
+});
+
+const studentFlows = computed<StudentFlowItem[]>(() => {
+  const out: StudentFlowItem[] = [];
+  for (const item of movements.value) {
+    if (
+      item.kind !== "STUDENT_BORROW" &&
+      item.kind !== "STUDENT_RETURN" &&
+      item.kind !== "RIDE"
+    ) {
+      continue;
+    }
+    const fromId = Number(item.stationId);
+    const toId = Number(item.toStationId ?? item.stationId);
+    if (!Number.isFinite(fromId) || !Number.isFinite(toId)) {
+      continue;
+    }
+    out.push({
+      id: item.id,
+      fromStationId: fromId,
+      toStationId: toId,
+      mode: item.mode ?? "RIDE",
+      count: Math.max(1, Math.abs(item.delta || 1)),
+    });
+  }
+  return out.length > 0 ? out : [];
+});
+
+const inventoryDeltas = computed<InventoryDeltaItem[]>(() => {
+  const out: InventoryDeltaItem[] = [];
+  for (const item of movements.value.slice(0, 12)) {
+    const stId = Number(item.stationId);
+    if (!Number.isFinite(stId)) {
+      continue;
+    }
+    const isDispatch =
+      item.kind === "DISPATCH_LOAD" ||
+      item.kind === "DISPATCH_UNLOAD" ||
+      item.kind === "LOAD" ||
+      item.kind === "UNLOAD";
+    out.push({
+      id: item.id,
+      stationId: stId,
+      label: item.label ?? `${item.delta >= 0 ? "+" : ""}${item.delta}`,
+      kind: isDispatch ? "dispatch" : "student",
+      delta: item.delta,
+    });
+  }
+  return out;
+});
+
+const conservation = computed(() => {
+  const data = dashboard.value;
+  if (data?.conservation) {
+    return {
+      ...data.conservation,
+      fallback: false,
+    };
+  }
+  const stationSum = stations.value.reduce((acc, s) => acc + s.onHand, 0);
+  const truckCargo = trucks.value.reduce((acc, t) => acc + t.cargo, 0);
+  const atStation = data ? data.atStation : stationSum;
+  const inTransit = data ? data.inTransit : truckCargo;
+  const riding = Math.max(0, inTransit - truckCargo);
+  const total = data ? data.total : atStation + riding + truckCargo;
+  return {
+    atStation,
+    riding,
+    inTransit: truckCargo,
+    total,
+    conserved: atStation + riding + truckCargo === total,
+    fallback: true,
+  };
+});
 
 const countItems = computed(() => {
   const data = dashboard.value;
@@ -233,6 +394,7 @@ async function loadDashboardData(silent = false) {
     lastSuccessAt.value = new Date();
     loadError.value = null;
     void loadActiveTruckRoutes(nextDashboard);
+    void loadMovementsAndCheckAutoPause(nextDashboard);
   } catch (cause) {
     if (dataGuard.isCurrent(token)) {
       loadError.value = describeError(cause);
@@ -243,6 +405,118 @@ async function loadDashboardData(silent = false) {
       loading.value = false;
     }
   }
+}
+
+function nextKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `dash-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function loadMovementsAndCheckAutoPause(snapshot: DashboardSnapshot) {
+  let newItems: SimulationMovementItem[] = [];
+  try {
+    const res = await getSimulationMovements({
+      since: lastMovementCursor.value ?? undefined,
+      limit: 60,
+    });
+    if (res && Array.isArray(res.items) && res.items.length > 0) {
+      newItems = res.items;
+      const existingIds = new Set(movements.value.map((m) => m.id));
+      const merged = [
+        ...res.items.filter((m) => !existingIds.has(m.id)),
+        ...movements.value,
+      ].slice(0, 80);
+      movements.value = merged;
+      lastMovementCursor.value = res.toSimAt ?? snapshot.simAt;
+    }
+  } catch {
+    // 新流水接口暂不可用时平滑降级，不报错。
+  }
+
+  const prevShortages = lastShortageCount.value;
+  lastShortageCount.value = snapshot.shortageStations;
+  if (!autoPauseEnabled.value || snapshot.clock !== "RUNNING") {
+    return;
+  }
+  const hasKeyMovement = newItems.some(
+    (m) =>
+      m.kind === "STUDENT_RETURN" ||
+      m.kind === "DISPATCH_UNLOAD" ||
+      m.kind === "UNLOAD",
+  );
+  const hasNewShortage =
+    prevShortages !== null && snapshot.shortageStations > prevShortages;
+  if (hasKeyMovement || hasNewShortage) {
+    try {
+      const paused = await pauseSimulation({
+        ifMatch: snapshot.configVersion,
+        idempotencyKey: nextKey(),
+      });
+      autoPauseNotice.value = hasKeyMovement
+        ? "检测到学生还车/调度卸车关键事件，已自动暂停便于核对。"
+        : "检测到新缺口站点，已自动暂停便于核对。";
+      window.dispatchEvent(
+        new CustomEvent("campus-bike:simulation-updated", { detail: paused }),
+      );
+      dashboard.value = {
+        ...snapshot,
+        clock: paused.clock,
+        configVersion: paused.configVersion,
+      };
+    } catch {
+      // 自动暂停失败时不打断主视图。
+    }
+  }
+}
+
+async function playMorningPeakFromBanner() {
+  const data = dashboard.value;
+  if (!data || peakBusy.value || data.clock === "RUNNING") {
+    return;
+  }
+  peakBusy.value = true;
+  autoPauseNotice.value = "";
+  try {
+    let version = data.configVersion;
+    if (data.speed !== 60) {
+      const cfg = await updateSimulationConfig(
+        { speed: 60 },
+        { ifMatch: version },
+      );
+      version = cfg.configVersion;
+    }
+    const started = await startSimulation({
+      ifMatch: version,
+      idempotencyKey: nextKey(),
+    });
+    dashboardHudState.clock = started.clock;
+    dashboardHudState.speed = started.speed;
+    dashboardHudState.configVersion = started.configVersion;
+    window.dispatchEvent(
+      new CustomEvent("campus-bike:simulation-updated", { detail: started }),
+    );
+    void loadDashboardData(true);
+  } catch {
+    // 保留现有状态，由底层错误条或用户重试。
+  } finally {
+    peakBusy.value = false;
+  }
+}
+
+function focusStationFromLedger(stationId: EntityId) {
+  selectedStationId.value = stationId;
+  focusStationId.value = stationId;
+  focusNonce.value += 1;
+}
+
+function focusTaskFromLedger(taskId: EntityId) {
+  leftCollapsed.value = false;
+  selectTask(taskId);
 }
 
 async function loadActiveTruckRoutes(snapshot: DashboardSnapshot) {
@@ -522,12 +796,56 @@ onBeforeUnmount(() => {
         :reduced-motion="reducedMotion"
         :route-captured-at="routeCapturedAt"
         :left-panel-collapsed="leftCollapsed"
+        :student-flows="studentFlows.length > 0 ? studentFlows : undefined"
+        :inventory-deltas="inventoryDeltas"
+        :highlighted-station-ids="highlightedStationIds"
+        :sim-time-label="simTimeLabel"
         layout-mode="real-campus"
         :immersive="true"
         @select-station="openStationDrawer"
         @select-truck="openTruckDrawer"
       />
     </section>
+
+    <!-- 顶部居中场景引导 + 守恒核验条 -->
+    <div class="hud-top-center">
+      <div class="scenario-banner" data-testid="scenario-banner">
+        <span class="scenario-pill">{{ scenarioName }}</span>
+        <span
+          class="conservation-bar numeric"
+          :class="{ 'is-unbalanced': !conservation.conserved }"
+          data-testid="conservation-bar"
+        >
+          全校总量 {{ conservation.total }} = 站点实际库存
+          {{ conservation.atStation }} + 骑行中 {{ conservation.riding }} +
+          调度车装载 {{ conservation.inTransit }}
+          <strong class="conservation-tag">
+            {{ conservation.conserved ? "✓ 守恒" : "⚠ 待核" }}
+          </strong>
+        </span>
+        <button
+          v-if="isPausedOrStopped"
+          type="button"
+          class="banner-peak-btn"
+          :disabled="peakBusy"
+          data-testid="banner-play-morning-peak"
+          @click="playMorningPeakFromBanner"
+        >
+          ▶ 播放早高峰
+        </button>
+        <button
+          type="button"
+          class="banner-compare-btn"
+          data-testid="open-comparison-btn"
+          @click="compareModalOpen = !compareModalOpen"
+        >
+          对照实验
+        </button>
+      </div>
+      <p v-if="autoPauseNotice" class="autopause-toast" role="status">
+        {{ autoPauseNotice }}
+      </p>
+    </div>
 
     <!-- 左侧可折叠悬浮面板（300px） -->
     <div v-if="!leftCollapsed" class="hud-left">
@@ -543,6 +861,12 @@ onBeforeUnmount(() => {
         @select-task="selectTask"
         @refresh="refreshAfterAction"
         @collapse="leftCollapsed = true"
+      />
+      <MovementLedgerPanel
+        :movements="movements"
+        :highlighted-station-id="selectedStationId"
+        @select-station="focusStationFromLedger"
+        @select-task="focusTaskFromLedger"
       />
     </div>
     <button
@@ -590,11 +914,32 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <!-- 底部居中悬浮条：仿真控制 + 6 大潮汐时间轴 -->
+    <!-- 底部居中悬浮条：仿真控制 + 关键潮汐时刻跳转轴 -->
     <BottomSimTimelineBar
+      v-model:auto-pause="autoPauseEnabled"
       :sim-at="dashboard?.simAt ?? null"
       @updated="refreshAfterAction"
     />
+
+    <!-- 同条件对照实验浮层 -->
+    <div
+      v-if="compareModalOpen"
+      class="compare-overlay"
+      role="dialog"
+      aria-label="同条件对照实验"
+    >
+      <div class="compare-modal">
+        <button
+          type="button"
+          class="compare-close-btn"
+          aria-label="关闭对照实验"
+          @click="compareModalOpen = false"
+        >
+          关闭
+        </button>
+        <ComparisonExperimentPanel />
+      </div>
+    </div>
 
     <!-- 右侧滑出抽屉（默认完全隐藏，点站点或车辆后呼出） -->
     <StationDrawer
@@ -646,6 +991,133 @@ onBeforeUnmount(() => {
   margin-left: 4px;
 }
 
+/* 顶部居中场景引导与全校总量守恒条 */
+.hud-top-center {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 23;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: calc(100% - 660px);
+}
+
+.scenario-banner {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid rgb(226 232 240 / 90%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 93%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 3px 14px rgb(15 23 42 / 7%);
+  font-size: 11.5px;
+}
+
+.scenario-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #0f172a;
+  color: #ffffff;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.conservation-bar {
+  color: #1e293b;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.conservation-bar.is-unbalanced {
+  color: #b91c1c;
+}
+
+.conservation-tag {
+  margin-left: 4px;
+  color: #15803d;
+}
+
+.conservation-bar.is-unbalanced .conservation-tag {
+  color: #b91c1c;
+}
+
+.banner-peak-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #d97706;
+  border-radius: 8px;
+  background: #f59e0b;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.banner-compare-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.autopause-toast {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.compare-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(15 23 42 / 35%);
+  backdrop-filter: blur(4px);
+}
+
+.compare-modal {
+  position: relative;
+  width: min(980px, 100%);
+  max-height: 88dvh;
+  overflow-y: auto;
+  border-radius: 14px;
+  background: #ffffff;
+  padding: 12px;
+  box-shadow: 0 20px 50px rgb(15 23 42 / 24%);
+}
+
+.compare-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* 左侧悬浮任务池（300px） */
 .hud-left {
   position: absolute;
@@ -656,13 +1128,13 @@ onBeforeUnmount(() => {
   width: 300px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
   pointer-events: none;
 }
 
 .hud-left > * {
   pointer-events: auto;
-  height: 100%;
-  max-height: 100% !important;
+  min-height: 0;
 }
 
 /* 折叠后的悬浮展开小按钮 */

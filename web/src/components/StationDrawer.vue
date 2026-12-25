@@ -64,9 +64,71 @@ const closeButton = ref<HTMLButtonElement | null>(null);
 const executing = ref(false);
 const notice = ref<Notice | null>(null);
 const pendingManualKey = ref<{ stationId: string; key: string } | null>(null);
+const burstExtraDemand = ref(8);
+const burstEventKey = ref("");
+const lastBurstSubmission = ref<{
+  stationId: string;
+  extraDemand: number;
+  eventKey: string;
+  idempotencyKey: string;
+} | null>(null);
 let focusTarget: HTMLElement | null = null;
 
 const isBusy = computed(() => executing.value || props.busy);
+
+const emptySlots = computed(() => {
+  const station = props.station;
+  if (!station) {
+    return 0;
+  }
+  if (typeof station.emptySlots === "number") {
+    return station.emptySlots;
+  }
+  return Math.max(0, station.capacity - station.onHand);
+});
+
+const onTimeReservedIn = computed(() => {
+  const station = props.station;
+  if (!station) {
+    return 0;
+  }
+  return typeof station.onTimeReservedIn === "number"
+    ? station.onTimeReservedIn
+    : station.reservedIn;
+});
+
+const lateReservedIn = computed(() => {
+  const station = props.station;
+  if (!station) {
+    return 0;
+  }
+  return typeof station.lateReservedIn === "number"
+    ? station.lateReservedIn
+    : 0;
+});
+
+const remainingGap = computed(() => {
+  const station = props.station;
+  if (!station) {
+    return 0;
+  }
+  if (typeof station.remainingGap === "number") {
+    return station.remainingGap;
+  }
+  return Math.max(0, station.gap - onTimeReservedIn.value);
+});
+
+const hasOverflowRisk = computed(
+  () =>
+    Boolean(props.station?.postDeadlineOverflowRisk) ||
+    lateReservedIn.value > 0,
+);
+
+const canReplayBurst = computed(
+  () =>
+    lastBurstSubmission.value !== null &&
+    lastBurstSubmission.value.stationId === props.station?.stationId,
+);
 
 const areaLabel = computed(() => {
   const area = props.station?.area ?? "";
@@ -214,6 +276,60 @@ async function report(reason: ReportReason) {
   }
 }
 
+async function submitBurstReport(replaySameEvent = false) {
+  const station = props.station;
+  if (!station || isBusy.value) {
+    return;
+  }
+  const extraDemand = replaySameEvent
+    ? (lastBurstSubmission.value?.extraDemand ?? burstExtraDemand.value)
+    : Math.max(1, Math.round(Number(burstExtraDemand.value) || 1));
+  const eventKey = replaySameEvent
+    ? (lastBurstSubmission.value?.eventKey ?? "")
+    : burstEventKey.value.trim() || `burst-${station.code}-${Date.now()}`;
+  const idempotencyKey = replaySameEvent
+    ? (lastBurstSubmission.value?.idempotencyKey ?? nextIdempotencyKey())
+    : nextIdempotencyKey();
+
+  if (!eventKey) {
+    return;
+  }
+  burstEventKey.value = eventKey;
+  executing.value = true;
+  notice.value = null;
+  try {
+    const result = await submitReport(
+      {
+        stationId: station.stationId,
+        reason: "SHORTAGE_REPORT",
+        note: `模拟突发缺车 +${extraDemand} 辆（事件 ${eventKey}）`,
+        extraDemand,
+        eventKey,
+      },
+      { idempotencyKey },
+    );
+    lastBurstSubmission.value = {
+      stationId: station.stationId,
+      extraDemand,
+      eventKey,
+      idempotencyKey,
+    };
+    const dedupHint = result.deduplicated
+      ? "（已去重 deduplicated，需求与派车未重复增加）"
+      : "";
+    notice.value = {
+      kind: "success",
+      message: `${replaySameEvent ? "重复提交结果" : "突发缺车上报"}：${DISPOSITION_LABELS[result.disposition]}，结果码 ${result.resultCode}${dedupHint}${result.detail ? `，${result.detail}` : ""}。`,
+      requestId: "",
+    };
+    emit("changed");
+  } catch (cause) {
+    notice.value = describeError(cause);
+  } finally {
+    executing.value = false;
+  }
+}
+
 async function startManualTask() {
   const station = props.station;
   if (!station || isBusy.value) {
@@ -326,6 +442,103 @@ async function startManualTask() {
         <dd>{{ cooldownLabel }}</dd>
       </div>
     </dl>
+
+    <section
+      class="eta-split-card"
+      aria-label="ETA 缺口拆分"
+      data-testid="station-eta-split"
+    >
+      <h3>ETA 缺口拆分</h3>
+      <dl class="eta-split-grid numeric">
+        <div>
+          <dt>当前可借</dt>
+          <dd>{{ station.onHand }} 辆</dd>
+        </div>
+        <div>
+          <dt>剩余空位</dt>
+          <dd>{{ emptySlots }} 位</dd>
+        </div>
+        <div>
+          <dt>预计缺口</dt>
+          <dd>{{ station.gap }} 辆</dd>
+        </div>
+        <div>
+          <dt>预约调入量</dt>
+          <dd>{{ station.reservedIn }} 辆</dd>
+        </div>
+        <div>
+          <dt>预计按时送达</dt>
+          <dd class="eta-ontime">{{ onTimeReservedIn }} 辆</dd>
+        </div>
+        <div>
+          <dt>预计迟到</dt>
+          <dd :class="{ 'eta-late': lateReservedIn > 0 }">
+            {{ lateReservedIn }} 辆
+          </dd>
+        </div>
+        <div class="eta-remaining-row">
+          <dt>截止前剩余缺口</dt>
+          <dd class="gap-value">{{ remainingGap }} 辆</dd>
+        </div>
+      </dl>
+      <p
+        v-if="hasOverflowRisk"
+        class="overflow-risk-alert"
+        role="alert"
+        data-testid="overflow-risk-alert"
+      >
+        存在迟到溢出风险：部分预约调入车辆预计在截止后才送达，请注意截止前剩余缺口。
+      </p>
+    </section>
+
+    <section
+      class="burst-report-card"
+      aria-label="模拟突发缺车"
+      data-testid="burst-report-card"
+    >
+      <h3>模拟突发缺车</h3>
+      <form class="burst-form" @submit.prevent="submitBurstReport(false)">
+        <label>
+          额外缺口辆数
+          <input
+            v-model.number="burstExtraDemand"
+            type="number"
+            min="1"
+            max="120"
+            class="numeric"
+            aria-label="额外缺口辆数"
+            data-testid="burst-extra-demand-input"
+          />
+        </label>
+        <label>
+          事件编号
+          <input
+            v-model="burstEventKey"
+            type="text"
+            placeholder="留空自动生成"
+            aria-label="事件编号"
+            data-testid="burst-event-key-input"
+          />
+        </label>
+        <div class="burst-actions">
+          <button
+            type="submit"
+            :disabled="isBusy"
+            data-testid="burst-submit-btn"
+          >
+            提交突发缺车
+          </button>
+          <button
+            type="button"
+            :disabled="isBusy || !canReplayBurst"
+            data-testid="burst-replay-btn"
+            @click="submitBurstReport(true)"
+          >
+            重复提交同一事件
+          </button>
+        </div>
+      </form>
+    </section>
 
     <div class="drawer-actions" role="group" aria-label="站点快捷操作">
       <button
@@ -563,6 +776,121 @@ async function startManualTask() {
   color: var(--color-text-muted);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
+}
+
+.eta-split-card,
+.burst-report-card {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.eta-split-card h3,
+.burst-report-card h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.eta-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.eta-split-grid div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #eef2f6;
+}
+
+.eta-split-grid dt {
+  color: #64748b;
+}
+
+.eta-split-grid dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.eta-remaining-row {
+  grid-column: span 2;
+  background: #fef2f2 !important;
+  border-color: #fecaca !important;
+}
+
+.eta-ontime {
+  color: #15803d;
+}
+
+.eta-late {
+  color: #b45309;
+}
+
+.overflow-risk-alert {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #fbbf24;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.burst-form {
+  display: grid;
+  gap: 8px;
+}
+
+.burst-form label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  color: #475569;
+}
+
+.burst-form input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.burst-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.burst-actions button {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.burst-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 @media (max-width: 640px) {

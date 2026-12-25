@@ -296,4 +296,103 @@ describe("站点详情侧栏", () => {
     );
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
+
+  it("展示 ETA 缺口拆分并在存在迟到溢出风险时醒目提示", () => {
+    const { container } = mountDrawer({
+      station: {
+        ...station,
+        emptySlots: 30,
+        reservedIn: 6,
+        onTimeReservedIn: 4,
+        lateReservedIn: 2,
+        remainingGap: 8,
+        postDeadlineOverflowRisk: true,
+      },
+    });
+    const text = normalizedText(container);
+    expect(text).toContain("当前可借10 辆");
+    expect(text).toContain("剩余空位30 位");
+    expect(text).toContain("预计按时送达4 辆");
+    expect(text).toContain("预计迟到2 辆");
+    expect(text).toContain("截止前剩余缺口8 辆");
+    expect(
+      container.querySelector('[data-testid="overflow-risk-alert"]')
+        ?.textContent,
+    ).toContain("存在迟到溢出风险");
+  });
+
+  it("突发缺车上报与重复提交同一事件复用相同 Idempotency-Key 与 eventKey", async () => {
+    let count = 0;
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const parsed = new URL(String(input), "http://127.0.0.1");
+        const method = init?.method ?? "GET";
+        const headers = new Headers(init?.headers);
+        const body =
+          typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ path: parsed.pathname, method, headers, body });
+
+        if (method === "GET" && parsed.pathname === "/api/v1/auth/csrf") {
+          return jsonResponse(
+            envelope({ header: "X-CSRF-TOKEN", token: "csrf-token" }),
+          );
+        }
+        if (method === "POST" && parsed.pathname === "/api/v1/reports") {
+          count += 1;
+          return jsonResponse(
+            envelope({
+              taskId: "105",
+              disposition: count === 1 ? "CREATED_TASK" : "MERGED_TASK",
+              resultCode: 0,
+              deduplicated: count > 1,
+              detail: count === 1 ? "已生成缺口需求" : "重复事件已忽略",
+            }),
+          );
+        }
+        return jsonResponse(envelope({}));
+      }),
+    );
+
+    const { container } = mountDrawer();
+    const extraInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="burst-extra-demand-input"]',
+    )!;
+    const keyInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="burst-event-key-input"]',
+    )!;
+    extraInput.value = "10";
+    extraInput.dispatchEvent(new Event("input"));
+    keyInput.value = "ev-burst-001";
+    keyInput.dispatchEvent(new Event("input"));
+    await flush();
+
+    container
+      .querySelector<HTMLButtonElement>('[data-testid="burst-submit-btn"]')
+      ?.click();
+    await flush();
+
+    const replayBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="burst-replay-btn"]',
+    )!;
+    expect(replayBtn.disabled).toBe(false);
+    replayBtn.click();
+    await flush();
+
+    const reportCalls = calls.filter(
+      (c) => c.method === "POST" && c.path === "/api/v1/reports",
+    );
+    expect(reportCalls).toHaveLength(2);
+    const firstKey = reportCalls[0].headers.get("Idempotency-Key");
+    expect(firstKey).toBeTruthy();
+    expect(reportCalls[1].headers.get("Idempotency-Key")).toBe(firstKey);
+    expect((reportCalls[0].body as { eventKey: string }).eventKey).toBe(
+      "ev-burst-001",
+    );
+    expect((reportCalls[1].body as { eventKey: string }).eventKey).toBe(
+      "ev-burst-001",
+    );
+    expect(normalizedText(container)).toContain("deduplicated");
+  });
 });

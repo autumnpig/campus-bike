@@ -522,4 +522,62 @@ describe("统一任务池面板", () => {
     expect(normalizedText(container)).toContain("撤销已受理");
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it("3003 结果码显示可读原因、超时明细并将原始码收纳在折叠技术详情", () => {
+    const { container } = mountPanel({
+      tasks: [
+        {
+          id: "901",
+          roundId: "9",
+          source: "EVENT",
+          taskType: "PRE_DISPATCH",
+          eventId: "ev-1",
+          eventInstanceId: "ev-inst-1",
+          demandRound: 1,
+          reason: "EVENT_WINDOW",
+          stationId: "1",
+          pickupId: null,
+          priority: 1,
+          urgency: "HIGH",
+          deadline: "2026-12-21T08:00:00+08:00",
+          deadlineAt: "2026-12-21T08:00:00+08:00",
+          estimatedCompletionAt: "2026-12-21T08:06:00+08:00",
+          overtimeMinutes: 6,
+          simAt: "2026-12-21T07:50:00+08:00",
+          createdAt: "2026-12-21T07:50:00+08:00",
+          state: "FAILED",
+          quantity: 10,
+          claimedPending: 0,
+          delivered: 0,
+          claimable: 10,
+          truckId: null,
+          cancelRequested: false,
+          resultCode: 3003,
+          decisionSummary: {
+            supplyStationName: "东苑站",
+            supplySelectionReason: "本区余量充足",
+            reservedFutureDemand: 4,
+            shortestPathDistanceM: 1200,
+            truckCapacity: 20,
+          },
+        },
+      ],
+    });
+    const reasonBox = container.querySelector(
+      '[data-testid="task-3003-reason"]',
+    );
+    expect(reasonBox).not.toBeNull();
+    expect(reasonBox?.textContent).toContain("剩余时间不足，无法按期完成运输");
+    expect(reasonBox?.textContent).toContain("预计超时 6 分钟");
+    const details = reasonBox?.querySelector("details");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("技术详情");
+    expect(details?.textContent).toContain("3003");
+    const basis = container.querySelector(
+      '[data-testid="task-decision-basis"]',
+    );
+    expect(basis?.textContent).toContain("供车站 东苑站");
+    expect(basis?.textContent).toContain("最短路 1200 m");
+  });
 });

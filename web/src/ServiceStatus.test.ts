@@ -16,4 +16,20 @@ describe("服务状态", () => {
     );
     app.unmount();
   });
+
+  it("展示构建版本号、构建时间与场景版本", () => {
+    const container = document.createElement("div");
+    const app = createApp(ServiceStatus, {
+      state: "ready",
+      buildVersion: "1.2.3",
+      buildTime: "2026-12-26 00:05",
+      scenarioVersion: "nuist-pukou-v1",
+    });
+    app.mount(container);
+    const meta = container.querySelector('[data-testid="build-version-meta"]');
+    expect(meta?.textContent).toContain("v1.2.3");
+    expect(meta?.textContent).toContain("2026-12-26 00:05");
+    expect(meta?.textContent).toContain("nuist-pukou-v1");
+    app.unmount();
+  });
 });

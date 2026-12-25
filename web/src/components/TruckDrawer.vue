@@ -73,6 +73,65 @@ const remainingDistanceM = computed(() => {
   return Math.max(0, Math.round(props.route.distanceM - props.route.traveledM));
 });
 
+const linkedTaskDeadline = computed(
+  () => props.linkedTask?.deadlineAt ?? props.linkedTask?.deadline ?? null,
+);
+
+const linkedTaskOvertimeMinutes = computed(() => {
+  const task = props.linkedTask;
+  if (!task) {
+    return null;
+  }
+  if (
+    typeof task.overtimeMinutes === "number" &&
+    Number.isFinite(task.overtimeMinutes)
+  ) {
+    return task.overtimeMinutes;
+  }
+  const dl = task.deadlineAt ?? task.deadline;
+  if (!dl || !task.estimatedCompletionAt) {
+    return null;
+  }
+  const diff =
+    new Date(task.estimatedCompletionAt).getTime() - new Date(dl).getTime();
+  return Number.isFinite(diff) && diff > 0 ? Math.ceil(diff / 60_000) : null;
+});
+
+function formatShortTime(value: string | null | undefined): string {
+  if (!value) {
+    return "—";
+  }
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(d);
+}
+
+const decisionBasisSummary = computed(() => {
+  const ds = props.linkedTask?.decisionSummary;
+  const distText = props.route ? `${props.route.distanceM} m` : "—";
+  const capText = props.truck ? `${props.truck.capacity} 辆` : "—";
+  if (ds) {
+    return [
+      ds.supplyStationName ? `供车站 ${ds.supplyStationName}` : "",
+      ds.supplySelectionReason ?? "优先本区且预留后续需求",
+      `最短路 ${ds.shortestPathDistanceM ?? props.route?.distanceM ?? "—"} m`,
+      `车容量 ${ds.truckCapacity ?? props.truck?.capacity ?? "—"} 辆`,
+      ds.strategyNote ?? "多趟贪心分配",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  return `供车依据：优先本区且预留后续需求 · 最短路 ${distText} · 车容量 ${capText} · 多趟贪心分配`;
+});
+
 /** 标准校内调度车速约 15 km/h（4.17 m/s），仅作可读估算提示。 */
 const estimatedEtaText = computed(() => {
   const remain = remainingDistanceM.value;
@@ -196,6 +255,33 @@ watch(
         <p v-else class="muted-note">
           当前车辆无激活在途趟次，处于待命或已完成状态。
         </p>
+      </section>
+
+      <section
+        class="decision-section"
+        aria-label="调度决策依据"
+        data-testid="truck-decision-basis"
+      >
+        <h3>调度决策依据</h3>
+        <p class="muted-note">{{ decisionBasisSummary }}</p>
+        <div
+          v-if="linkedTask && linkedTask.resultCode === 3003"
+          class="timeout-3003-box"
+          data-testid="truck-3003-reason"
+        >
+          <strong>剩余时间不足，无法按期完成运输</strong>
+          <p class="numeric">
+            截止 {{ formatShortTime(linkedTaskDeadline) }} · 预计卸车完成
+            {{ formatShortTime(linkedTask.estimatedCompletionAt) }}
+            <template v-if="linkedTaskOvertimeMinutes !== null">
+              · 预计超时 {{ linkedTaskOvertimeMinutes }} 分钟
+            </template>
+          </p>
+          <details class="tech-details">
+            <summary>技术详情</summary>
+            <span class="numeric">结果码 {{ linkedTask.resultCode }}</span>
+          </details>
+        </div>
       </section>
 
       <div class="drawer-actions">
@@ -427,6 +513,42 @@ watch(
   background: #f8fafc;
   font-size: 12px;
   color: #64748b;
+}
+
+.decision-section {
+  display: grid;
+  gap: 6px;
+}
+
+.decision-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.timeout-3003-box {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 11.5px;
+}
+
+.timeout-3003-box p {
+  margin: 0;
+}
+
+.tech-details {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.tech-details summary {
+  cursor: pointer;
 }
 
 .drawer-actions {

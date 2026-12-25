@@ -1,10 +1,12 @@
-import { get, type ReadOptions } from "./client";
+import { get, post, type ReadOptions } from "./client";
 import type {
   AuditLogPage,
   AuditLogQuery,
   CampusMap,
   DashboardSnapshot,
   EntityId,
+  ExperimentCompareRequest,
+  ExperimentCompareResult,
   OperationResult,
   PlanEffects,
   RoundQuery,
@@ -60,4 +62,15 @@ export function getTripRoute(id: EntityId, options: ReadOptions = {}) {
 /** GET /api/v1/plans/{id}/effects */
 export function getPlanEffects(id: EntityId, options: ReadOptions = {}) {
   return get<PlanEffects>(`/plans/${id}/effects`, options);
+}
+
+/** POST /api/v1/experiments/compare：同条件三组对照实验（无调度 / 固定搬运 / 自动调度）。 */
+export function runComparisonExperiment(
+  body: ExperimentCompareRequest,
+  options: ReadOptions = {},
+) {
+  return post<ExperimentCompareResult>("/experiments/compare", {
+    body,
+    signal: options.signal,
+  });
 }

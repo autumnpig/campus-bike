@@ -274,6 +274,16 @@ export interface StationInventoryItem {
   activeEventId?: EntityId | null;
   gap: number;
   availableSurplus?: number;
+  /** 预约调入中预计可在截止前按时送达的数量（可选新字段）。 */
+  onTimeReservedIn?: number;
+  /** 预约调入中预计截止后才送达的迟到数量（可选新字段）。 */
+  lateReservedIn?: number;
+  /** 扣除按时送达后的截止前剩余缺口（可选新字段）。 */
+  remainingGap?: number;
+  /** 截止后是否存在迟到调入导致的溢出风险（可选新字段）。 */
+  postDeadlineOverflowRisk?: boolean;
+  /** 站点当前预计空位（可选新字段，缺省按 capacity - onHand 计算）。 */
+  emptySlots?: number;
   alertOpen: boolean;
   alertCycle: number;
   cooldownUntil?: DateTime | null;
@@ -393,6 +403,10 @@ export interface ReportRequest {
   stationId: EntityId;
   reason: ReportReason;
   note?: string | null;
+  /** 突发缺车注入额外需求辆数（可选演示字段）。 */
+  extraDemand?: number;
+  /** 事件幂等编号（可选演示字段）。 */
+  eventKey?: string;
 }
 
 export interface ReportResult {
@@ -400,6 +414,10 @@ export interface ReportResult {
   disposition: ReportDisposition;
   resultCode: ResultCode;
   detail: string;
+  /** 重复事件去重标记（可选新字段）。 */
+  deduplicated?: boolean;
+  /** 回传的事件编号（可选新字段）。 */
+  eventKey?: string;
 }
 
 export interface InspectionRequest {
@@ -448,6 +466,26 @@ export interface TaskItem {
   truckId: EntityId | null;
   cancelRequested: boolean;
   resultCode: ResultCode;
+  /** 截止时间（新字段别名，缺省回退 deadline）。 */
+  deadlineAt?: DateTime | null;
+  /** 预计卸车完成时间（3003 超时说明字段）。 */
+  estimatedCompletionAt?: DateTime | null;
+  /** 预计超时分钟数（3003 超时说明字段）。 */
+  overtimeMinutes?: number | null;
+  /** 可读原因描述（可选新字段）。 */
+  reasonText?: string | null;
+  /** 调度决策依据摘要（可选新字段）。 */
+  decisionSummary?: TaskDecisionSummary | null;
+}
+
+export interface TaskDecisionSummary {
+  supplyStationCode?: string;
+  supplyStationName?: string;
+  supplySelectionReason?: string;
+  reservedFutureDemand?: number;
+  shortestPathDistanceM?: number;
+  truckCapacity?: number;
+  strategyNote?: string;
 }
 
 export type TaskPage = Paged<TaskItem>;
@@ -687,6 +725,75 @@ export interface TransportSummary {
   activeReservations: number;
 }
 
+export interface ConservationSummary {
+  atStation: number;
+  riding: number;
+  inTransit: number;
+  total: number;
+  conserved: boolean;
+}
+
+export interface SimulationMovementItem {
+  id: string;
+  kind:
+    | "STUDENT_BORROW"
+    | "STUDENT_RETURN"
+    | "DISPATCH_LOAD"
+    | "DISPATCH_UNLOAD"
+    | MovementKind;
+  stationId: EntityId;
+  stationName?: string;
+  toStationId?: EntityId | null;
+  taskId?: EntityId | null;
+  truckId?: EntityId | null;
+  truckCode?: string | null;
+  mode?: "WALK" | "RIDE";
+  delta: number;
+  label?: string;
+  simAt: DateTime;
+}
+
+export interface SimulationMovementsResponse {
+  roundId?: EntityId;
+  fromSimAt?: DateTime | null;
+  toSimAt?: DateTime | null;
+  items: SimulationMovementItem[];
+}
+
+export interface SimulationJumpRequest {
+  /** 目标仿真时间（ISO 8601 或 HH:mm）。 */
+  targetSimAt: string;
+}
+
+export interface ExperimentCompareRequest {
+  seed: number;
+  startAt?: string;
+  endAt?: string;
+  durationMinutes?: number;
+}
+
+export interface ExperimentGroupResult {
+  key: "NO_DISPATCH" | "FIXED_SCHEDULE" | "AUTO_DISPATCH";
+  label: string;
+  borrowFailures: number;
+  returnFailures: number;
+  shortageMinutes: number;
+  movedBikes: number;
+  travelDistanceM: number;
+  note?: string;
+}
+
+export interface ExperimentCompareResult {
+  seed: number;
+  periodLabel: string;
+  scenarioVersion: string;
+  stationCount?: number;
+  totalBikes?: number;
+  truckCount?: number;
+  algorithmNote?: string;
+  groups: ExperimentGroupResult[];
+}
+
 export interface DashboardSnapshot {
   roundId: EntityId;
   activeRound: boolean;
@@ -703,6 +810,7 @@ export interface DashboardSnapshot {
   total: number;
   totalGap: number;
   shortageStations: number;
+  conservation?: ConservationSummary;
   transportSummary: TransportSummary;
   stations: StationInventoryItem[];
   trucks: TruckItem[];
