@@ -59,13 +59,25 @@ class TestSchemaIsolationGuardTest {
   @Test
   void normalizesTaskIdsToWorktreeSchemaNames() {
     assertThat(TestSchemaIsolation.worktreeSchemaForTaskId("Charlie"))
-        .isEqualTo("campus_bike_wt_charlie");
+        .isEqualTo("campus_bike_wt_charlie_6e81b125");
     assertThat(TestSchemaIsolation.worktreeSchemaForTaskId("T-06"))
-        .isEqualTo("campus_bike_wt_t_06");
+        .isEqualTo("campus_bike_wt_t_06_71d716a0");
     assertThat(TestSchemaIsolation.worktreeSchemaForTaskId("  Backend  Upgrade!! "))
-        .isEqualTo("campus_bike_wt_backend_upgrade");
+        .isEqualTo("campus_bike_wt_backend_upgrade_0a4b5f6c");
     assertThat(TestSchemaIsolation.isWorktreeSchema("campus_bike_wt_t_06")).isTrue();
     assertThat(TestSchemaIsolation.isWorktreeSchema("campus_bike_integration")).isFalse();
+  }
+
+  @Test
+  void distinctRawTaskIdsThatSanitizeIdenticallyGetDistinctSchemas() {
+    String upper = TestSchemaIsolation.worktreeSchemaForTaskId("T-06");
+    String lower = TestSchemaIsolation.worktreeSchemaForTaskId("t_06");
+
+    assertThat(upper).isNotEqualTo(lower);
+    assertThat(upper).isEqualTo("campus_bike_wt_t_06_71d716a0");
+    assertThat(lower).isEqualTo("campus_bike_wt_t_06_62bd1221");
+    assertThat(upper.length()).isLessThanOrEqualTo(64);
+    assertThat(lower.length()).isLessThanOrEqualTo(64);
   }
 
   @ParameterizedTest

@@ -89,8 +89,9 @@ wait_until_ready() {
 }
 
 ensure_app_user() {
+  require_valid_pool_user "$POOL_APP_USER" || die "非法的 POOL_APP_USER，拒绝生成账号 SQL"
   local escaped_password
-  escaped_password="$(sql_escape_single_quotes "$POOL_APP_PASSWORD")"
+  escaped_password="$(sql_escape_string_literal "$POOL_APP_PASSWORD")"
   mysql_root --execute "
 CREATE USER IF NOT EXISTS '${POOL_APP_USER}'@'%' IDENTIFIED BY '${escaped_password}';
 ALTER USER '${POOL_APP_USER}'@'%' IDENTIFIED BY '${escaped_password}';
