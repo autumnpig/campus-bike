@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { exportOpenApiIr, generateAll } from "./gen-api.mjs";
+import { checkIrDependencies, exportOpenApiIr, generateAll } from "./gen-api.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -65,4 +65,54 @@ test("gen-api --check matches live OpenAPI IR and repo generated artifacts byte-
   assert.match(contractJava, new RegExp(`PATH_COUNT = ${expectedPaths.length};`));
   assert.match(contractJava, new RegExp(`OPERATION_COUNT = ${expectedOps.length};`));
   assert.match(contractJava, new RegExp(`SCHEMA_COUNT = ${expectedSchemas.length};`));
+});
+
+test("regression: checkIrDependencies detects missing JARs in empty m2 directory", () => {
+  const emptyM2 = path.join(repoRoot, ".work", "empty-m2-test");
+  fs.rmSync(emptyM2, { recursive: true, force: true });
+  fs.mkdirSync(emptyM2, { recursive: true });
+  try {
+    const res = checkIrDependencies(emptyM2);
+    assert.equal(res.ok, false);
+    assert.equal(res.missing.length, 5);
+  } finally {
+    fs.rmSync(emptyM2, { recursive: true, force: true });
+  }
+  const real = checkIrDependencies();
+  assert.equal(real.ok, true);
+  assert.equal(real.found.length, 5);
+});
+
+test("regression: generated client enforces required body and CSRF token at runtime", async () => {
+  const clientPath = path.join(repoRoot, "web/src/api/generated/client.ts");
+  const mod = await import(`file://${clientPath}`);
+  let called = false;
+  const fetcher = async () => {
+    called = true;
+    return { code: 0 };
+  };
+  const client = mod.createOpenApiClient(fetcher);
+  await assert.rejects(() => client.call("login"), /Missing required request body/);
+  await assert.rejects(
+    () => client.call("login", { body: { username: "admin", password: "x" } }),
+    /Missing X-CSRF-TOKEN/,
+  );
+  assert.equal(called, false);
+
+  const clientWithToken = mod.createOpenApiClient(fetcher, {
+    csrfTokenProvider: () => "tok-123",
+  });
+  await clientWithToken.call("login", { body: { username: "admin", password: "x" } });
+  assert.equal(called, true);
+
+  let fetcherModeCalled = false;
+  const fetcherModeClient = mod.createOpenApiClient(
+    async () => {
+      fetcherModeCalled = true;
+      return { code: 0 };
+    },
+    { csrfHandling: "fetcher" },
+  );
+  await fetcherModeClient.call("login", { body: { username: "admin", password: "x" } });
+  assert.equal(fetcherModeCalled, true);
 });

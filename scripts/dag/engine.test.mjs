@@ -191,6 +191,7 @@ test("regression: globsOverlap catches distinct wildcards matching the same file
   assert.equal(globsOverlap("scripts/*/engine.mjs", "scripts/dag/*.mjs"), true);
   assert.equal(globsOverlap("a/**/c.js", "a/b/c.js"), true);
   assert.equal(globsOverlap("a/**/c.js", "a/c.js"), true);
+  assert.equal(globsOverlap("web/src/a**/*.ts", "web/src/a/b/*.ts"), true);
   assert.equal(globsOverlap("scripts/dag/*.mjs", "scripts/verify/*.mjs"), false);
 });
 

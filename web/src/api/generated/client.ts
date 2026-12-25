@@ -1238,6 +1238,7 @@ export interface OpenApiOperationMeta {
   readonly path: string;
   readonly tag: string;
   readonly requiresCsrf: boolean;
+  readonly bodyRequired: boolean;
 }
 
 export const OPENAPI_OPERATION_META: Readonly<
@@ -1248,312 +1249,368 @@ export const OPENAPI_OPERATION_META: Readonly<
     path: "/api/v1/tasks/{id}/cancel",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   createEvent: {
     method: "POST",
     path: "/api/v1/events",
     tag: "Campus",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   createManualTask: {
     method: "POST",
     path: "/api/v1/tasks",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   createTruck: {
     method: "POST",
     path: "/api/v1/trucks",
     tag: "Campus",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   getBatch: {
     method: "GET",
     path: "/api/v1/batches/{id}",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getCampusMap: {
     method: "GET",
     path: "/api/v1/map",
     tag: "Reporting",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getCsrf: {
     method: "GET",
     path: "/api/v1/auth/csrf",
     tag: "Auth",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getCurrentAdmin: {
     method: "GET",
     path: "/api/v1/auth/me",
     tag: "Auth",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getDashboard: {
     method: "GET",
     path: "/api/v1/dashboard",
     tag: "Reporting",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getDispatchMode: {
     method: "GET",
     path: "/api/v1/dispatch-mode",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getEvent: {
     method: "GET",
     path: "/api/v1/events/{id}",
     tag: "Campus",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getHealth: {
     method: "GET",
     path: "/api/v1/health",
     tag: "Auth",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getInventory: {
     method: "GET",
     path: "/api/v1/inventory",
     tag: "Inventory",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getOperationResult: {
     method: "GET",
     path: "/api/v1/operations/{requestId}",
     tag: "Reporting",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getPlan: {
     method: "GET",
     path: "/api/v1/plans/{id}",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getPlanEffects: {
     method: "GET",
     path: "/api/v1/plans/{id}/effects",
     tag: "Reporting",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getPlanProgress: {
     method: "GET",
     path: "/api/v1/plans/{id}/progress",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getReversal: {
     method: "GET",
     path: "/api/v1/reversals/{requestKey}",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getSimulation: {
     method: "GET",
     path: "/api/v1/simulation",
     tag: "Simulation",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getStation: {
     method: "GET",
     path: "/api/v1/stations/{id}",
     tag: "Campus",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getStationPolicy: {
     method: "GET",
     path: "/api/v1/stations/{id}/policy",
     tag: "Campus",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getStationRides: {
     method: "GET",
     path: "/api/v1/stations/{id}/rides",
     tag: "Inventory",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getTask: {
     method: "GET",
     path: "/api/v1/tasks/{id}",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   getTripRoute: {
     method: "GET",
     path: "/api/v1/trips/{id}/route",
     tag: "Reporting",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listAuditLogs: {
     method: "GET",
     path: "/api/v1/audit-logs",
     tag: "Reporting",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listEvents: {
     method: "GET",
     path: "/api/v1/events",
     tag: "Campus",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listPlans: {
     method: "GET",
     path: "/api/v1/plans",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listSimulationRounds: {
     method: "GET",
     path: "/api/v1/simulation/rounds",
     tag: "Simulation",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listStations: {
     method: "GET",
     path: "/api/v1/stations",
     tag: "Campus",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listTasks: {
     method: "GET",
     path: "/api/v1/tasks",
     tag: "Dispatch",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   listTrucks: {
     method: "GET",
     path: "/api/v1/trucks",
     tag: "Campus",
     requiresCsrf: false,
+    bodyRequired: false,
   },
   login: {
     method: "POST",
     path: "/api/v1/auth/login",
     tag: "Auth",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   logout: {
     method: "POST",
     path: "/api/v1/auth/logout",
     tag: "Auth",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   pauseSimulation: {
     method: "POST",
     path: "/api/v1/simulation/pause",
     tag: "Simulation",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   rebuildSimulationRound: {
     method: "POST",
     path: "/api/v1/simulation/rounds",
     tag: "Simulation",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   retryBatch: {
     method: "POST",
     path: "/api/v1/batches/{id}/retry",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   revokePlan: {
     method: "POST",
     path: "/api/v1/plans/{id}/revoke",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   runInspection: {
     method: "POST",
     path: "/api/v1/inspections",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   startSimulation: {
     method: "POST",
     path: "/api/v1/simulation/start",
     tag: "Simulation",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   stepSimulation: {
     method: "POST",
     path: "/api/v1/simulation/step",
     tag: "Simulation",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   stopSimulation: {
     method: "POST",
     path: "/api/v1/simulation/stop",
     tag: "Simulation",
     requiresCsrf: true,
+    bodyRequired: false,
   },
   submitReport: {
     method: "POST",
     path: "/api/v1/reports",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   triggerPreDispatch: {
     method: "POST",
     path: "/api/v1/plans/pre-dispatch",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   updateDispatchMode: {
     method: "PATCH",
     path: "/api/v1/dispatch-mode",
     tag: "Dispatch",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   updateEvent: {
     method: "PATCH",
     path: "/api/v1/events/{id}",
     tag: "Campus",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   updateSimulationConfig: {
     method: "PATCH",
     path: "/api/v1/simulation/config",
     tag: "Simulation",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   updateStation: {
     method: "PATCH",
     path: "/api/v1/stations/{id}",
     tag: "Campus",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   updateStationPolicy: {
     method: "PATCH",
     path: "/api/v1/stations/{id}/policy",
     tag: "Campus",
     requiresCsrf: true,
+    bodyRequired: true,
   },
   updateTruck: {
     method: "PATCH",
     path: "/api/v1/trucks/{id}",
     tag: "Campus",
     requiresCsrf: true,
+    bodyRequired: true,
   },
 };
 
 export type OpenApiRequestOptions<K extends OpenApiOperationId> =
   OpenApiOperations[K]["request"];
 
-type HasRequiredKeys<T> = {
-  [K in keyof T]-?: Record<string, never> extends Pick<T, K> ? never : K;
-}[keyof T] extends never
+type HasRequiredKeys<T> = [
+  {
+    [K in keyof T]-?: Record<string, never> extends Pick<T, K> ? never : K;
+  }[keyof T],
+] extends [never]
   ? false
   : true;
 
+type OperationNeedsOptions<K extends OpenApiOperationId> = K extends unknown
+  ? HasRequiredKeys<OpenApiOperations[K]["request"]>
+  : never;
+
 type OpenApiCallArgs<K extends OpenApiOperationId> =
-  HasRequiredKeys<OpenApiOperations[K]["request"]> extends true
+  true extends OperationNeedsOptions<K>
     ? [options: OpenApiOperations[K]["request"]]
     : [options?: OpenApiOperations[K]["request"]];
 
 export interface OpenApiClientConfig {
+  csrfHandling?: "client" | "fetcher";
   csrfTokenProvider?: () =>
     string | null | undefined | Promise<string | null | undefined>;
 }
@@ -1614,9 +1671,23 @@ export function createOpenApiClient(
           if (v !== undefined && v !== null) headers[k] = String(v);
         }
       }
-      if (meta.requiresCsrf && !headers["X-CSRF-TOKEN"]) {
-        const token = await config.csrfTokenProvider?.();
-        if (token) headers["X-CSRF-TOKEN"] = token;
+      if (meta.bodyRequired && options.body === undefined) {
+        throw new Error(
+          `Missing required request body for operation: ${String(operationId)}`,
+        );
+      }
+      const csrfHandling = config.csrfHandling ?? "client";
+      if (meta.requiresCsrf && csrfHandling !== "fetcher") {
+        const providedCsrf = headers["X-CSRF-TOKEN"]?.trim();
+        if (!providedCsrf) {
+          const token = (await config.csrfTokenProvider?.())?.trim();
+          if (!token) {
+            throw new Error(
+              `Missing X-CSRF-TOKEN for CSRF-protected operation: ${String(operationId)}`,
+            );
+          }
+          headers["X-CSRF-TOKEN"] = token;
+        }
       }
       return fetcher<OpenApiOperations[K]["response"]>({
         method: meta.method,

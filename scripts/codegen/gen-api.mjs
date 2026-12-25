@@ -57,25 +57,39 @@ function resolveJavaBin() {
   throw new Error("未找到可用的 Java 21 运行时，请设置 JAVA_HOME 或安装 Temurin 21。");
 }
 
+const REQUIRED_IR_JARS = [
+  { groupPath: "com/fasterxml/jackson/dataformat/jackson-dataformat-yaml", artifact: "jackson-dataformat-yaml", prefs: ["2.2", "2.1"] },
+  { groupPath: "com/fasterxml/jackson/core/jackson-databind", artifact: "jackson-databind", prefs: ["2.2", "2.1"] },
+  { groupPath: "com/fasterxml/jackson/core/jackson-core", artifact: "jackson-core", prefs: ["2.2", "2.1"] },
+  { groupPath: "com/fasterxml/jackson/core/jackson-annotations", artifact: "jackson-annotations", prefs: ["2.2", "2.1"] },
+  { groupPath: "org/yaml/snakeyaml", artifact: "snakeyaml", prefs: ["2."] },
+];
+
+export function checkIrDependencies(m2Root = process.env.M2_REPO || path.join(os.homedir(), ".m2", "repository")) {
+  const found = [];
+  const missing = [];
+  for (const spec of REQUIRED_IR_JARS) {
+    const jar = findLatestJar(m2Root, spec.groupPath, spec.artifact, spec.prefs);
+    if (jar && fs.existsSync(jar)) {
+      found.push(jar);
+    } else {
+      missing.push(`${spec.groupPath}/${spec.artifact}`);
+    }
+  }
+  return { ok: missing.length === 0, m2Root, found, missing };
+}
+
 export function exportOpenApiIr(repoRoot, irPath) {
-  const m2Root = process.env.M2_REPO || path.join(os.homedir(), ".m2", "repository");
-  const jars = [
-    findLatestJar(m2Root, "com/fasterxml/jackson/dataformat/jackson-dataformat-yaml", "jackson-dataformat-yaml", ["2.2", "2.1"]),
-    findLatestJar(m2Root, "com/fasterxml/jackson/core/jackson-databind", "jackson-databind", ["2.2", "2.1"]),
-    findLatestJar(m2Root, "com/fasterxml/jackson/core/jackson-core", "jackson-core", ["2.2", "2.1"]),
-    findLatestJar(m2Root, "com/fasterxml/jackson/core/jackson-annotations", "jackson-annotations", ["2.2", "2.1"]),
-    findLatestJar(m2Root, "org/yaml/snakeyaml", "snakeyaml", ["2."]),
-  ];
-  const missing = jars.some((j) => !j);
-  if (missing) {
+  const deps = checkIrDependencies();
+  if (!deps.ok) {
     throw new Error(
-      `~/.m2/repository 缺少离线 OpenAPI 解析所需 JAR（jackson-dataformat-yaml / jackson-databind / jackson-core / jackson-annotations / snakeyaml）。请先离线预热或运行 backend 构建。`,
+      `~/.m2/repository 缺少离线 OpenAPI 解析所需 JAR: ${deps.missing.join(", ")}。请先离线预热或运行 backend 构建。`,
     );
   }
   const javaBin = resolveJavaBin();
   const exporter = path.join(repoRoot, "scripts", "codegen", "OpenApiIrExporter.java");
   const specPath = path.join(repoRoot, "docs", "openapi.yaml");
-  const cp = jars.join(path.delimiter);
+  const cp = deps.found.join(path.delimiter);
   fs.mkdirSync(path.dirname(irPath), { recursive: true });
   const res = spawnSync(javaBin, ["-cp", cp, exporter, specPath, irPath], {
     cwd: repoRoot,
@@ -377,6 +391,7 @@ function generateClientTs(ir, operations) {
   lines.push("  readonly path: string;");
   lines.push("  readonly tag: string;");
   lines.push("  readonly requiresCsrf: boolean;");
+  lines.push("  readonly bodyRequired: boolean;");
   lines.push("}");
   lines.push("");
   lines.push("export const OPENAPI_OPERATION_META: Readonly<");
@@ -385,11 +400,13 @@ function generateClientTs(ir, operations) {
   for (const op of operations) {
     const key = escapeTsProp(op.operationId);
     const csrfVal = op.requiresCsrf ? "true" : "false";
+    const bodyReqVal = op.requestBodyRequired ? "true" : "false";
     lines.push(`  ${key}: {`);
     lines.push(`    method: ${JSON.stringify(op.method)},`);
     lines.push(`    path: ${JSON.stringify(op.path)},`);
     lines.push(`    tag: ${JSON.stringify(op.tag)},`);
     lines.push(`    requiresCsrf: ${csrfVal},`);
+    lines.push(`    bodyRequired: ${bodyReqVal},`);
     lines.push("  },");
   }
   lines.push("};");
@@ -397,18 +414,27 @@ function generateClientTs(ir, operations) {
   lines.push("export type OpenApiRequestOptions<K extends OpenApiOperationId> =");
   lines.push('  OpenApiOperations[K]["request"];');
   lines.push("");
-  lines.push("type HasRequiredKeys<T> = {");
-  lines.push("  [K in keyof T]-?: Record<string, never> extends Pick<T, K> ? never : K;");
-  lines.push("}[keyof T] extends never");
+  lines.push("type HasRequiredKeys<T> = [");
+  lines.push("  {");
+  lines.push(
+    "    [K in keyof T]-?: Record<string, never> extends Pick<T, K> ? never : K;",
+  );
+  lines.push("  }[keyof T],");
+  lines.push("] extends [never]");
   lines.push("  ? false");
   lines.push("  : true;");
   lines.push("");
+  lines.push("type OperationNeedsOptions<K extends OpenApiOperationId> = K extends unknown");
+  lines.push('  ? HasRequiredKeys<OpenApiOperations[K]["request"]>');
+  lines.push("  : never;");
+  lines.push("");
   lines.push("type OpenApiCallArgs<K extends OpenApiOperationId> =");
-  lines.push('  HasRequiredKeys<OpenApiOperations[K]["request"]> extends true');
+  lines.push("  true extends OperationNeedsOptions<K>");
   lines.push('    ? [options: OpenApiOperations[K]["request"]]');
   lines.push('    : [options?: OpenApiOperations[K]["request"]];');
   lines.push("");
   lines.push("export interface OpenApiClientConfig {");
+  lines.push('  csrfHandling?: "client" | "fetcher";');
   lines.push("  csrfTokenProvider?: () =>");
   lines.push("    string | null | undefined | Promise<string | null | undefined>;");
   lines.push("}");
@@ -469,9 +495,23 @@ function generateClientTs(ir, operations) {
   lines.push("          if (v !== undefined && v !== null) headers[k] = String(v);");
   lines.push("        }");
   lines.push("      }");
-  lines.push("      if (meta.requiresCsrf && !headers[\"X-CSRF-TOKEN\"]) {");
-  lines.push("        const token = await config.csrfTokenProvider?.();");
-  lines.push("        if (token) headers[\"X-CSRF-TOKEN\"] = token;");
+  lines.push("      if (meta.bodyRequired && options.body === undefined) {");
+  lines.push("        throw new Error(");
+  lines.push("          `Missing required request body for operation: ${String(operationId)}`,");
+  lines.push("        );");
+  lines.push("      }");
+  lines.push('      const csrfHandling = config.csrfHandling ?? "client";');
+  lines.push('      if (meta.requiresCsrf && csrfHandling !== "fetcher") {');
+  lines.push('        const providedCsrf = headers["X-CSRF-TOKEN"]?.trim();');
+  lines.push("        if (!providedCsrf) {");
+  lines.push("          const token = (await config.csrfTokenProvider?.())?.trim();");
+  lines.push("          if (!token) {");
+  lines.push("            throw new Error(");
+  lines.push("              `Missing X-CSRF-TOKEN for CSRF-protected operation: ${String(operationId)}`,");
+  lines.push("            );");
+  lines.push("          }");
+  lines.push('          headers["X-CSRF-TOKEN"] = token;');
+  lines.push("        }");
   lines.push("      }");
   lines.push('      return fetcher<OpenApiOperations[K]["response"]>({');
   lines.push("        method: meta.method,");
@@ -672,6 +712,16 @@ export function generateAll(repoRoot, options = {}) {
 
 function main() {
   const argv = process.argv.slice(2);
+  if (argv.includes("--check-deps")) {
+    const deps = checkIrDependencies();
+    if (deps.ok) {
+      console.log(`[gen-api] DEPS OK: ${deps.found.length} JARs present in ${deps.m2Root}`);
+      return;
+    }
+    console.error(`[gen-api] DEPS MISSING in ${deps.m2Root}:`);
+    for (const m of deps.missing) console.error(`  - ${m}`);
+    process.exit(1);
+  }
   const check = argv.includes("--check");
   const json = argv.includes("--json");
   const repoRoot = process.cwd();

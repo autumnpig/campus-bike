@@ -45,6 +45,13 @@ test("checkAllowedPaths passes in-scope files and blocks out-of-scope edits", ()
   assert.equal(bad.ok, false);
   assert.equal(bad.issues.length, 1);
   assert.match(bad.issues[0].message, /越界修改/);
+
+  // Literal backslash in POSIX filename MUST NOT be folded to '/'
+  const backslash = checkAllowedPaths(repoRoot, ["scripts/dag/**"], {
+    changedFiles: ["scripts/dag\\engine.mjs"],
+  });
+  assert.equal(backslash.ok, false);
+  assert.equal(backslash.issues.length, 1);
 });
 
 test("checkSqlInjection flags MyBatis ${...} and ignores @Value placeholders", () => {

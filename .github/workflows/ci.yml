@@ -142,18 +142,7 @@ jobs:
       - name: Verify OpenAPI codegen consistency and tests
         if: ${{ needs.changes.outputs.docs_only == 'false' }}
         run: |
-          need_warmup=false
-          for dep in \
-            "com/fasterxml/jackson/dataformat/jackson-dataformat-yaml" \
-            "com/fasterxml/jackson/core/jackson-databind" \
-            "com/fasterxml/jackson/core/jackson-core" \
-            "com/fasterxml/jackson/core/jackson-annotations" \
-            "org/yaml/snakeyaml"; do
-            if [ ! -d "$HOME/.m2/repository/$dep" ]; then
-              need_warmup=true
-            fi
-          done
-          if [ "$need_warmup" = "true" ]; then
+          if ! node scripts/codegen/gen-api.mjs --check-deps; then
             (cd backend && ./mvnw -B -pl app -am test-compile -DskipTests -q)
           fi
           node --test scripts/codegen/*.test.mjs

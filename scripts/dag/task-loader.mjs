@@ -11,54 +11,115 @@ export const VALID_STATUSES = new Set([
 
 export function normalizeRelPath(p) {
   return String(p || "")
-    .replaceAll("\\", "/")
     .replace(/^\.\//, "")
     .replace(/^\/+/, "")
     .replace(/\/+$/, "");
 }
 
 /**
- * Convert a glob pattern (*, **, ?) into a RegExp matching normalized relative paths.
+ * Exact glob NFA compiler shared by matchGlob and globsOverlap.
+ * Semantics:
+ *   - literal char c: matches c (preserving literal backslashes on POSIX!)
+ *   - '?': matches any single char except '/'
+ *   - '*': matches zero or more chars except '/'
+ *   - '**' (with optional trailing '/' when followed by more pattern): matches any char sequence
  */
-export function globToRegExp(glob) {
-  const norm = normalizeRelPath(glob);
-  let re = "^";
-  for (let i = 0; i < norm.length; i += 1) {
-    const ch = norm[i];
+function compileGlobNfa(glob) {
+  const g = normalizeRelPath(glob);
+  const states = [];
+  const newState = () => {
+    const id = states.length;
+    states.push({ eps: [], trans: [] });
+    return id;
+  };
+  const start = newState();
+  let cur = start;
+  const literals = new Set();
+
+  for (let i = 0; i < g.length; i += 1) {
+    const ch = g[i];
     if (ch === "*") {
-      if (norm[i + 1] === "*") {
-        if (norm[i + 2] === "/") {
-          re += "(?:.*/)?";
+      if (g[i + 1] === "*") {
+        const next = newState();
+        if (g[i + 2] === "/") {
+          // '**/' matches zero directories OR any prefix ending with '/'
+          const loop = newState();
+          states[cur].eps.push(loop, next);
+          states[loop].trans.push({ kind: "any", to: loop });
+          states[loop].trans.push({ kind: "lit", ch: "/", to: next });
           i += 2;
         } else {
-          re += ".*";
+          states[cur].trans.push({ kind: "any", to: cur });
+          states[cur].eps.push(next);
           i += 1;
         }
+        cur = next;
       } else {
-        re += "[^/]*";
+        const next = newState();
+        states[cur].trans.push({ kind: "nonSlash", to: cur });
+        states[cur].eps.push(next);
+        cur = next;
       }
     } else if (ch === "?") {
-      re += "[^/]";
-    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
-      re += `\\${ch}`;
+      const next = newState();
+      states[cur].trans.push({ kind: "nonSlash", to: next });
+      cur = next;
     } else {
-      re += ch;
+      const next = newState();
+      states[cur].trans.push({ kind: "lit", ch, to: next });
+      if (ch !== "/") literals.add(ch);
+      cur = next;
     }
   }
-  re += "$";
-  return new RegExp(re);
+  return { states, start, accept: cur, literals };
+}
+
+function epsilonClosure(nfa, seed) {
+  const seen = new Set(seed);
+  const stack = [...seed];
+  while (stack.length > 0) {
+    const s = stack.pop();
+    for (const e of nfa.states[s].eps) {
+      if (!seen.has(e)) {
+        seen.add(e);
+        stack.push(e);
+      }
+    }
+  }
+  return seen;
+}
+
+function stepNfa(nfa, activeSet, ch) {
+  const next = [];
+  for (const s of activeSet) {
+    for (const tr of nfa.states[s].trans) {
+      if (
+        tr.kind === "any" ||
+        (tr.kind === "nonSlash" && ch !== "/") ||
+        (tr.kind === "lit" && tr.ch === ch)
+      ) {
+        next.push(tr.to);
+      }
+    }
+  }
+  return epsilonClosure(nfa, next);
 }
 
 export function matchGlob(filePath, glob) {
   const rel = normalizeRelPath(filePath);
   const g = normalizeRelPath(glob);
   if (!g) return false;
-  if (g === "**") return true;
-  if (globToRegExp(g).test(rel)) return true;
-  // Treat trailing /** as matching the directory itself if passed
+  const nfa = compileGlobNfa(g);
+  let active = epsilonClosure(nfa, [nfa.start]);
+  for (let i = 0; i < rel.length; i += 1) {
+    active = stepNfa(nfa, active, rel[i]);
+    if (active.size === 0) break;
+  }
+  if (active.has(nfa.accept)) return true;
+  // Treat trailing '/**' as matching the directory path itself if passed directly
   if (g.endsWith("/**")) {
     const dir = g.slice(0, -3);
-    return rel === dir || rel.startsWith(`${dir}/`);
+    return rel === dir;
   }
   return false;
 }
@@ -67,106 +128,74 @@ export function matchesAnyGlob(filePath, globs) {
   return (globs || []).some((g) => matchGlob(filePath, g));
 }
 
-function splitStaticPrefix(glob) {
-  const norm = normalizeRelPath(glob);
-  const wildcardIdx = norm.search(/[*?]/);
-  if (wildcardIdx === -1) {
-    return { isExact: true, prefix: norm, raw: norm };
-  }
-  const before = norm.slice(0, wildcardIdx);
-  const lastSlash = before.lastIndexOf("/");
-  const prefix = lastSlash === -1 ? "" : before.slice(0, lastSlash);
-  return { isExact: false, prefix, raw: norm };
-}
-
-function getExtensionHint(glob) {
-  const norm = normalizeRelPath(glob);
-  const base = norm.slice(norm.lastIndexOf("/") + 1);
-  if (!base || base === "*" || base === "**") return null;
-  const dot = base.lastIndexOf(".");
-  if (dot <= 0) return null;
-  const ext = base.slice(dot + 1);
-  if (/[*?]/.test(ext)) return null;
-  return ext;
-}
-
-function segmentsCanMatch(segA, segB) {
-  if (segA === segB) return true;
-  if (segA === "**" || segB === "**") return true;
-  // Conservative wildcard segment intersection using memoized DP over characters
-  const m = segA.length;
-  const n = segB.length;
-  const memo = new Uint8Array((m + 1) * (n + 1));
-  const seen = new Uint8Array((m + 1) * (n + 1));
-  function match(i, j) {
-    if (i === m && j === n) return true;
-    const key = i * (n + 1) + j;
-    if (seen[key]) return memo[key] === 1;
-    seen[key] = 1;
-    let ok = false;
-    if (i < m && segA[i] === "*") {
-      ok = match(i + 1, j) || (j < n && match(i, j + 1));
-    } else if (j < n && segB[j] === "*") {
-      ok = match(i, j + 1) || (i < m && match(i + 1, j));
-    } else if (i < m && j < n && (segA[i] === "?" || segB[j] === "?" || segA[i] === segB[j])) {
-      ok = match(i + 1, j + 1);
+function nfaTransitionSingle(nfa, state, ch) {
+  const out = [];
+  for (const tr of nfa.states[state].trans) {
+    if (
+      tr.kind === "any" ||
+      (tr.kind === "nonSlash" && ch !== "/") ||
+      (tr.kind === "lit" && tr.ch === ch)
+    ) {
+      out.push(tr.to);
     }
-    memo[key] = ok ? 1 : 0;
-    return ok;
   }
-  return match(0, 0);
+  return out;
 }
 
 /**
- * Conservative static overlap check between two glob patterns.
- * Returns true if there exists a plausible path matching both globs.
- * Zero false negatives for segment/wildcard patterns such as:
- *   scripts/<star>/engine.mjs vs scripts/dag/<star>.mjs
- *   a/<globstar>/c.js vs a/b/c.js
+ * Exact NFA product-state BFS intersection check.
+ * Sound and complete for literal chars, '?', '*', and '**' — zero heuristic misses.
  */
 export function globsOverlap(globA, globB) {
   const a = normalizeRelPath(globA);
   const b = normalizeRelPath(globB);
   if (!a || !b) return false;
   if (a === b) return true;
-  if (a === "**" || b === "**") return true;
 
-  const infoA = splitStaticPrefix(a);
-  const infoB = splitStaticPrefix(b);
+  const nfaA = compileGlobNfa(a);
+  const nfaB = compileGlobNfa(b);
+  const alphabet = new Set(["/", "\uE000"]);
+  for (const c of nfaA.literals) alphabet.add(c);
+  for (const c of nfaB.literals) alphabet.add(c);
 
-  if (infoA.isExact && infoB.isExact) return infoA.raw === infoB.raw;
-  if (infoA.isExact) return matchGlob(infoA.raw, b);
-  if (infoB.isExact) return matchGlob(infoB.raw, a);
+  const startA = epsilonClosure(nfaA, [nfaA.start]);
+  const startB = epsilonClosure(nfaB, [nfaB.start]);
+  const visited = new Set();
+  const queue = [];
 
-  const extA = getExtensionHint(a);
-  const extB = getExtensionHint(b);
-  if (extA && extB && extA !== extB) return false;
-
-  const segsA = a.split("/");
-  const segsB = b.split("/");
-  const m = segsA.length;
-  const n = segsB.length;
-  const memo = new Uint8Array((m + 1) * (n + 1));
-  const seen = new Uint8Array((m + 1) * (n + 1));
-
-  function dp(i, j) {
-    if (i === m && j === n) return true;
-    const key = i * (n + 1) + j;
-    if (seen[key]) return memo[key] === 1;
-    seen[key] = 1;
-    let ok = false;
-    if (i < m && segsA[i] === "**") {
-      ok = dp(i + 1, j) || (j < n && dp(i, j + 1));
-    } else if (j < n && segsB[j] === "**") {
-      ok = dp(i, j + 1) || (i < m && dp(i + 1, j));
-    } else if (i < m && j < n && segmentsCanMatch(segsA[i], segsB[j])) {
-      ok = dp(i + 1, j + 1);
+  for (const sa of startA) {
+    for (const sb of startB) {
+      if (sa === nfaA.accept && sb === nfaB.accept) return true;
+      const key = `${sa},${sb}`;
+      if (!visited.has(key)) {
+        visited.add(key);
+        queue.push([sa, sb]);
+      }
     }
-    memo[key] = ok ? 1 : 0;
-    return ok;
   }
 
-  return dp(0, 0);
+  while (queue.length > 0) {
+    const [sa, sb] = queue.shift();
+    for (const ch of alphabet) {
+      const nextA = nfaTransitionSingle(nfaA, sa, ch);
+      if (nextA.length === 0) continue;
+      const nextB = nfaTransitionSingle(nfaB, sb, ch);
+      if (nextB.length === 0) continue;
+      const clA = epsilonClosure(nfaA, nextA);
+      const clB = epsilonClosure(nfaB, nextB);
+      for (const na of clA) {
+        for (const nb of clB) {
+          if (na === nfaA.accept && nb === nfaB.accept) return true;
+          const key = `${na},${nb}`;
+          if (!visited.has(key)) {
+            visited.add(key);
+            queue.push([na, nb]);
+          }
+        }
+      }
+    }
+  }
+  return false;
 }
 
 export function findPathConflicts(pathsA, pathsB) {
