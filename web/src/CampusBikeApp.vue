@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import { Bike, Lock, RefreshCw, User } from "lucide-vue-next";
 import {
   ApiError,
   type Administrator,
@@ -11,6 +12,9 @@ import {
 } from "./api";
 import AdminLayout from "./AdminLayout.vue";
 import ServiceStatus from "./ServiceStatus.vue";
+import { Alert } from "./components/ui/alert";
+import { Button } from "./components/ui/button";
+import { Card } from "./components/ui/card";
 
 const administrator = ref<Administrator | null>(null);
 const path = ref(window.location.pathname);
@@ -195,106 +199,112 @@ onUnmounted(() => {
     :busy="busy || syncing"
     @logout="submitLogout"
   >
-    <p v-if="issue" class="issue" role="alert">
+    <Alert v-if="issue" variant="destructive" role="alert">
       {{ issue.message }}
       <span v-if="issue.requestId">（请求编号 {{ issue.requestId }}）</span>
-    </p>
+    </Alert>
   </AdminLayout>
   <main v-else class="login-page">
-    <section class="login-panel" aria-labelledby="login-title">
-      <h1 id="login-title">校骑潮汐</h1>
-      <ServiceStatus :state="status" />
+    <Card class="login-panel" aria-labelledby="login-title">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <Bike class="size-5" />
+        </span>
+        <div>
+          <h1 id="login-title">校骑潮汐</h1>
+          <p class="login-subtitle">校园共享单车潮汐调度管理端</p>
+        </div>
+      </div>
+      <div class="mt-4">
+        <ServiceStatus :state="status" />
+      </div>
       <form class="login-form" @submit.prevent="submitLogin">
-        <label for="username">账号</label>
-        <input
-          id="username"
-          v-model="username"
-          autocomplete="username"
-          :disabled="busy"
-          aria-required="true"
-        />
-        <label for="password">密码</label>
-        <input
-          id="password"
-          v-model="password"
-          type="password"
-          autocomplete="current-password"
-          :disabled="busy"
-          aria-required="true"
-        />
-        <p v-if="issue" class="issue" role="alert">
+        <div class="field-group">
+          <label for="username" class="field-label">
+            <User class="size-3.5 text-[#525252]" aria-hidden="true" />
+            <span>账号</span>
+          </label>
+          <input
+            id="username"
+            v-model="username"
+            autocomplete="username"
+            placeholder="请输入管理员账号"
+            :disabled="busy"
+            aria-required="true"
+          />
+        </div>
+        <div class="field-group">
+          <label for="password" class="field-label">
+            <Lock class="size-3.5 text-[#525252]" aria-hidden="true" />
+            <span>密码</span>
+          </label>
+          <input
+            id="password"
+            v-model="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="请输入管理员密码"
+            :disabled="busy"
+            aria-required="true"
+          />
+        </div>
+        <Alert v-if="issue" variant="destructive" role="alert">
           {{ issue.message }}
           <span v-if="issue.requestId">（请求编号 {{ issue.requestId }}）</span>
-        </p>
-        <button
-          class="primary"
+        </Alert>
+        <Button
+          variant="default"
+          class="primary mt-1 w-full"
           :disabled="busy || syncing || !sessionChecked || status !== 'ready'"
           type="submit"
         >
           {{ busy ? "正在登录" : "登录" }}
-        </button>
-        <button
+        </Button>
+        <Button
           v-if="issue || status === 'unavailable'"
+          variant="outline"
+          class="w-full"
           type="button"
           :disabled="busy || syncing || status === 'checking'"
           @click="checkAvailability"
         >
-          重新检查
-        </button>
+          <RefreshCw class="size-3.5" aria-hidden="true" />
+          <span>重新检查</span>
+        </Button>
       </form>
-    </section>
+    </Card>
   </main>
 </template>
 
 <style>
-:root {
-  color-scheme: light;
-}
+@layer base {
+  input,
+  select {
+    height: var(--control-height);
+    border: 1px solid var(--control-border-color);
+    border-radius: var(--radius-control);
+    padding: 0 var(--space-3);
+    color: inherit;
+    background: var(--color-bg);
+    font: inherit;
+  }
 
-* {
-  box-sizing: border-box;
-}
+  button {
+    min-height: var(--control-height);
+    border: 1px solid var(--control-border-color);
+    border-radius: var(--radius-control);
+    padding: 0 var(--space-3);
+    color: inherit;
+    background: var(--color-bg);
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
 
-h1,
-h2 {
-  margin: 0;
-  font-weight: var(--font-weight-strong);
-}
-
-h1 {
-  font-size: var(--font-size-page-title);
-  line-height: var(--line-height-page-title);
-}
-
-h2 {
-  font-size: var(--font-size-section-title);
-  line-height: var(--line-height-section-title);
-}
-
-button,
-input {
-  height: var(--control-height);
-  border: 1px solid var(--control-border-color);
-  border-radius: var(--radius-control);
-  padding: 0 var(--space-3);
-  color: inherit;
-  background: var(--color-bg);
-  font: inherit;
-}
-
-button {
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
+  button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
 }
 
 .primary {
@@ -308,26 +318,67 @@ button:disabled {
   min-height: 100dvh;
   place-items: center;
   padding: var(--space-6);
-  background: var(--color-surface);
+  background: #f5f5f5;
 }
 
 .login-panel {
-  width: min(100%, 400px);
+  width: min(100%, 420px);
   padding: var(--space-8);
-  background: var(--color-bg);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
+  box-shadow: 0 8px 28px rgb(23 23 23 / 6%);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #171717;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.login-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--color-text-muted);
 }
 
 .login-form {
   display: grid;
-  gap: var(--space-2);
-  margin-top: var(--space-6);
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.field-group {
+  display: grid;
+  gap: 6px;
+}
+
+.field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
 }
 
 .login-form input {
   width: 100%;
-  margin-bottom: var(--space-2);
+  transition: border-color 150ms ease;
+}
+
+.login-form input:hover:not(:disabled) {
+  border-color: #525252;
 }
 
 .issue {

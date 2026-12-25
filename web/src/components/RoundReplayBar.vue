@@ -490,9 +490,9 @@ select {
   align-items: center;
   gap: var(--space-2) var(--space-4);
   padding: var(--space-3);
-  border: 1px solid var(--color-transit);
+  border: 1px solid #bfdbfe;
   border-radius: var(--radius-control);
-  background: var(--color-surface);
+  background: #eff6ff;
 }
 
 .replay-badge {
@@ -524,8 +524,11 @@ button {
   padding: 0 var(--space-4);
   border-radius: var(--radius-control);
   font: inherit;
-  font-weight: var(--font-weight-strong);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 button.primary {
@@ -534,10 +537,19 @@ button.primary {
   color: var(--color-bg);
 }
 
+button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
+}
+
 button.secondary {
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--control-border-color);
   background: var(--color-bg);
   color: var(--color-text);
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
 }
 
 button:disabled {

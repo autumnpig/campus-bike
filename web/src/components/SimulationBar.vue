@@ -558,17 +558,19 @@ onBeforeUnmount(() => {
 .simulation-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   min-width: 0;
 }
 
 .runtime {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: 10px;
   margin: 0;
-  padding: 0 var(--space-3);
-  border-left: 1px solid var(--color-divider);
+  padding: 4px 12px;
+  border: 1px solid #e5e5e5;
+  border-radius: 10px;
+  background: #fafafa;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
   white-space: nowrap;
@@ -577,7 +579,12 @@ onBeforeUnmount(() => {
 .runtime div {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 4px;
+}
+
+.runtime div + div {
+  padding-left: 10px;
+  border-left: 1px solid #e5e5e5;
 }
 
 dt {
@@ -586,6 +593,7 @@ dt {
 
 dd {
   margin: 0;
+  font-weight: 500;
 }
 
 .clock-running {
@@ -610,12 +618,14 @@ dd {
 
 .manual-hint {
   margin: 0;
-  padding: 2px var(--space-2);
+  padding: 3px 10px;
+  border: 1px solid #fde68a;
   border-radius: var(--radius-tag);
-  background: var(--color-surface);
+  background: #fffbeb;
   color: var(--color-backlog);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -627,17 +637,32 @@ dd {
   display: inline-flex;
   align-items: center;
   height: 32px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--control-border-color);
-  border-radius: var(--radius-control);
+  padding: 0 10px;
+  border: 1px solid #8a8a8a;
+  border-radius: 8px;
   background: var(--color-bg);
   color: var(--color-text);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   list-style: none;
   user-select: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.simulation-controls summary:hover {
+  background: var(--color-surface);
+  border-color: #525252;
+}
+
+.simulation-controls[open] summary {
+  background: #171717;
+  border-color: #171717;
+  color: #ffffff;
 }
 
 .simulation-controls summary::-webkit-details-marker {
@@ -648,15 +673,15 @@ dd {
   position: absolute;
   top: calc(100% + var(--space-2));
   right: 0;
-  z-index: 30;
+  z-index: 50;
   display: grid;
-  gap: var(--space-3);
-  width: 380px;
-  padding: var(--space-3);
+  gap: 12px;
+  width: 392px;
+  padding: 16px;
   border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
+  border-radius: 12px;
   background: var(--color-bg);
-  box-shadow: 0 6px 20px rgb(23 23 23 / 14%);
+  box-shadow: 0 12px 32px rgb(23 23 23 / 14%);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
   white-space: normal;
@@ -673,6 +698,13 @@ dd {
 
 .step-row {
   align-items: flex-start;
+  padding-top: 8px;
+  border-top: 1px solid #eeeeee;
+}
+
+.field-row {
+  padding-top: 8px;
+  border-top: 1px solid #eeeeee;
 }
 
 .control-panel button,
@@ -684,13 +716,26 @@ dd {
   background: var(--color-bg);
   color: var(--color-text);
   font: inherit;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.control-panel button:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
 }
 
 .control-panel button.primary {
   background: var(--color-text);
   border-color: var(--color-text);
   color: var(--color-bg);
+}
+
+.control-panel button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
 }
 
 .control-panel button:disabled,
@@ -710,8 +755,9 @@ dd {
 
 .reason {
   flex: 1 1 180px;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--font-size-caption);
@@ -724,6 +770,10 @@ dd {
 
 .error {
   margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #f5c2be;
+  border-radius: 8px;
+  background: #fef2f2;
   color: var(--color-danger);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
@@ -740,9 +790,11 @@ dd {
     order: 2;
     width: 100%;
     flex-wrap: wrap;
-    border-left: 0;
-    border-top: 1px solid var(--color-divider);
-    padding: var(--space-2) 0 0;
+    padding: 8px 10px;
+  }
+
+  .runtime div + div {
+    padding-left: 8px;
   }
 }
 </style>

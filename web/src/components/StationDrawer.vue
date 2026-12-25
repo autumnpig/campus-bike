@@ -7,6 +7,7 @@
  * - 关闭侧栏后焦点返回打开前的入口（由调用方传入 returnFocusTo）。
  */
 import { computed, nextTick, ref, watch } from "vue";
+import { X } from "lucide-vue-next";
 import { ApiError, ApiTimeoutError } from "../api/client";
 import { createManualTask, submitReport } from "../api/dispatch";
 import type {
@@ -268,7 +269,8 @@ async function startManualTask() {
         aria-label="关闭站点详情"
         @click="close"
       >
-        关闭
+        <X class="size-4" aria-hidden="true" />
+        <span class="sr-only">关闭</span>
       </button>
     </header>
 
@@ -370,20 +372,45 @@ async function startManualTask() {
 <style scoped>
 .station-drawer {
   position: fixed;
-  top: 88px;
-  right: var(--space-4);
-  z-index: 40;
+  top: 124px;
+  right: 16px;
+  z-index: 45;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  width: min(380px, calc(100vw - var(--space-8)));
-  max-height: calc(100dvh - 112px);
-  padding: var(--space-4);
+  gap: 14px;
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 208px);
+  padding: 16px;
   overflow-y: auto;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
-  background: var(--color-bg);
-  box-shadow: 0 8px 24px rgb(23 23 23 / 16%);
+  border: 1px solid rgb(226 232 240 / 85%);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 94%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgb(15 23 42 / 12%);
+  animation: drawer-slide-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .drawer-head {
@@ -391,6 +418,8 @@ async function startManualTask() {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
+  padding-bottom: 12px;
+  border-bottom: 1px solid #eeeeee;
 }
 
 .drawer-head h2 {
@@ -398,21 +427,30 @@ async function startManualTask() {
 }
 
 .close-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--control-border-color);
-  border-radius: var(--radius-control);
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: inherit;
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #475569;
   cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.close-button:hover {
+  background: var(--color-surface);
 }
 
 .station-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-3);
+  gap: 8px;
   margin: 0;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
@@ -421,8 +459,10 @@ async function startManualTask() {
 .station-facts div {
   display: grid;
   gap: 2px;
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--color-divider);
+  padding: 8px 10px;
+  border: 1px solid #ececec;
+  border-radius: 8px;
+  background: #fafafa;
 }
 
 .station-facts dt {
@@ -431,6 +471,7 @@ async function startManualTask() {
 
 .station-facts dd {
   margin: 0;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -453,13 +494,27 @@ async function startManualTask() {
   background: var(--color-bg);
   color: var(--color-text);
   font: inherit;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.drawer-actions button:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
 }
 
 .drawer-actions button.primary {
   border-color: var(--color-text);
   background: var(--color-text);
   color: var(--color-bg);
+}
+
+.drawer-actions button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
 }
 
 .drawer-actions button:disabled {
@@ -471,7 +526,8 @@ async function startManualTask() {
 
 .notice {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: 8px 12px;
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-control);
   background: var(--color-surface);
   font-size: var(--font-size-caption);
@@ -480,14 +536,20 @@ async function startManualTask() {
 }
 
 .notice--success {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
   color: var(--color-normal);
 }
 
 .notice--error {
+  border-color: #f5c2be;
+  background: #fef2f2;
   color: var(--color-shortage);
 }
 
 .notice--timeout {
+  border-color: #fde68a;
+  background: #fffbeb;
   color: var(--color-backlog);
 }
 

@@ -1,15 +1,24 @@
 <script setup lang="ts">
 /**
- * 纯离线 SVG 校园地图。
+ * 纯离线 SVG 校园地图（真实南信大浦口校区极简高清底图 + 兼容 schematic 模式）。
  *
- * 依据 docs/DESIGN.md 第 2、4 节：
- * - 以 2440×760 米场景范围等比投影、y 轴向上为北、四周留白 24 px；
- * - 分层渲染区域背景、道路、建筑、选中路线、站点与调度车；
- * - 状态同时用颜色与非颜色形状（三角/圆形/箭头/感叹号）表达；
- * - 站点与车辆可键盘聚焦，Enter/Space 选中，焦点使用 2 px 可见轮廓。
- * 地图不引用远程字体、瓦片或 CDN；里程一律取自后端米制字段。
+ * - real-campus 模式：完全移除全站蜘蛛网虚线，保留 OpenStreetMap 真实道路、水系、
+ *   龙王山绿地、运动场与 230 栋真实建筑；仅在有激活调度路径时动态渲染平滑圆角路径
+ *   （3px，按车辆区分翡翠绿/琥珀橙/湖水蓝，带柔和流动动效）。
+ * - 站点全部采用精致圆形气泡节点（浅色填充 + 1.5px 语义描边 + 居中 现存/容量 + 缺车柔和脉冲），
+ *   调度车采用紧凑圆角胶囊标签（小货车 SVG + #01 · 载货/容量）。
+ * - 图例与图层开关收拢至右下角极简浮窗按钮，绝不拥挤底部悬浮栏。
  */
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
+import {
+  Building2,
+  Grid2x2,
+  Info,
+  Layers,
+  Minus,
+  Plus,
+  RotateCcw,
+} from "lucide-vue-next";
 import type {
   CampusMap,
   MapArea,
@@ -20,6 +29,48 @@ import type {
   TruckItem,
   TruckState,
 } from "../api/types";
+import {
+  NUIST_AREA_LABELS,
+  NUIST_ATHLETIC_TRACKS,
+  NUIST_BRIDGES,
+  NUIST_BUILDING_LABELS,
+  NUIST_BUILDINGS,
+  NUIST_EAST_PARK_BELT,
+  NUIST_HIGHWAYS_CAMPUS,
+  NUIST_HIGHWAYS_FOOTWAYS,
+  NUIST_HIGHWAYS_MAIN,
+  NUIST_HIGHWAYS_MAJOR,
+  NUIST_HIGHWAYS_SERVICE,
+  NUIST_LONGWANG_MOUNTAIN,
+  NUIST_METERS_PER_UNIT,
+  NUIST_PARKINGS,
+  NUIST_PARKS,
+  NUIST_PITCHES,
+  NUIST_PLAZAS,
+  NUIST_POI_LABELS,
+  NUIST_REAL_HEIGHT,
+  NUIST_REAL_NODE_COORDS,
+  NUIST_REAL_VIEWBOX,
+  NUIST_REAL_WIDTH,
+  NUIST_ROAD_LABELS,
+  NUIST_SWAN_LAKE_CHANNEL,
+  NUIST_TREE_ROWS,
+  NUIST_WATERS,
+  NUIST_WATERWAYS,
+  NUIST_WEST_GREEN_BELT,
+  type RealMapBuilding,
+} from "../data/nuistRealMap";
+import {
+  expandRealCampusRoute,
+  pointOnRealRouteAtDistance,
+  sampleArrowsAlongPolyline,
+  type ExpandedRealRoute,
+} from "../utils/realRouteGeometry";
+import {
+  buildCampusBaseLayer,
+  resolveBuildingFootprint,
+  type BuildingFootprint,
+} from "../utils/campusBaseLayer";
 import {
   createMapProjection,
   layoutLabels,
@@ -40,6 +91,11 @@ const props = withDefaults(
     trucks: TruckItem[];
     selectedStationId?: string | null;
     selectedTripRoute?: TripRoute | null;
+    /** 当前所有在途调度车的激活路线（1~3 条），real-campus 模式下同步贴路展示。 */
+    activeTripRoutes?: TripRoute[];
+    /** 左侧任务池点击聚焦的站点 ID，触发平滑居中高亮。 */
+    focusStationId?: string | null;
+    focusNonce?: number;
     simAt?: string | null;
     paused?: boolean;
     reducedMotion?: boolean;
@@ -47,15 +103,25 @@ const props = withDefaults(
     routeCapturedAt?: string | null;
     /** 车辆仿真速度（米/仿真秒），由调用方按配置传入。 */
     truckSpeedMps?: number;
+    layoutMode?: "schematic" | "real-campus";
+    immersive?: boolean;
+    /** 左侧任务面板是否收起，用于自动微调安全居中视野。 */
+    leftPanelCollapsed?: boolean;
   }>(),
   {
     selectedStationId: null,
     selectedTripRoute: null,
+    activeTripRoutes: () => [],
+    focusStationId: null,
+    focusNonce: 0,
     simAt: null,
     paused: false,
     reducedMotion: false,
     routeCapturedAt: null,
     truckSpeedMps: 0,
+    layoutMode: "schematic",
+    immersive: false,
+    leftPanelCollapsed: false,
   },
 );
 
@@ -66,22 +132,304 @@ const emit = defineEmits<{
 
 type StationSemantics = "SHORTAGE" | "NORMAL" | "BACKLOG";
 
-/**
- * 在 1366×768（970px 面板扣除内边距/边框后 SVG 内宽约 888px，比例 ≈ 0.357）与 1920×1080 两种投影尺寸下，
- * 按最紧缩放比反算 SVG 单位尺寸，保证实际屏幕像素满足标记直径 ≥ 22px（64×0.357≈22.8px）、
- * 点击热区直径 ≥ 40px（114×0.357≈40.7px）。
- */
-const STATION_RADIUS = 32;
-const STATION_HIT_RADIUS = 57;
-const ROUTE_LOADED_WIDTH = 4;
-const ROUTE_EMPTY_WIDTH = 3;
+const isRealCampus = computed(
+  () =>
+    props.layoutMode === "real-campus" &&
+    props.map?.scenarioVersion === "nuist-pukou-v1",
+);
+
+const STATION_RADIUS = computed(() => (isRealCampus.value ? 18 : 32));
+const STATION_HIT_RADIUS = computed(() => (isRealCampus.value ? 28 : 57));
+const ROUTE_LOADED_WIDTH = computed(() => (isRealCampus.value ? 3 : 4));
+const ROUTE_EMPTY_WIDTH = 2.5;
 const ROAD_MAIN_WIDTH = 4;
 const ROAD_BRANCH_WIDTH = 2;
 
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 2.8;
+const ZOOM_STEP = 0.25;
+const WHEEL_ZOOM_SENSITIVITY = Math.log(1 + ZOOM_STEP) / 100;
+const WHEEL_DELTA_CLAMP = 240;
+const WHEEL_LINE_PX = 16;
+const WHEEL_PAGE_PX = 240;
+const ZOOM_EDGE_EPSILON = 0.0005;
+
+/* ---------------------------- 图层与视图控制 ---------------------------- */
+
+const showStandardLayer = ref(true);
+const showBuildings = ref(true);
+const showGrid = ref(false);
+const layerMenuOpen = ref(false);
+const legendOpen = ref(false);
+const zoom = ref(1);
+const panX = ref(0);
+const panY = ref(0);
+const dragging = ref(false);
+let dragOrigin = { clientX: 0, clientY: 0, panX: 0, panY: 0 };
+
+const zoomPercent = computed(() => `${Math.round(zoom.value * 100)}%`);
+
+/**
+ * 极简悬浮 HUD 下右侧抽屉默认隐藏，仅左侧有 300px 任务池（可折叠），
+ * 故为 real-campus 沉浸视野设置非对称安全边距，让 24 站点占满 ≥75% 视野且无遮挡。
+ */
+const viewOriginX = computed(() => {
+  if (!isRealCampus.value || !props.immersive) {
+    return 0;
+  }
+  return props.leftPanelCollapsed ? -70 : -320;
+});
+const viewOriginY = computed(() =>
+  isRealCampus.value && props.immersive ? -78 : 0,
+);
+const viewWidth = computed(() => {
+  if (!isRealCampus.value) {
+    return projection.value.viewWidth;
+  }
+  if (!props.immersive) {
+    return NUIST_REAL_WIDTH;
+  }
+  return props.leftPanelCollapsed
+    ? NUIST_REAL_WIDTH + 140
+    : NUIST_REAL_WIDTH + 400;
+});
+const viewHeight = computed(() =>
+  isRealCampus.value
+    ? props.immersive
+      ? NUIST_REAL_HEIGHT + 168
+      : NUIST_REAL_HEIGHT
+    : projection.value.viewHeight,
+);
+
+function clampPan(nextX: number, nextY: number, currentZoom: number) {
+  const maxX = Math.max(
+    180,
+    (viewWidth.value - viewWidth.value / currentZoom) / 2 + 120,
+  );
+  const maxY = Math.max(
+    120,
+    (viewHeight.value - viewHeight.value / currentZoom) / 2 + 80,
+  );
+  return {
+    x: Math.min(maxX, Math.max(-maxX, nextX)),
+    y: Math.min(maxY, Math.max(-maxY, nextY)),
+  };
+}
+
+function normalizeZoom(nextZoom: number): number {
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
+  if (clamped - MIN_ZOOM <= ZOOM_EDGE_EPSILON) {
+    return MIN_ZOOM;
+  }
+  if (MAX_ZOOM - clamped <= ZOOM_EDGE_EPSILON) {
+    return MAX_ZOOM;
+  }
+  return Math.round(clamped * 10000) / 10000;
+}
+
+function setZoom(nextZoom: number) {
+  const clamped = normalizeZoom(nextZoom);
+  zoom.value = clamped;
+  if (clamped <= MIN_ZOOM) {
+    panX.value = 0;
+    panY.value = 0;
+  } else {
+    const clampedPan = clampPan(panX.value, panY.value, clamped);
+    panX.value = clampedPan.x;
+    panY.value = clampedPan.y;
+  }
+}
+
+function normalizeWheelDeltaY(event: WheelEvent): number {
+  if (!Number.isFinite(event.deltaY) || event.deltaY === 0) {
+    return 0;
+  }
+  if (event.deltaMode === 1) {
+    return event.deltaY * WHEEL_LINE_PX;
+  }
+  if (event.deltaMode === 2) {
+    return event.deltaY * WHEEL_PAGE_PX;
+  }
+  return event.deltaY;
+}
+
+function onMapWheel(event: WheelEvent) {
+  if (!event.metaKey || event.ctrlKey) {
+    return;
+  }
+  const pixelDelta = normalizeWheelDeltaY(event);
+  if (pixelDelta === 0) {
+    return;
+  }
+  event.preventDefault();
+
+  const before = zoom.value;
+  const oldPanX = panX.value;
+  const oldPanY = panY.value;
+  const clampedDelta = Math.max(
+    -WHEEL_DELTA_CLAMP,
+    Math.min(WHEEL_DELTA_CLAMP, pixelDelta),
+  );
+  const after = normalizeZoom(
+    before * Math.exp(-clampedDelta * WHEEL_ZOOM_SENSITIVITY),
+  );
+
+  if (after === before) {
+    return;
+  }
+
+  zoom.value = after;
+  if (after <= MIN_ZOOM) {
+    panX.value = 0;
+    panY.value = 0;
+  } else {
+    const svg = event.currentTarget as SVGSVGElement | null;
+    const rect = svg?.getBoundingClientRect();
+    const oldVbW = viewWidth.value / before;
+    const oldVbH = viewHeight.value / before;
+    const newVbW = viewWidth.value / after;
+    const newVbH = viewHeight.value / after;
+
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const scale = Math.min(rect.width / oldVbW, rect.height / oldVbH);
+      const renderedW = oldVbW * scale;
+      const renderedH = oldVbH * scale;
+      if (renderedW > 0 && renderedH > 0) {
+        const offsetX = (rect.width - renderedW) / 2;
+        const offsetY = (rect.height - renderedH) / 2;
+        const u = (event.clientX - rect.left - offsetX) / renderedW;
+        const v = (event.clientY - rect.top - offsetY) / renderedH;
+        const clampedPan = clampPan(
+          oldPanX + (u - 0.5) * (oldVbW - newVbW),
+          oldPanY + (v - 0.5) * (oldVbH - newVbH),
+          after,
+        );
+        panX.value = clampedPan.x;
+        panY.value = clampedPan.y;
+      } else {
+        const clampedPan = clampPan(oldPanX, oldPanY, after);
+        panX.value = clampedPan.x;
+        panY.value = clampedPan.y;
+      }
+    } else {
+      const clampedPan = clampPan(oldPanX, oldPanY, after);
+      panX.value = clampedPan.x;
+      panY.value = clampedPan.y;
+    }
+  }
+
+  if (dragging.value) {
+    dragOrigin = {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      panX: panX.value,
+      panY: panY.value,
+    };
+  }
+}
+
+function zoomIn() {
+  setZoom(zoom.value + ZOOM_STEP);
+}
+
+function zoomOut() {
+  setZoom(zoom.value - ZOOM_STEP);
+}
+
+function resetView() {
+  zoom.value = 1;
+  panX.value = 0;
+  panY.value = 0;
+}
+
+function centerOnPoint(targetX: number, targetY: number) {
+  if (!isRealCampus.value) {
+    return;
+  }
+  const nextZoom = Math.max(zoom.value, 1.25);
+  zoom.value = nextZoom;
+  const defaultCenterX = viewOriginX.value + viewWidth.value / 2;
+  const defaultCenterY = viewOriginY.value + viewHeight.value / 2;
+  const clamped = clampPan(
+    targetX - defaultCenterX,
+    targetY - defaultCenterY,
+    nextZoom,
+  );
+  panX.value = clamped.x;
+  panY.value = clamped.y;
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (zoom.value <= 1) {
+    return;
+  }
+  const target = event.target as Element | null;
+  if (target?.closest("g.station, g.truck")) {
+    return;
+  }
+  dragging.value = true;
+  dragOrigin = {
+    clientX: event.clientX,
+    clientY: event.clientY,
+    panX: panX.value,
+    panY: panY.value,
+  };
+  const currentEl = event.currentTarget as Element | null;
+  if (currentEl?.isConnected) {
+    try {
+      currentEl.setPointerCapture?.(event.pointerId);
+    } catch {
+      // 忽略非活动合成指针事件抛出的捕获异常
+    }
+  }
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!dragging.value) {
+    return;
+  }
+  const svg = event.currentTarget as SVGSVGElement | null;
+  const rect = svg?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) {
+    return;
+  }
+  const vbW = viewWidth.value / zoom.value;
+  const vbH = viewHeight.value / zoom.value;
+  const uniformScale = Math.min(rect.width / vbW, rect.height / vbH);
+  const unitPerPx =
+    uniformScale > 0
+      ? 1 / uniformScale
+      : Math.max(vbW / rect.width, vbH / rect.height);
+  const next = clampPan(
+    dragOrigin.panX - (event.clientX - dragOrigin.clientX) * unitPerPx,
+    dragOrigin.panY - (event.clientY - dragOrigin.clientY) * unitPerPx,
+    zoom.value,
+  );
+  panX.value = next.x;
+  panY.value = next.y;
+}
+
+function onPointerUp(event: PointerEvent) {
+  if (!dragging.value) {
+    return;
+  }
+  dragging.value = false;
+  const currentEl = event.currentTarget as Element | null;
+  if (currentEl?.hasPointerCapture?.(event.pointerId)) {
+    try {
+      currentEl.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // 忽略已失效指针的释放异常
+    }
+  }
+}
+
+/* ----------------------------- 语义色与标签 ----------------------------- */
+
 const AREA_FILL: Readonly<Record<string, string>> = {
-  WEST: "#F5F5F5",
-  CENTRAL: "#FAFAFA",
-  EAST: "#F0F3F1",
+  WEST: "#F6F7F4",
+  CENTRAL: "#FAFBF9",
+  EAST: "#F3F6F3",
 };
 
 const AREA_LABEL: Readonly<Record<string, string>> = {
@@ -105,11 +453,70 @@ const SEMANTICS_LABEL: Readonly<Record<StationSemantics, string>> = {
   BACKLOG: "积压候选",
 };
 
-const semanticsColor: Readonly<Record<StationSemantics, string>> = {
+const schematicColor: Readonly<Record<StationSemantics, string>> = {
   SHORTAGE: "#B42318",
   NORMAL: "#166534",
   BACKLOG: "#92400E",
 };
+
+const bubblePalette: Readonly<
+  Record<
+    StationSemantics,
+    { stroke: string; fill: string; text: string; pulse: string }
+  >
+> = {
+  NORMAL: {
+    stroke: "#10B981",
+    fill: "#ECFDF5",
+    text: "#065F46",
+    pulse: "#10B981",
+  },
+  BACKLOG: {
+    stroke: "#F59E0B",
+    fill: "#FFFBEB",
+    text: "#92400E",
+    pulse: "#F59E0B",
+  },
+  SHORTAGE: {
+    stroke: "#EF4444",
+    fill: "#FEF2F2",
+    text: "#B91C1C",
+    pulse: "#EF4444",
+  },
+};
+
+/** 3 辆调度车按翡翠绿 / 琥珀橙 / 湖水蓝区分视觉识别色。 */
+const TRUCK_COLORS: readonly string[] = ["#10B981", "#F59E0B", "#0EA5E9"];
+
+const REAL_BUILDING_STYLE: Readonly<
+  Record<
+    RealMapBuilding["kind"],
+    { fill: string; stroke: string; opacity?: number }
+  >
+> = {
+  dorm: { fill: "#E7EBF2", stroke: "#CED6E2" },
+  academic: { fill: "#DCE4EF", stroke: "#BDC9DB" },
+  civic: { fill: "#ECE7DD", stroke: "#D5CCB9" },
+  other: { fill: "#E9EDF2", stroke: "#D3DBE4" },
+  outside: { fill: "#EEF1F5", stroke: "#DCE2E9", opacity: 0.65 },
+};
+
+function colorForTruck(truck: TruckItem, index: number): string {
+  if (truck.state === "BLOCKED") {
+    return "#86198F";
+  }
+  const match = /(\d+)$/.exec(truck.code);
+  const slot = match ? Math.max(0, Number(match[1]) - 1) : index;
+  return TRUCK_COLORS[slot % TRUCK_COLORS.length];
+}
+
+function shortTruckLabel(truck: TruckItem, index: number): string {
+  const match = /(\d+)$/.exec(truck.code);
+  const num = match
+    ? match[1].padStart(2, "0")
+    : String(index + 1).padStart(2, "0");
+  return `#${num}`;
+}
 
 const projection = computed(() =>
   createMapProjection({
@@ -122,6 +529,32 @@ const projection = computed(() =>
     padding: MAP_PADDING,
   }),
 );
+
+function projectMapNode(node: MapNode): { x: number; y: number } {
+  if (isRealCampus.value) {
+    const mapped = NUIST_REAL_NODE_COORDS[node.id];
+    if (mapped) {
+      return mapped;
+    }
+  }
+  return projection.value.project(node);
+}
+
+const activeViewBox = computed(() => {
+  const baseBox = isRealCampus.value
+    ? props.immersive
+      ? `${viewOriginX.value} ${viewOriginY.value} ${viewWidth.value} ${viewHeight.value}`
+      : NUIST_REAL_VIEWBOX
+    : projection.value.viewBox;
+  if (zoom.value <= 1 && panX.value === 0 && panY.value === 0) {
+    return baseBox;
+  }
+  const width = viewWidth.value / zoom.value;
+  const height = viewHeight.value / zoom.value;
+  const x = viewOriginX.value + (viewWidth.value - width) / 2 + panX.value;
+  const y = viewOriginY.value + (viewHeight.value - height) / 2 + panY.value;
+  return `${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10} ${Math.round(width * 10) / 10} ${Math.round(height * 10) / 10}`;
+});
 
 const nodesById = computed(() => {
   const map = new Map<string, MapNode>();
@@ -137,6 +570,64 @@ const stationNodeIds = computed(() => {
     map.set(ref.stationId, ref.nodeId);
   }
   return map;
+});
+
+const baseLayer = computed(() =>
+  props.map
+    ? buildCampusBaseLayer(
+        projection.value,
+        nodesById.value,
+        props.map.scenarioVersion,
+      )
+    : null,
+);
+
+const realScaleBarLength = computed(() =>
+  Math.round(200 / NUIST_METERS_PER_UNIT),
+);
+
+const realGridLines = computed(() => {
+  const stepUnits = Math.round(200 / NUIST_METERS_PER_UNIT);
+  const lines: {
+    key: string;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    label?: string;
+    labelX?: number;
+    labelY?: number;
+  }[] = [];
+  for (
+    let x = stepUnits, m = 200;
+    x < NUIST_REAL_WIDTH;
+    x += stepUnits, m += 200
+  ) {
+    lines.push({
+      key: `rx-${m}`,
+      x1: x,
+      y1: 0,
+      x2: x,
+      y2: NUIST_REAL_HEIGHT,
+      label: `${m}m`,
+      labelX: x + 4,
+      labelY: NUIST_REAL_HEIGHT - 8,
+    });
+  }
+  for (
+    let y = stepUnits, m = 200;
+    y < NUIST_REAL_HEIGHT;
+    y += stepUnits, m += 200
+  ) {
+    lines.push({
+      key: `ry-${m}`,
+      x1: 0,
+      y1: y,
+      x2: NUIST_REAL_WIDTH,
+      y2: y,
+    });
+  }
+  return lines;
 });
 
 /* -------------------------------- 区域背景 -------------------------------- */
@@ -155,7 +646,7 @@ interface AreaView {
 
 function areaLabelPosition(area: MapArea): { x: number; y: number } {
   const rect = projection.value.projectRect(area);
-  return { x: rect.x + rect.width / 2, y: rect.y + 20 };
+  return { x: rect.x + rect.width / 2, y: rect.y + 22 };
 }
 
 const areaViews = computed<AreaView[]>(() => {
@@ -168,7 +659,7 @@ const areaViews = computed<AreaView[]>(() => {
     return {
       code: area.code,
       name: area.name || AREA_LABEL[area.code] || area.code,
-      fill: AREA_FILL[area.code] ?? "#F7F7F7",
+      fill: AREA_FILL[area.code] ?? "#F7F8F6",
       ...rect,
       labelX: label.x,
       labelY: label.y,
@@ -176,7 +667,7 @@ const areaViews = computed<AreaView[]>(() => {
   });
 });
 
-/* --------------------------------- 道路 ---------------------------------- */
+/* ---------------------------- 道路（仅 schematic 模式） ---------------------------- */
 
 interface RoadView {
   key: string;
@@ -186,7 +677,10 @@ interface RoadView {
   x2: number;
   y2: number;
   width: number;
+  casingWidth: number;
+  innerWidth: number;
   color: string;
+  innerColor: string;
 }
 
 const roadViews = computed<RoadView[]>(() => {
@@ -210,8 +704,8 @@ const roadViews = computed<RoadView[]>(() => {
     if (!from || !to) {
       continue;
     }
-    const start = projection.value.project(from);
-    const end = projection.value.project(to);
+    const start = projectMapNode(from);
+    const end = projectMapNode(to);
     const isMain = edge.roadType === "MAIN";
     views.push({
       key,
@@ -221,13 +715,50 @@ const roadViews = computed<RoadView[]>(() => {
       x2: end.x,
       y2: end.y,
       width: isMain ? ROAD_MAIN_WIDTH : ROAD_BRANCH_WIDTH,
-      color: isMain ? "#A3A3A3" : "#D4D4D4",
+      casingWidth: isMain ? 16 : 9,
+      innerWidth: isMain ? 12 : 6,
+      color: isMain ? "#9EA6B0" : "#C6CCD3",
+      innerColor: isMain ? "#FFFDF7" : "#FFFFFF",
     });
   }
   return views;
 });
 
-/* --------------------------------- 建筑 ---------------------------------- */
+interface JunctionView {
+  id: string;
+  x: number;
+  y: number;
+}
+
+const junctionViews = computed<JunctionView[]>(() => {
+  if (!props.map) {
+    return [];
+  }
+  return props.map.nodes
+    .filter((node) => node.type === "JUNCTION")
+    .map((node) => {
+      const point = projectMapNode(node);
+      return { id: node.id, x: point.x, y: point.y };
+    });
+});
+
+interface DepotView {
+  id: string;
+  x: number;
+  y: number;
+}
+
+const depotViews = computed<DepotView[]>(() => {
+  if (!props.map) {
+    return [];
+  }
+  return props.map.nodes
+    .filter((node) => node.type === "DEPOT")
+    .map((node) => {
+      const point = projectMapNode(node);
+      return { id: node.id, x: point.x, y: point.y };
+    });
+});
 
 interface BuildingView {
   id: string;
@@ -236,6 +767,7 @@ interface BuildingView {
   y: number;
   width: number;
   height: number;
+  kind: BuildingFootprint["kind"];
 }
 
 const buildingViews = computed<BuildingView[]>(() => {
@@ -244,13 +776,16 @@ const buildingViews = computed<BuildingView[]>(() => {
   }
   return props.map.buildings.map((building) => {
     const point = projection.value.project(building);
+    const name = building.name ?? building.id;
+    const footprint = resolveBuildingFootprint(name);
     return {
       id: building.id,
-      name: building.name ?? building.id,
-      x: point.x - 10,
-      y: point.y - 7,
-      width: 20,
-      height: 14,
+      name,
+      x: point.x - footprint.width / 2,
+      y: point.y - footprint.height / 2 - 14,
+      width: footprint.width,
+      height: footprint.height,
+      kind: footprint.kind,
     };
   });
 });
@@ -273,6 +808,7 @@ interface StationView {
   availableSurplus: number;
   semantics: StationSemantics;
   color: string;
+  bubble: { stroke: string; fill: string; text: string; pulse: string };
   selected: boolean;
   ariaLabel: string;
   label: LabelPlacement;
@@ -317,7 +853,7 @@ const stationViews = computed<StationView[]>(() => {
     if (!node) {
       continue;
     }
-    const point = projection.value.project(node);
+    const point = projectMapNode(node);
     const semantics = stationSemantics(item);
     items.push({
       id: item.stationId,
@@ -334,20 +870,25 @@ const stationViews = computed<StationView[]>(() => {
       gap: item.gap,
       availableSurplus: item.availableSurplus ?? 0,
       semantics,
-      color: semanticsColor[semantics],
+      color: schematicColor[semantics],
+      bubble: bubblePalette[semantics],
       selected: props.selectedStationId === item.stationId,
       ariaLabel: stationAriaLabel(item, semantics),
-      labelText: `${item.code} ${item.onHand}`,
+      labelText: isRealCampus.value ? item.name : `${item.code} ${item.onHand}`,
     });
   }
 
+  const radius = STATION_RADIUS.value;
   const placements = layoutLabels(
     items.map((item) => ({
       id: item.id,
       x: item.x,
-      y: item.y - STATION_RADIUS - 4,
-      width: Math.max(30, item.labelText.length * 7),
-      height: 16,
+      y: isRealCampus.value ? item.y + radius + 14 : item.y - radius - 4,
+      width: Math.max(
+        30,
+        item.labelText.length * (isRealCampus.value ? 9.5 : 7),
+      ),
+      height: 14,
     })),
     { gap: 2, maxSteps: 8 },
   );
@@ -370,6 +911,19 @@ const stationViews = computed<StationView[]>(() => {
   }));
 });
 
+watch(
+  () => [props.focusStationId, props.focusNonce] as const,
+  ([stationId]) => {
+    if (!stationId) {
+      return;
+    }
+    const found = stationViews.value.find((item) => item.id === stationId);
+    if (found) {
+      centerOnPoint(found.x, found.y);
+    }
+  },
+);
+
 const selectedStation = computed(
   () =>
     stationViews.value.find(
@@ -386,20 +940,23 @@ interface StationDetail {
   leader: { x1: number; y1: number; x2: number; y2: number };
 }
 
-const SELECTED_DETAIL_WIDTH = 184;
-const SELECTED_DETAIL_HEIGHT = 88;
+const SELECTED_DETAIL_WIDTH = 196;
+const SELECTED_DETAIL_HEIGHT = 94;
 
+/** 仅在非沉浸模式下渲染 SVG 内部浮窗；沉浸大屏下由右侧滑出抽屉承接详情。 */
 const stationDetail = computed<StationDetail | null>(() => {
+  if (props.immersive) {
+    return null;
+  }
   const station = selectedStation.value;
   if (!station) {
     return null;
   }
-  const view = projection.value;
   const x = Math.min(
-    station.x + 20,
-    Math.max(4, view.viewWidth - SELECTED_DETAIL_WIDTH - 4),
+    station.x + 24,
+    Math.max(8, viewWidth.value - SELECTED_DETAIL_WIDTH - 8),
   );
-  const y = Math.max(4, station.y - SELECTED_DETAIL_HEIGHT - 18);
+  const y = Math.max(8, station.y - SELECTED_DETAIL_HEIGHT - 18);
   return {
     station,
     x,
@@ -415,7 +972,7 @@ const stationDetail = computed<StationDetail | null>(() => {
   };
 });
 
-/* -------------------------------- 选中路线 -------------------------------- */
+/* ------------------------- 激活调度路径（平滑圆角线） ------------------------- */
 
 interface RouteArrow {
   x: number;
@@ -442,31 +999,159 @@ interface RouteBadge {
 }
 
 interface RouteView {
+  tripId: string;
+  color: string;
+  selected: boolean;
+  emptyPath: string;
+  loadedPath: string;
+  loadedArrows: RouteArrow[];
   legs: RouteLeg[];
   badges: RouteBadge[];
 }
 
-const routeView = computed<RouteView | null>(() => {
-  const route = props.selectedTripRoute;
-  if (!route || !props.map) {
-    return null;
+/** 将折线点列转换为带平滑圆角拐点的 SVG Path（二次贝塞尔曲线 Q）。 */
+function buildRoundedPolylinePath(
+  pts: readonly { x: number; y: number }[],
+  radius = 8,
+): string {
+  if (pts.length < 2) {
+    return "";
   }
-  if (route.scenarioVersion !== props.map.scenarioVersion) {
+  if (pts.length === 2) {
+    return `M ${pts[0].x} ${pts[0].y} L ${pts[1].x} ${pts[1].y}`;
+  }
+  const cmds: string[] = [`M ${pts[0].x} ${pts[0].y}`];
+  for (let i = 1; i < pts.length - 1; i += 1) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const next = pts[i + 1];
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    if (d1 < 1 || d2 < 1) {
+      cmds.push(`L ${curr.x} ${curr.y}`);
+      continue;
+    }
+    const r = Math.min(radius, d1 * 0.36, d2 * 0.36);
+    const inX = curr.x - ((curr.x - prev.x) / d1) * r;
+    const inY = curr.y - ((curr.y - prev.y) / d1) * r;
+    const outX = curr.x + ((next.x - curr.x) / d2) * r;
+    const outY = curr.y + ((next.y - curr.y) / d2) * r;
+    cmds.push(
+      `L ${inX.toFixed(1)} ${inY.toFixed(1)} Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${outX.toFixed(1)} ${outY.toFixed(1)}`,
+    );
+  }
+  const last = pts[pts.length - 1];
+  cmds.push(`L ${last.x} ${last.y}`);
+  return cmds.join(" ");
+}
+
+/** 汇总所有需要在地图上展示的激活趟次路线（去重，选中路线置顶）。 */
+const routesToRender = computed<TripRoute[]>(() => {
+  const list: TripRoute[] = [];
+  const seen = new Set<string>();
+  const selectedId = props.selectedTripRoute?.tripId ?? null;
+  if (isRealCampus.value && props.activeTripRoutes.length > 0) {
+    for (const r of props.activeTripRoutes) {
+      if (r.tripId !== selectedId && !seen.has(r.tripId)) {
+        seen.add(r.tripId);
+        list.push(r);
+      }
+    }
+  }
+  if (props.selectedTripRoute && !seen.has(props.selectedTripRoute.tripId)) {
+    seen.add(props.selectedTripRoute.tripId);
+    list.push(props.selectedTripRoute);
+  }
+  return list;
+});
+
+/** 为每条 real-campus 激活路线预展开真实校园道路折线，同时供路线渲染与车辆贴路插值复用。 */
+const expandedRealRoutesByTripId = computed<Map<string, ExpandedRealRoute>>(
+  () => {
+    const out = new Map<string, ExpandedRealRoute>();
+    if (!isRealCampus.value || !props.map) {
+      return out;
+    }
+    const nodes = nodesById.value;
+    for (const route of routesToRender.value) {
+      if (route.scenarioVersion !== props.map.scenarioVersion) {
+        continue;
+      }
+      const expanded = expandRealCampusRoute(route, nodes, projectMapNode);
+      if (expanded) {
+        out.set(route.tripId, expanded);
+      }
+    }
+    return out;
+  },
+);
+
+function buildRouteViewFor(
+  route: TripRoute,
+  selected: boolean,
+): RouteView | null {
+  if (!props.map || route.scenarioVersion !== props.map.scenarioVersion) {
     return null;
   }
   const nodes = nodesById.value;
+  const ownerIndex = props.trucks.findIndex(
+    (truck) => truck.activeTripId === route.tripId,
+  );
+  const routeColor =
+    ownerIndex >= 0
+      ? colorForTruck(props.trucks[ownerIndex], ownerIndex)
+      : "#10B981";
+
+  const badges: RouteBadge[] = [];
+  for (const stop of route.stops) {
+    const mapped = isRealCampus.value
+      ? NUIST_REAL_NODE_COORDS[stop.nodeId]
+      : null;
+    const node = nodes.get(stop.nodeId);
+    const point = mapped ?? (node ? projectMapNode(node) : null);
+    if (!point) {
+      continue;
+    }
+    badges.push({
+      stopNo: stop.stopNo,
+      name: stop.stationName,
+      x: point.x,
+      y: point.y,
+    });
+  }
+
+  if (isRealCampus.value) {
+    const expanded = expandedRealRoutesByTripId.value.get(route.tripId);
+    if (!expanded) {
+      return null;
+    }
+    return {
+      tripId: route.tripId,
+      color: routeColor,
+      selected,
+      emptyPath: buildRoundedPolylinePath(expanded.emptyPoints, 7),
+      loadedPath: buildRoundedPolylinePath(expanded.loadedPoints, 8),
+      loadedArrows: sampleArrowsAlongPolyline(expanded.loadedPoints, 96),
+      legs: [],
+      badges,
+    };
+  }
+
   const points: { x: number; y: number }[] = [];
   for (const nodeId of route.nodeIds) {
     const node = nodes.get(nodeId);
     if (!node) {
       return null;
     }
-    points.push(projection.value.project(node));
+    points.push(projectMapNode(node));
   }
   const pickupIndex = Math.min(
     Math.max(route.pickupNodeIndex ?? 0, 0),
     Math.max(points.length - 1, 0),
   );
+  const emptyPts = points.slice(0, pickupIndex + 1);
+  const loadedPts = points.slice(pickupIndex);
+
   const legs: RouteLeg[] = [];
   for (let index = 0; index < points.length - 1; index += 1) {
     const from = points[index];
@@ -494,31 +1179,48 @@ const routeView = computed<RouteView | null>(() => {
     });
   }
 
-  const badges: RouteBadge[] = [];
-  for (const stop of route.stops) {
-    const node = nodes.get(stop.nodeId);
-    if (!node) {
-      continue;
+  return {
+    tripId: route.tripId,
+    color: routeColor,
+    selected,
+    emptyPath: buildRoundedPolylinePath(emptyPts, 16),
+    loadedPath: buildRoundedPolylinePath(loadedPts, 18),
+    loadedArrows: [],
+    legs,
+    badges,
+  };
+}
+
+const routeViews = computed<RouteView[]>(() => {
+  const selectedId = props.selectedTripRoute?.tripId ?? null;
+  const views: RouteView[] = [];
+  for (const r of routesToRender.value) {
+    const view = buildRouteViewFor(
+      r,
+      selectedId === null ? true : r.tripId === selectedId,
+    );
+    if (view) {
+      views.push(view);
     }
-    const point = projection.value.project(node);
-    badges.push({
-      stopNo: stop.stopNo,
-      name: stop.stationName,
-      x: point.x,
-      y: point.y,
-    });
   }
-  return { legs, badges };
+  return views;
 });
+
+const routeView = computed<RouteView | null>(
+  () => routeViews.value[routeViews.value.length - 1] ?? null,
+);
 
 /* --------------------------------- 调度车 -------------------------------- */
 
 interface TruckView {
   id: string;
   code: string;
+  shortNo: string;
+  color: string;
   state: TruckState;
   stateLabel: string;
   cargo: number;
+  capacity: number;
   x: number;
   y: number;
   blocked: boolean;
@@ -530,31 +1232,59 @@ interface TruckView {
   ariaLabel: string;
 }
 
+const effectiveNodesForInterpolation = computed<MapNode[]>(() => {
+  if (!props.map) {
+    return [];
+  }
+  if (!isRealCampus.value) {
+    return props.map.nodes;
+  }
+  return props.map.nodes.map((node) => {
+    const mapped = NUIST_REAL_NODE_COORDS[node.id];
+    return mapped ? { ...node, x: mapped.x, y: mapped.y } : node;
+  });
+});
+
 const truckViews = computed<TruckView[]>(() => {
   if (!props.map) {
     return [];
   }
   const nodes = nodesById.value;
-  const route = props.selectedTripRoute;
+  const routeByTripId = new Map<string, TripRoute>();
+  for (const r of routesToRender.value) {
+    routeByTripId.set(r.tripId, r);
+  }
   const views: TruckView[] = [];
-  for (const truck of props.trucks) {
+  props.trucks.forEach((truck, index) => {
+    const mappedDirect = isRealCampus.value
+      ? NUIST_REAL_NODE_COORDS[truck.nodeCode]
+      : null;
     const node = nodes.get(truck.nodeCode);
-    let x = node ? projection.value.project(node).x : null;
-    let y = node ? projection.value.project(node).y : null;
+    let x = mappedDirect
+      ? mappedDirect.x
+      : node
+        ? projectMapNode(node).x
+        : null;
+    let y = mappedDirect
+      ? mappedDirect.y
+      : node
+        ? projectMapNode(node).y
+        : null;
     let snapped = false;
     let stale = false;
     let lastConfirmedAt: string | null = null;
 
+    const truckRoute =
+      truck.activeTripId !== null && truck.activeTripId !== undefined
+        ? (routeByTripId.get(truck.activeTripId) ?? null)
+        : null;
     const followsRoute =
-      route !== null &&
-      route.scenarioVersion === props.map.scenarioVersion &&
-      truck.activeTripId !== null &&
-      truck.activeTripId !== undefined &&
-      truck.activeTripId === route.tripId;
-    if (followsRoute && route) {
+      truckRoute !== null &&
+      truckRoute.scenarioVersion === props.map!.scenarioVersion;
+    if (followsRoute && truckRoute) {
       const position = resolveTruckPosition({
-        route,
-        nodes: props.map.nodes,
+        route: truckRoute,
+        nodes: effectiveNodesForInterpolation.value,
         stage: stageForTruckState(truck.state),
         baseSimAt: props.routeCapturedAt,
         simAt: props.simAt,
@@ -564,13 +1294,32 @@ const truckViews = computed<TruckView[]>(() => {
         fallbackNodeId: truck.nodeCode,
         lastConfirmedAt: props.routeCapturedAt ?? props.simAt,
       });
-      if (position.x !== null && position.y !== null) {
-        const projected = projection.value.project({
-          x: position.x,
-          y: position.y,
-        });
-        x = projected.x;
-        y = projected.y;
+      if (isRealCampus.value && !position.stale) {
+        const expanded = expandedRealRoutesByTripId.value.get(
+          truckRoute.tripId,
+        );
+        const onRoad = expanded
+          ? pointOnRealRouteAtDistance(truckRoute, expanded, position.distanceM)
+          : null;
+        if (onRoad) {
+          x = onRoad.x;
+          y = onRoad.y;
+        } else if (position.x !== null && position.y !== null) {
+          x = position.x;
+          y = position.y;
+        }
+      } else if (position.x !== null && position.y !== null) {
+        if (isRealCampus.value) {
+          x = position.x;
+          y = position.y;
+        } else {
+          const projected = projection.value.project({
+            x: position.x,
+            y: position.y,
+          });
+          x = projected.x;
+          y = projected.y;
+        }
       }
       snapped = position.snapped;
       stale = position.stale;
@@ -578,7 +1327,7 @@ const truckViews = computed<TruckView[]>(() => {
     }
 
     if (x === null || y === null) {
-      continue;
+      return;
     }
     const blocked = truck.state === "BLOCKED";
     const stateLabel = TRUCK_STATE_LABEL[truck.state];
@@ -590,9 +1339,12 @@ const truckViews = computed<TruckView[]>(() => {
     views.push({
       id: truck.id,
       code: truck.code,
+      shortNo: shortTruckLabel(truck, index),
+      color: colorForTruck(truck, index),
       state: truck.state,
       stateLabel,
       cargo: truck.cargo,
+      capacity: truck.capacity,
       x,
       y,
       blocked,
@@ -607,13 +1359,15 @@ const truckViews = computed<TruckView[]>(() => {
           ? `调度车 ${truck.code}，${stateLabel}，载货 ${truck.cargo} 辆，缺少路线数据，停在最后确认节点，确认时间 ${lastConfirmedAt ?? "未知"}`
           : `调度车 ${truck.code}，${stateLabel}，载货 ${truck.cargo} 辆，容量 ${truck.capacity} 辆`,
     });
-  }
+  });
   return views;
 });
 
-const svgStyle = computed(() => ({
-  aspectRatio: `${projection.value.viewWidth} / ${projection.value.viewHeight}`,
-}));
+const svgStyle = computed(() =>
+  props.immersive
+    ? {}
+    : { aspectRatio: `${viewWidth.value} / ${viewHeight.value}` },
+);
 
 const CAMPUS_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Shanghai",
@@ -623,7 +1377,6 @@ const CAMPUS_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   hour12: false,
 });
 
-/** 按校园时区 Asia/Shanghai 格式化 ISO 8601 时刻为 HH:mm:ss，用于标注最后确认时刻。 */
 function confirmedTimeLabel(iso: string | null): string | null {
   if (!iso) {
     return null;
@@ -642,372 +1395,1766 @@ function arrowTransform(arrow: RouteArrow): string {
 </script>
 
 <template>
-  <div class="campus-map">
-    <svg
-      v-if="map"
-      class="campus-map-svg"
-      :viewBox="projection.viewBox"
-      preserveAspectRatio="xMidYMid meet"
-      role="group"
-      aria-label="校园离线地图"
-      :style="svgStyle"
-    >
-      <title>校园离线地图：西苑、中苑、东苑，北向上</title>
+  <div class="campus-map" :class="{ 'campus-map--immersive': immersive }">
+    <div v-if="map" class="map-canvas-frame">
+      <svg
+        class="campus-map-svg"
+        :class="{
+          'is-pannable': zoom > 1,
+          'is-dragging': dragging,
+          'is-immersive': immersive,
+        }"
+        :viewBox="activeViewBox"
+        preserveAspectRatio="xMidYMid meet"
+        role="group"
+        aria-label="校园离线地图"
+        :style="svgStyle"
+        @wheel="onMapWheel"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+      >
+        <title>
+          南京信息工程大学浦口校区离线标准地图（西苑、中苑、东苑，北向上）
+        </title>
 
-      <!-- 区域背景 -->
-      <g class="area-layer">
-        <g
-          v-for="area in areaViews"
-          :key="area.code"
-          :data-area-code="area.code"
-        >
-          <rect
-            :x="area.x"
-            :y="area.y"
-            :width="area.width"
-            :height="area.height"
-            :fill="area.fill"
-            stroke="#DDDDDD"
-            stroke-dasharray="6 4"
-          />
-          <text
-            class="area-label"
-            :x="area.labelX"
-            :y="area.labelY"
-            text-anchor="middle"
+        <defs>
+          <filter
+            id="map-card-shadow"
+            x="-14%"
+            y="-14%"
+            width="130%"
+            height="138%"
           >
-            {{ area.name }}
-          </text>
-        </g>
-      </g>
-
-      <!-- 道路层：主干路灰色 4 px，支路 2 px -->
-      <g class="road-layer">
-        <line
-          v-for="road in roadViews"
-          :key="road.key"
-          :data-road-type="road.roadType"
-          :x1="road.x1"
-          :y1="road.y1"
-          :x2="road.x2"
-          :y2="road.y2"
-          :stroke="road.color"
-          :stroke-width="road.width"
-          stroke-linecap="round"
-        />
-      </g>
-
-      <!-- 建筑浅灰底 -->
-      <g class="building-layer">
-        <rect
-          v-for="building in buildingViews"
-          :key="building.id"
-          :data-building-id="building.id"
-          :x="building.x"
-          :y="building.y"
-          :width="building.width"
-          :height="building.height"
-          fill="#E5E5E5"
-          stroke="#D4D4D4"
-          rx="2"
-        >
-          <title>{{ building.name }}</title>
-        </rect>
-      </g>
-
-      <!-- 选中趟次路线：空驶虚线，载货实线 + 方向箭头 + 卸车序号 -->
-      <g v-if="routeView" class="route-layer" data-testid="route-layer">
-        <g
-          v-for="leg in routeView.legs"
-          :key="`${leg.kind}-${leg.index}`"
-          :data-route-leg="leg.kind"
-        >
-          <line
-            :x1="leg.x1"
-            :y1="leg.y1"
-            :x2="leg.x2"
-            :y2="leg.y2"
-            :stroke="leg.kind === 'LOADED' ? '#1D4ED8' : '#525252'"
-            :stroke-width="
-              leg.kind === 'LOADED' ? ROUTE_LOADED_WIDTH : ROUTE_EMPTY_WIDTH
-            "
-            :stroke-dasharray="leg.kind === 'EMPTY' ? '8 6' : undefined"
-            stroke-linecap="round"
-          />
-          <polygon
-            v-if="leg.arrow"
-            data-route-arrow
-            points="-6 -4 5 0 -6 4"
-            fill="#1D4ED8"
-            :transform="arrowTransform(leg.arrow)"
-          />
-        </g>
-        <g
-          v-for="badge in routeView.badges"
-          :key="badge.stopNo"
-          data-stop-badge
-          :data-stop-no="badge.stopNo"
-        >
-          <circle
-            :cx="badge.x"
-            :cy="badge.y"
-            r="9"
-            fill="#1D4ED8"
-            stroke="#FFFFFF"
-            stroke-width="2"
-          />
-          <text
-            class="stop-badge-text"
-            :x="badge.x"
-            :y="badge.y + 4"
-            text-anchor="middle"
-          >
-            {{ badge.stopNo }}
-          </text>
-          <title>卸车次序 {{ badge.stopNo }}：{{ badge.name }}</title>
-        </g>
-      </g>
-
-      <!-- 站点层：位于路线之上 -->
-      <g class="station-layer">
-        <g
-          v-for="station in stationViews"
-          :key="station.id"
-          class="station"
-          :class="{ 'station--selected': station.selected }"
-          :data-station-id="station.id"
-          :data-station-code="station.code"
-          :data-semantics="station.semantics"
-          :data-marker-size="STATION_RADIUS * 2"
-          tabindex="0"
-          role="button"
-          :aria-label="station.ariaLabel"
-          @click="emit('select-station', station.id)"
-          @keydown.enter.prevent="emit('select-station', station.id)"
-          @keydown.space.prevent="emit('select-station', station.id)"
-        >
-          <title>{{ station.ariaLabel }}</title>
-          <!-- 透明点击热区：直径 40 px -->
-          <circle
-            class="station-hit"
-            :cx="station.x"
-            :cy="station.y"
-            :r="STATION_HIT_RADIUS"
-            fill="transparent"
-          />
-          <!-- 非颜色形状：正常圆形，缺车向下三角，积压候选向上三角 -->
-          <circle
-            v-if="station.semantics === 'NORMAL'"
-            class="station-shape station-shape--normal"
-            :cx="station.x"
-            :cy="station.y"
-            :r="STATION_RADIUS"
-            :fill="station.color"
-            stroke="#FFFFFF"
-            stroke-width="2"
-          />
-          <path
-            v-else-if="station.semantics === 'SHORTAGE'"
-            class="station-shape station-shape--shortage"
-            :d="`M ${station.x} ${station.y + STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} Z`"
-            :fill="station.color"
-            stroke="#FFFFFF"
-            stroke-width="3"
-          />
-          <path
-            v-else
-            class="station-shape station-shape--backlog"
-            :d="`M ${station.x} ${station.y - STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} Z`"
-            :fill="station.color"
-            stroke="#FFFFFF"
-            stroke-width="3"
-          />
-          <circle
-            v-if="station.selected"
-            class="station-selection-ring"
-            :cx="station.x"
-            :cy="station.y"
-            :r="STATION_RADIUS + 8"
-            fill="none"
-            stroke="#171717"
-            stroke-width="2"
-          />
-          <g class="station-label" data-station-label>
-            <line
-              v-if="station.label.leader"
-              class="station-leader"
-              :x1="station.label.leader.x1"
-              :y1="station.label.leader.y1"
-              :x2="station.label.leader.x2"
-              :y2="station.label.leader.y2"
-              stroke="#525252"
-              stroke-width="1"
+            <feDropShadow
+              dx="0"
+              dy="2"
+              stdDeviation="2.8"
+              flood-color="#0F172A"
+              flood-opacity="0.12"
             />
+          </filter>
+          <filter
+            id="bubble-shadow"
+            x="-30%"
+            y="-30%"
+            width="160%"
+            height="160%"
+          >
+            <feDropShadow
+              dx="0"
+              dy="1.5"
+              stdDeviation="2"
+              flood-color="#0F172A"
+              flood-opacity="0.11"
+            />
+          </filter>
+        </defs>
+
+        <!-- =================== 真实南信大浦口校区极简高清底图 =================== -->
+        <template v-if="isRealCampus">
+          <rect
+            class="real-canvas-bg"
+            x="-900"
+            y="-400"
+            width="3400"
+            height="1700"
+          />
+
+          <g
+            v-if="showStandardLayer"
+            class="standard-basemap-layer"
+            data-testid="standard-basemap-layer"
+          >
+            <!-- 龙王山与校园绿地公园 -->
+            <path
+              :d="NUIST_LONGWANG_MOUNTAIN"
+              fill="#DFEFE0"
+              stroke="#CAE1CB"
+              stroke-width="1.2"
+            />
+            <path :d="NUIST_WEST_GREEN_BELT" fill="#E6F2E5" opacity="0.82" />
+            <path :d="NUIST_EAST_PARK_BELT" fill="#E3F0E3" opacity="0.88" />
+            <path
+              v-for="(park, idx) in NUIST_PARKS"
+              :key="`park-${idx}`"
+              :d="park.d"
+              fill="#E4F1E3"
+              stroke="#CFE3CD"
+              stroke-width="0.9"
+            />
+
+            <!-- 校园广场、停车场与林荫行道树 -->
+            <path
+              v-for="(plaza, idx) in NUIST_PLAZAS"
+              :key="`plaza-${idx}`"
+              :d="plaza.d"
+              fill="#F1EEE6"
+              stroke="#DDD7C8"
+              stroke-width="0.9"
+            />
+            <path
+              v-for="(pkg, idx) in NUIST_PARKINGS"
+              :key="`pkg-${idx}`"
+              :d="pkg"
+              fill="#E6ECF2"
+              stroke="#D0D9E4"
+              stroke-width="0.7"
+            />
+            <path
+              v-for="(tree, idx) in NUIST_TREE_ROWS"
+              :key="`tree-${idx}`"
+              :d="tree"
+              fill="none"
+              stroke="#A3D1AA"
+              stroke-width="3.2"
+              stroke-dasharray="2.5 5.5"
+              stroke-linecap="round"
+              opacity="0.65"
+            />
+
+            <!-- 24 处真实运动场、球场与三苑标准椭圆田径场 -->
+            <path
+              v-for="(pitch, idx) in NUIST_PITCHES"
+              :key="`pitch-${idx}`"
+              :d="pitch.d"
+              :fill="
+                pitch.kind === 'track'
+                  ? '#EBD8C8'
+                  : pitch.kind === 'court'
+                    ? '#D2E7E1'
+                    : '#D3EAD0'
+              "
+              :stroke="
+                pitch.kind === 'track'
+                  ? '#D8B9A0'
+                  : pitch.kind === 'court'
+                    ? '#B2D5CB'
+                    : '#BBDAB6'
+              "
+              stroke-width="0.9"
+            />
+            <g
+              v-for="track in NUIST_ATHLETIC_TRACKS"
+              :key="track.name"
+              :transform="`rotate(${track.angle} ${track.cx} ${track.cy})`"
+            >
+              <rect
+                :x="track.cx - track.rx"
+                :y="track.cy - track.ry"
+                :width="track.rx * 2"
+                :height="track.ry * 2"
+                :rx="track.rx"
+                fill="#E8C7B2"
+                stroke="#D4AB92"
+                stroke-width="1"
+              />
+              <rect
+                :x="track.cx - track.rx * 0.68"
+                :y="track.cy - track.ry * 0.72"
+                :width="track.rx * 1.36"
+                :height="track.ry * 1.44"
+                :rx="track.rx * 0.62"
+                fill="#CCE6C5"
+                stroke="#FFFFFF"
+                stroke-width="0.8"
+                stroke-opacity="0.85"
+              />
+              <line
+                :x1="track.cx - track.rx * 0.64"
+                :y1="track.cy"
+                :x2="track.cx + track.rx * 0.64"
+                :y2="track.cy"
+                stroke="#FFFFFF"
+                stroke-width="0.7"
+                stroke-opacity="0.8"
+              />
+            </g>
+
+            <!-- 真实水系：天鹅湖水系、藕舫园、板滨河 -->
+            <path
+              :d="NUIST_SWAN_LAKE_CHANNEL"
+              fill="#D0E8F8"
+              stroke="#9FCBE8"
+              stroke-width="1.3"
+            />
+            <path
+              v-for="(water, idx) in NUIST_WATERS"
+              :key="`water-${idx}`"
+              :d="water.d"
+              fill="#D0E8F8"
+              stroke="#9FCBE8"
+              stroke-width="1.2"
+            />
+            <path
+              v-for="(way, idx) in NUIST_WATERWAYS"
+              :key="`ww-${idx}`"
+              :d="way.d"
+              fill="none"
+              stroke="#A8D3EE"
+              stroke-width="3.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+
+            <!-- 五级真实校内与周边路网（步行道 -> 支路 -> 校内主干道 -> 城市干道 -> 快速路，零蜘蛛网虚线） -->
+            <g class="real-roads-footways">
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_FOOTWAYS"
+                :key="`rf-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#E5E9EF"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </g>
+
+            <g class="real-roads-service">
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_SERVICE"
+                :key="`rs-c-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#D8E0E8"
+                stroke-width="4.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_SERVICE"
+                :key="`rs-f-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#FFFFFF"
+                stroke-width="2.9"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </g>
+
+            <g class="real-roads-campus">
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_CAMPUS"
+                :key="`rc-c-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#CBD5E1"
+                stroke-width="6.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_CAMPUS"
+                :key="`rc-f-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#FFFFFF"
+                stroke-width="4.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </g>
+
+            <!-- 跨水桥梁护栏标识 -->
+            <g class="real-bridges">
+              <line
+                v-for="bridge in NUIST_BRIDGES"
+                :key="bridge.name"
+                :x1="bridge.x1"
+                :y1="bridge.y1"
+                :x2="bridge.x2"
+                :y2="bridge.y2"
+                stroke="#B8C4D4"
+                stroke-width="7.2"
+                stroke-linecap="butt"
+              />
+              <line
+                v-for="bridge in NUIST_BRIDGES"
+                :key="`${bridge.name}-deck`"
+                :x1="bridge.x1"
+                :y1="bridge.y1"
+                :x2="bridge.x2"
+                :y2="bridge.y2"
+                stroke="#FFFFFF"
+                stroke-width="4.6"
+                stroke-linecap="butt"
+              />
+            </g>
+
+            <!-- 城市主干道：万家坝路、龙山北路、盘城新街 -->
+            <g class="real-roads-main">
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_MAIN"
+                :key="`rm-c-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#C8D2DE"
+                stroke-width="10.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_MAIN"
+                :key="`rm-f-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#FFFFFF"
+                stroke-width="7.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </g>
+
+            <!-- 江北大道快速路（G205） -->
+            <g class="real-roads-express">
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_MAJOR"
+                :key="`re-c-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#E4C782"
+                stroke-width="15"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                v-for="(d, idx) in NUIST_HIGHWAYS_MAJOR"
+                :key="`re-f-${idx}`"
+                :d="d"
+                fill="none"
+                stroke="#FDF1CD"
+                stroke-width="11.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </g>
+          </g>
+
+          <!-- 可选 200 米参考坐标网 -->
+          <g
+            v-if="showGrid"
+            class="metric-grid-layer"
+            data-testid="metric-grid-layer"
+          >
+            <g v-for="grid in realGridLines" :key="grid.key">
+              <line
+                :x1="grid.x1"
+                :y1="grid.y1"
+                :x2="grid.x2"
+                :y2="grid.y2"
+                stroke="#94A3B8"
+                stroke-width="0.8"
+                stroke-dasharray="4 6"
+                stroke-opacity="0.45"
+              />
+              <text
+                v-if="grid.label && grid.labelX && grid.labelY"
+                class="grid-label"
+                :x="grid.labelX"
+                :y="grid.labelY"
+              >
+                {{ grid.label }}
+              </text>
+            </g>
+          </g>
+
+          <!-- 东、中、西三苑 166 栋分类建筑轮廓（宿舍/教学/公共设施分色） -->
+          <g v-if="showBuildings" class="real-building-layer">
+            <path
+              v-for="(b, idx) in NUIST_BUILDINGS"
+              :key="`rb-${idx}`"
+              :d="b.d"
+              :fill="REAL_BUILDING_STYLE[b.kind].fill"
+              :stroke="REAL_BUILDING_STYLE[b.kind].stroke"
+              :opacity="REAL_BUILDING_STYLE[b.kind].opacity ?? 1"
+              stroke-width="0.9"
+              stroke-linejoin="round"
+            >
+              <title v-if="b.n">{{ b.n }}</title>
+            </path>
+          </g>
+
+          <!-- 真实路名、三苑细粒度建筑地标与区域水印 -->
+          <g v-if="showStandardLayer" class="real-annotation-layer">
             <text
-              :x="station.label.x + station.label.width / 2"
-              :y="station.label.y + 12"
+              v-for="(label, idx) in NUIST_ROAD_LABELS"
+              :key="`rlabel-${idx}`"
+              class="road-name-label"
+              :x="label.x"
+              :y="label.y"
+              :transform="`rotate(${label.angle} ${label.x} ${label.y})`"
               text-anchor="middle"
             >
-              {{ station.labelText }}
+              {{ label.text }}
+            </text>
+            <text
+              v-for="(bl, idx) in NUIST_BUILDING_LABELS"
+              :key="`blabel-${idx}`"
+              class="building-micro-label"
+              :x="bl.x"
+              :y="bl.y"
+              text-anchor="middle"
+            >
+              {{ bl.text }}
+            </text>
+            <text
+              v-for="(poi, idx) in NUIST_POI_LABELS"
+              :key="`poi-${idx}`"
+              class="basemap-poi-label"
+              :class="`basemap-poi-label--${poi.kind}`"
+              :x="poi.x"
+              :y="poi.y"
+              text-anchor="middle"
+            >
+              {{ poi.text }}
+            </text>
+            <g
+              v-for="area in NUIST_AREA_LABELS"
+              :key="area.code"
+              :data-area-code="area.code"
+            >
+              <text
+                class="zone-watermark"
+                :x="area.x"
+                :y="area.y"
+                text-anchor="middle"
+              >
+                {{ area.name }}
+              </text>
+              <text
+                class="zone-watermark-sub"
+                :x="area.x"
+                :y="area.y + 13"
+                text-anchor="middle"
+              >
+                {{ area.sub }}
+              </text>
+            </g>
+          </g>
+        </template>
+
+        <!-- =================== 兼容 schematic 模式（2440×760） =================== -->
+        <template v-else>
+          <rect
+            x="0"
+            y="0"
+            :width="projection.viewWidth"
+            :height="projection.viewHeight"
+            fill="#EEF1EE"
+          />
+
+          <g class="area-layer">
+            <g
+              v-for="area in areaViews"
+              :key="area.code"
+              :data-area-code="area.code"
+            >
+              <rect
+                :x="area.x"
+                :y="area.y"
+                :width="area.width"
+                :height="area.height"
+                :fill="area.fill"
+                stroke="#D5DDD5"
+                stroke-width="1.5"
+                stroke-dasharray="8 5"
+              />
+              <text
+                class="area-label"
+                :x="area.labelX"
+                :y="area.labelY"
+                text-anchor="middle"
+              >
+                {{ area.name }}
+              </text>
+            </g>
+          </g>
+
+          <g
+            v-if="showStandardLayer && baseLayer"
+            class="standard-basemap-layer"
+            data-testid="standard-basemap-layer"
+          >
+            <rect
+              :x="baseLayer.campusOutline.x"
+              :y="baseLayer.campusOutline.y"
+              :width="baseLayer.campusOutline.width"
+              :height="baseLayer.campusOutline.height"
+              fill="none"
+              stroke="#C3CDC4"
+              stroke-width="2"
+              rx="10"
+            />
+            <g class="park-layer">
+              <g
+                v-for="park in baseLayer.parks"
+                :key="park.id"
+                :data-basemap-feature="park.id"
+              >
+                <polygon
+                  :points="park.points"
+                  fill="#E3EFE0"
+                  stroke="#C8DEC4"
+                  stroke-width="1.5"
+                  stroke-linejoin="round"
+                />
+                <text
+                  v-if="park.label && park.labelX && park.labelY"
+                  class="basemap-poi-label basemap-poi-label--park"
+                  :x="park.labelX"
+                  :y="park.labelY"
+                  text-anchor="middle"
+                >
+                  {{ park.label }}
+                </text>
+              </g>
+            </g>
+            <g class="plaza-layer">
+              <g
+                v-for="plaza in baseLayer.plazas"
+                :key="plaza.id"
+                :data-basemap-feature="plaza.id"
+              >
+                <polygon
+                  :points="plaza.points"
+                  fill="#EFECE2"
+                  stroke="#DCD6C6"
+                  stroke-width="1.5"
+                  stroke-linejoin="round"
+                />
+                <text
+                  v-if="plaza.label && plaza.labelX && plaza.labelY"
+                  class="basemap-poi-label basemap-poi-label--plaza"
+                  :x="plaza.labelX"
+                  :y="plaza.labelY"
+                  text-anchor="middle"
+                >
+                  {{ plaza.label }}
+                </text>
+              </g>
+            </g>
+            <g class="sports-layer">
+              <g
+                v-for="field in baseLayer.sportsFields"
+                :key="field.id"
+                :data-basemap-feature="field.id"
+              >
+                <rect
+                  :x="field.cx - field.rx"
+                  :y="field.cy - field.ry"
+                  :width="field.rx * 2"
+                  :height="field.ry * 2"
+                  :rx="field.ry"
+                  fill="#E7C8B5"
+                  stroke="#D4AE97"
+                  stroke-width="1.5"
+                />
+                <rect
+                  :x="field.cx - field.innerRx"
+                  :y="field.cy - field.innerRy"
+                  :width="field.innerRx * 2"
+                  :height="field.innerRy * 2"
+                  :rx="field.innerRy"
+                  fill="#CEE6C7"
+                  stroke="#FFFFFF"
+                  stroke-width="1.5"
+                  stroke-opacity="0.75"
+                />
+                <text
+                  class="basemap-poi-label basemap-poi-label--park"
+                  :x="field.cx"
+                  :y="field.cy + 4"
+                  text-anchor="middle"
+                >
+                  {{ field.label }}
+                </text>
+              </g>
+            </g>
+            <g class="water-layer">
+              <g
+                v-for="water in baseLayer.waters"
+                :key="water.id"
+                :data-basemap-feature="water.id"
+              >
+                <polygon
+                  :points="water.points"
+                  fill="#D4EBF8"
+                  stroke="#9AC6E3"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                />
+                <text
+                  v-if="water.label && water.labelX && water.labelY"
+                  class="basemap-poi-label basemap-poi-label--water"
+                  :x="water.labelX"
+                  :y="water.labelY"
+                  text-anchor="middle"
+                >
+                  {{ water.label }}
+                </text>
+              </g>
+            </g>
+          </g>
+
+          <g
+            v-if="showGrid && baseLayer"
+            class="metric-grid-layer"
+            data-testid="metric-grid-layer"
+          >
+            <g v-for="grid in baseLayer.gridLines" :key="grid.key">
+              <line
+                :x1="grid.x1"
+                :y1="grid.y1"
+                :x2="grid.x2"
+                :y2="grid.y2"
+                stroke="#B8C2BA"
+                stroke-width="1"
+                stroke-dasharray="4 6"
+                stroke-opacity="0.65"
+              />
+              <text
+                v-if="grid.label && grid.labelX && grid.labelY"
+                class="grid-label"
+                :x="grid.labelX"
+                :y="grid.labelY"
+              >
+                {{ grid.label }}
+              </text>
+            </g>
+          </g>
+
+          <g v-if="showStandardLayer" class="road-casing-layer">
+            <line
+              v-for="road in roadViews"
+              :key="`casing-${road.key}`"
+              :x1="road.x1"
+              :y1="road.y1"
+              :x2="road.x2"
+              :y2="road.y2"
+              stroke="#C7CDD4"
+              :stroke-width="road.casingWidth"
+              stroke-linecap="round"
+            />
+            <line
+              v-for="road in roadViews"
+              :key="`fill-${road.key}`"
+              :x1="road.x1"
+              :y1="road.y1"
+              :x2="road.x2"
+              :y2="road.y2"
+              :stroke="road.innerColor"
+              :stroke-width="road.innerWidth"
+              stroke-linecap="round"
+            />
+          </g>
+
+          <g class="road-layer">
+            <line
+              v-for="road in roadViews"
+              :key="road.key"
+              :data-road-type="road.roadType"
+              :x1="road.x1"
+              :y1="road.y1"
+              :x2="road.x2"
+              :y2="road.y2"
+              :stroke="showStandardLayer ? '#D6DBE1' : road.color"
+              :stroke-width="road.width"
+              stroke-linecap="round"
+            />
+          </g>
+
+          <g v-if="showStandardLayer" class="road-annotation-layer">
+            <circle
+              v-for="junction in junctionViews"
+              :key="junction.id"
+              :cx="junction.x"
+              :cy="junction.y"
+              r="4.5"
+              fill="#FFFFFF"
+              stroke="#A8B1BC"
+              stroke-width="1.5"
+            />
+            <text
+              v-for="label in baseLayer?.roadLabels ?? []"
+              :key="label.id"
+              class="road-name-label"
+              :x="label.x"
+              :y="label.y"
+              :transform="`rotate(${label.angle} ${label.x} ${label.y})`"
+              text-anchor="middle"
+            >
+              {{ label.text }}
             </text>
           </g>
-        </g>
-      </g>
 
-      <!-- 选中站点详情：站名、容量、目标、预留与净缺口 -->
-      <g
-        v-if="stationDetail"
-        class="station-detail"
-        data-testid="station-detail"
-      >
-        <line
-          :x1="stationDetail.leader.x1"
-          :y1="stationDetail.leader.y1"
-          :x2="stationDetail.leader.x2"
-          :y2="stationDetail.leader.y2"
-          stroke="#525252"
-          stroke-width="1"
-        />
-        <rect
-          :x="stationDetail.x"
-          :y="stationDetail.y"
-          :width="stationDetail.width"
-          :height="stationDetail.height"
-          rx="8"
-          fill="#FFFFFF"
-          stroke="#8A8A8A"
-        />
-        <text
-          class="detail-title"
-          :x="stationDetail.x + 12"
-          :y="stationDetail.y + 20"
-        >
-          {{ stationDetail.station.name }}
-        </text>
-        <text :x="stationDetail.x + 12" :y="stationDetail.y + 38">
-          容量 {{ stationDetail.station.capacity }} · 目标
-          {{ stationDetail.station.target }}
-        </text>
-        <text :x="stationDetail.x + 12" :y="stationDetail.y + 56">
-          预留 出 {{ stationDetail.station.reservedOut }} / 入
-          {{ stationDetail.station.reservedIn }}
-        </text>
-        <text
-          class="detail-gap"
-          :x="stationDetail.x + 12"
-          :y="stationDetail.y + 76"
-          :fill="stationDetail.station.color"
-        >
-          净缺口 {{ stationDetail.station.gap }} 辆
-        </text>
-      </g>
+          <g v-if="showBuildings" class="building-layer">
+            <g
+              v-for="building in buildingViews"
+              :key="building.id"
+              :data-building-id="building.id"
+              :data-building-kind="building.kind"
+            >
+              <title>{{ building.name }}</title>
+              <rect
+                :x="building.x + 2.5"
+                :y="building.y + 3"
+                :width="building.width"
+                :height="building.height"
+                fill="#CBD2D9"
+                fill-opacity="0.55"
+                rx="3"
+              />
+              <rect
+                :x="building.x"
+                :y="building.y"
+                :width="building.width"
+                :height="building.height"
+                :fill="building.kind === 'civic' ? '#E4E7EC' : '#ECEEF2'"
+                stroke="#BFC6CF"
+                stroke-width="1.5"
+                rx="3"
+              />
+            </g>
+          </g>
 
-      <!-- 调度车层：车号、状态、载货数；故障用感叹号与冻结文字 -->
-      <g class="truck-layer">
+          <g v-if="showStandardLayer && depotViews.length" class="depot-layer">
+            <g
+              v-for="depot in depotViews"
+              :key="depot.id"
+              :data-depot-id="depot.id"
+            >
+              <rect
+                :x="depot.x - 14"
+                :y="depot.y - 8"
+                width="28"
+                height="16"
+                rx="4"
+                fill="#FFFFFF"
+                stroke="#94A3B8"
+                stroke-width="1.3"
+              />
+              <text
+                class="depot-label"
+                :x="depot.x"
+                :y="depot.y + 3.5"
+                text-anchor="middle"
+              >
+                {{ depot.id }}
+              </text>
+              <title>调度车库 {{ depot.id }}</title>
+            </g>
+          </g>
+        </template>
+
+        <!-- =================== 仅激活调度趟次的真实贴路动态路径层 =================== -->
         <g
-          v-for="truck in truckViews"
-          :key="truck.id"
-          class="truck"
-          :class="{ 'truck--blocked': truck.blocked }"
-          :data-truck-id="truck.id"
-          :data-truck-code="truck.code"
-          :data-truck-state="truck.state"
-          :data-semantics="truck.semantics"
-          tabindex="0"
-          role="button"
-          :aria-label="truck.ariaLabel"
-          @click="emit('select-truck', truck.id)"
-          @keydown.enter.prevent="emit('select-truck', truck.id)"
-          @keydown.space.prevent="emit('select-truck', truck.id)"
+          v-if="routeViews.length > 0"
+          class="route-layer"
+          data-testid="route-layer"
         >
-          <title>{{ truck.ariaLabel }}</title>
-          <g :transform="`translate(${truck.x} ${truck.y})`">
-            <rect
-              x="-24"
-              y="-13"
-              width="48"
-              height="26"
-              rx="6"
-              fill="#FFFFFF"
-              :stroke="truck.blocked ? '#86198F' : '#1D4ED8'"
+          <!-- real-campus：1~3 条激活车辆路线严格沿真实校内道路折线渲染 -->
+          <template v-if="isRealCampus">
+            <g
+              v-for="rv in routeViews"
+              :key="rv.tripId"
+              :opacity="rv.selected ? 1 : 0.72"
+            >
+              <g v-if="rv.emptyPath" data-route-leg="EMPTY">
+                <path
+                  :d="rv.emptyPath"
+                  fill="none"
+                  stroke="#64748B"
+                  :stroke-width="ROUTE_EMPTY_WIDTH"
+                  stroke-dasharray="6 5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </g>
+              <g v-if="rv.loadedPath" data-route-leg="LOADED">
+                <path
+                  :d="rv.loadedPath"
+                  fill="none"
+                  :stroke="rv.color"
+                  stroke-width="7.5"
+                  stroke-opacity="0.18"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  :d="rv.loadedPath"
+                  fill="none"
+                  :stroke="rv.color"
+                  :stroke-width="ROUTE_LOADED_WIDTH"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  v-if="!reducedMotion && !paused"
+                  class="route-flow-dash"
+                  :d="rv.loadedPath"
+                  fill="none"
+                  stroke="#FFFFFF"
+                  stroke-width="1.6"
+                  stroke-dasharray="5 15"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <polygon
+                  v-for="(arr, idx) in rv.loadedArrows"
+                  :key="`arr-${rv.tripId}-${idx}`"
+                  data-route-arrow
+                  points="-4.5 -3.4 4.8 0 -4.5 3.4"
+                  :fill="rv.color"
+                  stroke="#FFFFFF"
+                  stroke-width="0.9"
+                  :transform="arrowTransform(arr)"
+                />
+              </g>
+              <g
+                v-for="badge in rv.badges"
+                :key="`${rv.tripId}-${badge.stopNo}`"
+                data-stop-badge
+                :data-stop-no="badge.stopNo"
+              >
+                <circle
+                  :cx="badge.x + 14"
+                  :cy="badge.y - 14"
+                  r="8.5"
+                  :fill="rv.color"
+                  stroke="#FFFFFF"
+                  stroke-width="2"
+                />
+                <text
+                  class="stop-badge-text"
+                  :x="badge.x + 14"
+                  :y="badge.y - 14 + 3.5"
+                  text-anchor="middle"
+                >
+                  {{ badge.stopNo }}
+                </text>
+                <title>卸车次序 {{ badge.stopNo }}：{{ badge.name }}</title>
+              </g>
+            </g>
+          </template>
+
+          <!-- schematic 兼容渲染 -->
+          <template v-else-if="routeView">
+            <g class="route-halo-layer" aria-hidden="true">
+              <line
+                v-for="leg in routeView.legs.filter(
+                  (item) => item.kind === 'LOADED',
+                )"
+                :key="`halo-${leg.index}`"
+                :x1="leg.x1"
+                :y1="leg.y1"
+                :x2="leg.x2"
+                :y2="leg.y2"
+                stroke="#DBEAFE"
+                stroke-width="10"
+                stroke-linecap="round"
+              />
+            </g>
+            <g
+              v-for="leg in routeView.legs"
+              :key="`${leg.kind}-${leg.index}`"
+              :data-route-leg="leg.kind"
+            >
+              <line
+                :x1="leg.x1"
+                :y1="leg.y1"
+                :x2="leg.x2"
+                :y2="leg.y2"
+                :stroke="leg.kind === 'LOADED' ? '#1D4ED8' : '#525252'"
+                :stroke-width="
+                  leg.kind === 'LOADED' ? ROUTE_LOADED_WIDTH : ROUTE_EMPTY_WIDTH
+                "
+                :stroke-dasharray="leg.kind === 'EMPTY' ? '8 6' : undefined"
+                stroke-linecap="round"
+              />
+              <polygon
+                v-if="leg.arrow"
+                data-route-arrow
+                points="-7 -5 6 0 -7 5"
+                fill="#1D4ED8"
+                stroke="#FFFFFF"
+                stroke-width="1"
+                :transform="arrowTransform(leg.arrow)"
+              />
+            </g>
+            <g
+              v-for="badge in routeView.badges"
+              :key="badge.stopNo"
+              data-stop-badge
+              :data-stop-no="badge.stopNo"
+            >
+              <circle
+                :cx="badge.x"
+                :cy="badge.y"
+                r="10"
+                fill="#1D4ED8"
+                stroke="#FFFFFF"
+                stroke-width="2"
+              />
+              <text
+                class="stop-badge-text"
+                :x="badge.x"
+                :y="badge.y + 3.5"
+                text-anchor="middle"
+              >
+                {{ badge.stopNo }}
+              </text>
+              <title>卸车次序 {{ badge.stopNo }}：{{ badge.name }}</title>
+            </g>
+          </template>
+        </g>
+
+        <!-- =================== 站点层：real-campus 全圆形气泡节点 =================== -->
+        <g class="station-layer">
+          <g
+            v-for="station in stationViews"
+            :key="station.id"
+            class="station"
+            :class="{ 'station--selected': station.selected }"
+            :data-station-id="station.id"
+            :data-station-code="station.code"
+            :data-semantics="station.semantics"
+            :data-marker-size="STATION_RADIUS * 2"
+            tabindex="0"
+            role="button"
+            :aria-label="station.ariaLabel"
+            @click="emit('select-station', station.id)"
+            @keydown.enter.prevent="emit('select-station', station.id)"
+            @keydown.space.prevent="emit('select-station', station.id)"
+          >
+            <title>{{ station.ariaLabel }}</title>
+            <circle
+              class="station-hit"
+              :cx="station.x"
+              :cy="station.y"
+              :r="STATION_HIT_RADIUS"
+              fill="transparent"
+            />
+
+            <!-- real-campus：彻底告别三角形，全部使用精致圆形气泡节点 -->
+            <template v-if="isRealCampus">
+              <!-- 缺车告警柔和红色脉冲光晕 -->
+              <circle
+                v-if="station.semantics === 'SHORTAGE' && !reducedMotion"
+                class="shortage-pulse-ring"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS + 4"
+                fill="none"
+                stroke="#EF4444"
+                stroke-width="2"
+              />
+              <circle
+                class="station-shape station-bubble"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS"
+                :fill="station.bubble.fill"
+                :stroke="station.bubble.stroke"
+                stroke-width="1.6"
+                filter="url(#bubble-shadow)"
+              />
+              <text
+                class="bubble-ratio-num"
+                :x="station.x"
+                :y="station.y + 3.5"
+                :fill="station.bubble.text"
+                text-anchor="middle"
+              >
+                {{ station.onHand }}/{{ station.capacity }}
+              </text>
+            </template>
+
+            <!-- schematic 兼容模式 -->
+            <template v-else>
+              <circle
+                v-if="station.semantics === 'NORMAL'"
+                class="station-shape station-shape--normal"
+                :cx="station.x"
+                :cy="station.y"
+                :r="STATION_RADIUS"
+                :fill="station.color"
+                stroke="#FFFFFF"
+                stroke-width="3"
+                filter="url(#bubble-shadow)"
+              />
+              <path
+                v-else-if="station.semantics === 'SHORTAGE'"
+                class="station-shape station-shape--shortage"
+                :d="`M ${station.x} ${station.y + STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y - Math.round(STATION_RADIUS * 0.72)} Z`"
+                :fill="station.color"
+                stroke="#FFFFFF"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+                filter="url(#bubble-shadow)"
+              />
+              <path
+                v-else
+                class="station-shape station-shape--backlog"
+                :d="`M ${station.x} ${station.y - STATION_RADIUS} L ${station.x - STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} L ${station.x + STATION_RADIUS} ${station.y + Math.round(STATION_RADIUS * 0.72)} Z`"
+                :fill="station.color"
+                stroke="#FFFFFF"
+                stroke-width="3.5"
+                stroke-linejoin="round"
+                filter="url(#bubble-shadow)"
+              />
+            </template>
+
+            <circle
+              v-if="station.selected"
+              class="station-selection-ring"
+              :cx="station.x"
+              :cy="station.y"
+              :r="STATION_RADIUS + 5"
+              fill="none"
+              stroke="#0F172A"
               stroke-width="2"
             />
-            <text class="truck-code" x="0" y="-2">
-              {{ truck.code }}
-            </text>
-            <text class="truck-state" x="0" y="9">
-              {{ truck.stateLabel }} · {{ truck.cargo }}
-            </text>
+
+            <g class="station-label" data-station-label>
+              <line
+                v-if="station.label.leader"
+                class="station-leader"
+                :x1="station.label.leader.x1"
+                :y1="station.label.leader.y1"
+                :x2="station.label.leader.x2"
+                :y2="station.label.leader.y2"
+                stroke="#94A3B8"
+                stroke-width="0.9"
+              />
+              <text
+                :class="{ 'station-label--real': isRealCampus }"
+                :x="station.label.x + station.label.width / 2"
+                :y="station.label.y + 10"
+                text-anchor="middle"
+              >
+                {{ station.labelText }}
+              </text>
+            </g>
+          </g>
+        </g>
+
+        <!-- 选中站点内嵌详情浮窗（仅非沉浸模式使用） -->
+        <g
+          v-if="stationDetail"
+          class="station-detail"
+          data-testid="station-detail"
+        >
+          <line
+            :x1="stationDetail.leader.x1"
+            :y1="stationDetail.leader.y1"
+            :x2="stationDetail.leader.x2"
+            :y2="stationDetail.leader.y2"
+            stroke="#525252"
+            stroke-width="1.5"
+          />
+          <rect
+            :x="stationDetail.x"
+            :y="stationDetail.y"
+            :width="stationDetail.width"
+            :height="stationDetail.height"
+            rx="10"
+            fill="#FFFFFF"
+            fill-opacity="0.96"
+            stroke="#CBD5E1"
+            stroke-width="1.5"
+            filter="url(#map-card-shadow)"
+          />
+          <text
+            class="detail-title"
+            :x="stationDetail.x + 12"
+            :y="stationDetail.y + 22"
+          >
+            {{ stationDetail.station.name }}
+          </text>
+          <text :x="stationDetail.x + 12" :y="stationDetail.y + 42">
+            容量 {{ stationDetail.station.capacity }} · 目标
+            {{ stationDetail.station.target }}
+          </text>
+          <text :x="stationDetail.x + 12" :y="stationDetail.y + 60">
+            预留 出 {{ stationDetail.station.reservedOut }} / 入
+            {{ stationDetail.station.reservedIn }}
+          </text>
+          <text
+            class="detail-gap"
+            :x="stationDetail.x + 12"
+            :y="stationDetail.y + 80"
+            :fill="stationDetail.station.color"
+          >
+            净缺口 {{ stationDetail.station.gap }} 辆
+          </text>
+        </g>
+
+        <!-- =================== 调度车层：紧凑圆角胶囊标签 =================== -->
+        <g class="truck-layer">
+          <g
+            v-for="truck in truckViews"
+            :key="truck.id"
+            class="truck"
+            :class="{ 'truck--blocked': truck.blocked }"
+            :data-truck-id="truck.id"
+            :data-truck-code="truck.code"
+            :data-truck-state="truck.state"
+            :data-semantics="truck.semantics"
+            tabindex="0"
+            role="button"
+            :aria-label="truck.ariaLabel"
+            @click="emit('select-truck', truck.id)"
+            @keydown.enter.prevent="emit('select-truck', truck.id)"
+            @keydown.space.prevent="emit('select-truck', truck.id)"
+          >
+            <title>{{ truck.ariaLabel }}</title>
+            <g :transform="`translate(${truck.x} ${truck.y})`">
+              <template v-if="isRealCampus">
+                <rect
+                  x="-42"
+                  y="-12"
+                  width="84"
+                  height="24"
+                  rx="12"
+                  fill="#FFFFFF"
+                  :stroke="truck.blocked ? '#86198F' : '#CBD5E1'"
+                  stroke-width="1.2"
+                  filter="url(#map-card-shadow)"
+                />
+                <!-- 迷你货车矢量图标 -->
+                <g transform="translate(-33 -5.5)">
+                  <rect
+                    x="0"
+                    y="1"
+                    width="8.5"
+                    height="6.5"
+                    rx="1.2"
+                    :fill="truck.color"
+                  />
+                  <path
+                    d="M 8.5 2.8 L 11.4 2.8 L 13 5.2 L 13 7.5 L 8.5 7.5 Z"
+                    :fill="truck.color"
+                    opacity="0.85"
+                  />
+                  <g fill="#334155">
+                    <circle cx="2.7" cy="8.5" r="1.4" />
+                    <circle cx="10.7" cy="8.5" r="1.4" />
+                  </g>
+                </g>
+                <text class="truck-pill-text" x="7" y="3.5">
+                  {{ truck.shortNo }} · {{ truck.cargo }}/{{ truck.capacity }}
+                </text>
+                <text
+                  v-if="truck.blocked"
+                  class="fault-mark"
+                  data-testid="fault-indicator"
+                  x="35"
+                  y="3.5"
+                  text-anchor="middle"
+                >
+                  !
+                </text>
+                <text
+                  v-if="truck.stale && truck.staleTimeLabel"
+                  class="truck-stale"
+                  data-testid="truck-stale-time"
+                  x="0"
+                  y="21"
+                >
+                  位置确认于 {{ truck.staleTimeLabel }}
+                </text>
+              </template>
+
+              <!-- schematic 兼容渲染 -->
+              <template v-else>
+                <rect
+                  x="-30"
+                  y="-15"
+                  width="60"
+                  height="30"
+                  rx="8"
+                  fill="#FFFFFF"
+                  fill-opacity="0.96"
+                  :stroke="truck.blocked ? '#86198F' : '#1D4ED8'"
+                  stroke-width="2"
+                  filter="url(#map-card-shadow)"
+                />
+                <text class="truck-code" x="0" y="-2">
+                  {{ truck.code }}
+                </text>
+                <text class="truck-state" x="0" y="10">
+                  {{ truck.stateLabel }} · {{ truck.cargo }}/{{
+                    truck.capacity
+                  }}
+                </text>
+                <text
+                  v-if="truck.stale && truck.staleTimeLabel"
+                  class="truck-stale"
+                  data-testid="truck-stale-time"
+                  x="0"
+                  y="24"
+                >
+                  位置确认于 {{ truck.staleTimeLabel }}
+                </text>
+                <text
+                  v-if="truck.blocked"
+                  class="fault-mark"
+                  data-testid="fault-indicator"
+                  x="21"
+                  y="-3"
+                  text-anchor="middle"
+                >
+                  !
+                </text>
+                <text
+                  v-if="truck.blocked"
+                  class="truck-frozen"
+                  x="0"
+                  y="24"
+                  text-anchor="middle"
+                >
+                  冻结 · 待处置 {{ truck.cargo }} 辆
+                </text>
+              </template>
+            </g>
+          </g>
+        </g>
+
+        <!-- 指北针与真实米制比例尺 -->
+        <g
+          v-if="showStandardLayer && (isRealCampus || baseLayer)"
+          class="map-hud-layer"
+          aria-hidden="true"
+        >
+          <g
+            :transform="`translate(${isRealCampus ? NUIST_REAL_WIDTH - 42 : viewWidth - 46} ${isRealCampus ? 76 : 46})`"
+            data-testid="north-arrow"
+          >
+            <circle
+              cx="0"
+              cy="0"
+              r="16"
+              fill="#FFFFFF"
+              fill-opacity="0.92"
+              stroke="#CBD5E1"
+              stroke-width="1.2"
+            />
+            <polygon points="0,-10 4,3 0,0 -4,3" fill="#0F172A" />
+            <text class="north-label" x="0" y="12.5">N</text>
+          </g>
+
+          <g
+            v-if="!immersive"
+            :transform="`translate(36 ${(isRealCampus ? NUIST_REAL_HEIGHT : viewHeight) - 34})`"
+            data-testid="scale-bar"
+          >
+            <rect
+              x="-8"
+              y="-14"
+              :width="
+                (isRealCampus
+                  ? realScaleBarLength
+                  : (baseLayer?.scaleBarLength ?? 200)) + 16
+              "
+              height="24"
+              rx="6"
+              fill="#FFFFFF"
+              fill-opacity="0.92"
+              stroke="#CBD5E1"
+              stroke-width="1.2"
+            />
+            <path
+              :d="`M 0 -4 L 0 2 L ${isRealCampus ? realScaleBarLength : (baseLayer?.scaleBarLength ?? 200)} 2 L ${isRealCampus ? realScaleBarLength : (baseLayer?.scaleBarLength ?? 200)} -4`"
+              fill="none"
+              stroke="#171717"
+              stroke-width="1.8"
+            />
+            <text class="scale-label" x="0" y="-5">0</text>
             <text
-              v-if="truck.stale && truck.staleTimeLabel"
-              class="truck-stale"
-              data-testid="truck-stale-time"
-              x="0"
-              y="21"
+              class="scale-label scale-label--end"
+              :x="
+                isRealCampus
+                  ? realScaleBarLength
+                  : (baseLayer?.scaleBarLength ?? 200)
+              "
+              y="-5"
             >
-              位置确认于 {{ truck.staleTimeLabel }}
-            </text>
-            <text
-              v-if="truck.blocked"
-              class="fault-mark"
-              data-testid="fault-indicator"
-              x="16"
-              y="-4"
-              text-anchor="middle"
-            >
-              !
-            </text>
-            <text
-              v-if="truck.blocked"
-              class="truck-frozen"
-              x="0"
-              y="21"
-              text-anchor="middle"
-            >
-              冻结 · 待处置 {{ truck.cargo }} 辆
+              200 m
             </text>
           </g>
         </g>
-      </g>
-    </svg>
+      </svg>
+    </div>
+
+    <!-- 沉浸模式：右下角极简缩放、图层与图例浮窗按钮（与底栏解耦） -->
+    <div v-if="map && immersive" class="corner-controls">
+      <div
+        v-if="legendOpen"
+        class="corner-popover"
+        role="region"
+        aria-label="地图图例"
+      >
+        <div class="popover-title">图例说明</div>
+        <div class="legend-grid">
+          <span class="legend-item">
+            <span class="dot dot--normal" />正常站点
+          </span>
+          <span class="legend-item">
+            <span class="dot dot--backlog" />积压候选
+          </span>
+          <span class="legend-item">
+            <span class="dot dot--shortage" />缺车告警
+          </span>
+          <span class="legend-item">
+            <span class="line line--t1" />#01 路径
+          </span>
+          <span class="legend-item">
+            <span class="line line--t2" />#02 路径
+          </span>
+          <span class="legend-item">
+            <span class="line line--t3" />#03 路径
+          </span>
+        </div>
+      </div>
+
+      <div
+        v-if="layerMenuOpen"
+        class="corner-popover"
+        role="group"
+        aria-label="底图图层开关"
+      >
+        <div class="popover-title">底图图层</div>
+        <div class="layer-switches">
+          <button
+            type="button"
+            class="map-tool-btn"
+            :class="{ 'is-active': showStandardLayer }"
+            :aria-pressed="showStandardLayer"
+            data-testid="toggle-standard-layer"
+            @click="showStandardLayer = !showStandardLayer"
+          >
+            <Layers class="tool-icon" aria-hidden="true" />
+            <span>标准底图</span>
+          </button>
+          <button
+            type="button"
+            class="map-tool-btn"
+            :class="{ 'is-active': showBuildings }"
+            :aria-pressed="showBuildings"
+            data-testid="toggle-buildings-layer"
+            @click="showBuildings = !showBuildings"
+          >
+            <Building2 class="tool-icon" aria-hidden="true" />
+            <span>建筑轮廓</span>
+          </button>
+          <button
+            type="button"
+            class="map-tool-btn"
+            :class="{ 'is-active': showGrid }"
+            :aria-pressed="showGrid"
+            data-testid="toggle-grid-layer"
+            @click="showGrid = !showGrid"
+          >
+            <Grid2x2 class="tool-icon" aria-hidden="true" />
+            <span>200m 网格</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="corner-bar" role="toolbar" aria-label="地图视图工具">
+        <button
+          type="button"
+          class="corner-icon-btn"
+          :class="{ 'is-active': legendOpen }"
+          aria-label="切换图例"
+          title="图例"
+          @click="
+            legendOpen = !legendOpen;
+            layerMenuOpen = false;
+          "
+        >
+          <Info class="tool-icon" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="corner-icon-btn"
+          :class="{ 'is-active': layerMenuOpen }"
+          aria-label="切换底图图层"
+          title="图层"
+          @click="
+            layerMenuOpen = !layerMenuOpen;
+            legendOpen = false;
+          "
+        >
+          <Layers class="tool-icon" aria-hidden="true" />
+        </button>
+        <span class="corner-sep" aria-hidden="true" />
+        <button
+          type="button"
+          class="corner-icon-btn"
+          :disabled="zoom <= MIN_ZOOM"
+          aria-label="缩小地图"
+          title="缩小"
+          data-testid="map-zoom-out"
+          @click="zoomOut"
+        >
+          <Minus class="tool-icon" aria-hidden="true" />
+        </button>
+        <span class="zoom-readout numeric">{{ zoomPercent }}</span>
+        <button
+          type="button"
+          class="corner-icon-btn"
+          :disabled="zoom >= MAX_ZOOM"
+          aria-label="放大地图"
+          title="放大"
+          data-testid="map-zoom-in"
+          @click="zoomIn"
+        >
+          <Plus class="tool-icon" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="corner-icon-btn"
+          :disabled="zoom === 1 && panX === 0 && panY === 0"
+          aria-label="重置地图视图"
+          title="重置视图"
+          data-testid="map-zoom-reset"
+          @click="resetView"
+        >
+          <RotateCcw class="tool-icon" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+
+    <!-- 非沉浸模式（调度记录回放 / 单元测试）：常规底部控制栏 -->
+    <div v-else-if="map" class="map-footer">
+      <div class="map-toolbar" role="toolbar" aria-label="地图图层与视图控制">
+        <div class="toolbar-group" role="group" aria-label="底图图层开关">
+          <button
+            type="button"
+            class="map-tool-btn"
+            :class="{ 'is-active': showStandardLayer }"
+            :aria-pressed="showStandardLayer"
+            data-testid="toggle-standard-layer"
+            @click="showStandardLayer = !showStandardLayer"
+          >
+            <Layers class="tool-icon" aria-hidden="true" />
+            <span>标准底图</span>
+          </button>
+          <button
+            type="button"
+            class="map-tool-btn"
+            :class="{ 'is-active': showBuildings }"
+            :aria-pressed="showBuildings"
+            data-testid="toggle-buildings-layer"
+            @click="showBuildings = !showBuildings"
+          >
+            <Building2 class="tool-icon" aria-hidden="true" />
+            <span>建筑</span>
+          </button>
+          <button
+            type="button"
+            class="map-tool-btn"
+            :class="{ 'is-active': showGrid }"
+            :aria-pressed="showGrid"
+            data-testid="toggle-grid-layer"
+            @click="showGrid = !showGrid"
+          >
+            <Grid2x2 class="tool-icon" aria-hidden="true" />
+            <span>200m 网格</span>
+          </button>
+        </div>
+        <div class="toolbar-group" role="group" aria-label="地图缩放控制">
+          <button
+            type="button"
+            class="map-tool-btn map-tool-icon-btn"
+            :disabled="zoom <= MIN_ZOOM"
+            aria-label="缩小地图"
+            data-testid="map-zoom-out"
+            @click="zoomOut"
+          >
+            <Minus class="tool-icon" aria-hidden="true" />
+          </button>
+          <span class="zoom-readout numeric">{{ zoomPercent }}</span>
+          <button
+            type="button"
+            class="map-tool-btn map-tool-icon-btn"
+            :disabled="zoom >= MAX_ZOOM"
+            aria-label="放大地图"
+            data-testid="map-zoom-in"
+            @click="zoomIn"
+          >
+            <Plus class="tool-icon" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="map-tool-btn"
+            :disabled="zoom === 1 && panX === 0 && panY === 0"
+            aria-label="重置地图视图"
+            data-testid="map-zoom-reset"
+            @click="resetView"
+          >
+            <RotateCcw class="tool-icon" aria-hidden="true" />
+            <span>重置</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <p v-else class="map-empty" role="status">校园场景尚未初始化。</p>
   </div>
 </template>
 
 <style scoped>
 .campus-map {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   width: 100%;
   min-width: 0;
-  padding: 24px;
+  padding: 12px;
   box-sizing: border-box;
   background: var(--color-bg);
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-control);
   overflow: hidden;
+}
+
+.campus-map--immersive {
+  height: 100%;
+  min-height: 100%;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: #f1f4f7;
+}
+
+.campus-map--immersive .map-canvas-frame {
+  flex: 1 1 auto;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.map-canvas-frame {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid #dde3dd;
+  border-radius: 8px;
+  background: #f1f4f7;
+}
+
+.real-canvas-bg {
+  fill: #f1f4f7;
 }
 
 .campus-map-svg {
   display: block;
   width: 100%;
   height: auto;
-  background: #ffffff;
+  background: #f1f4f7;
+  user-select: none;
+}
+
+.campus-map-svg.is-immersive {
+  height: 100%;
+}
+
+.campus-map-svg.is-pannable {
+  cursor: grab;
+}
+
+.campus-map-svg.is-dragging {
+  cursor: grabbing;
+}
+
+/* 路径轻微流动动效 */
+.route-flow-dash {
+  animation: route-dash-flow 1.4s linear infinite;
+}
+
+@keyframes route-dash-flow {
+  from {
+    stroke-dashoffset: 20;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 缺车站点柔和红色脉冲光晕 */
+.shortage-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shortage-pulse 2.2s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes shortage-pulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.96);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
 }
 
 .area-label {
-  fill: var(--color-text-muted);
-  font-size: 13px;
+  fill: #4f5d54;
+  font-size: 15px;
   font-weight: var(--font-weight-strong);
+  letter-spacing: 3px;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 4px;
+  stroke-opacity: 0.9;
+  pointer-events: none;
+}
+
+.zone-watermark {
+  fill: #475569;
+  font-size: 16px;
+  font-weight: 700;
   letter-spacing: 2px;
+  opacity: 0.72;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 4px;
+  stroke-opacity: 0.85;
+  pointer-events: none;
+}
+
+.zone-watermark-sub {
+  fill: #64748b;
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.7;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 3px;
+  stroke-opacity: 0.8;
+  pointer-events: none;
+}
+
+.basemap-poi-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 2.5px;
+  stroke-opacity: 0.88;
+}
+
+.basemap-poi-label--water {
+  fill: #3b82f6;
+}
+
+.basemap-poi-label--park {
+  fill: #4b7c50;
+}
+
+.basemap-poi-label--plaza {
+  fill: #7a6d54;
+}
+
+.basemap-poi-label--transit {
+  fill: #2563eb;
+}
+
+.basemap-poi-label--gate {
+  fill: #0f766e;
+}
+
+.building-micro-label {
+  fill: #64748b;
+  font-size: 8.2px;
+  font-weight: 500;
+  opacity: 0.88;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 2.2px;
+  stroke-opacity: 0.9;
+}
+
+.road-name-label {
+  fill: #64748b;
+  font-size: 9.5px;
+  font-weight: 500;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 2.8px;
+}
+
+.grid-label {
+  fill: #64748b;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.depot-label {
+  fill: #475569;
+  font-size: 9px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.north-label {
+  fill: #0f172a;
+  font-size: 9px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+.scale-label {
+  fill: #171717;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-anchor: start;
+}
+
+.scale-label--end {
+  text-anchor: end;
+}
+
+.bubble-ratio-num {
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
 .station-label text {
   fill: var(--color-text);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   paint-order: stroke;
   stroke: #ffffff;
-  stroke-width: 3px;
+  stroke-width: 3.5px;
   pointer-events: none;
+}
+
+.station-label text.station-label--real {
+  font-size: 10px;
+  font-weight: 600;
+  fill: #334155;
+  stroke-width: 3px;
 }
 
 .station-leader {
@@ -1028,8 +3175,8 @@ function arrowTransform(arrow: RouteArrow): string {
 
 .stop-badge-text {
   fill: #ffffff;
-  font-size: 10px;
-  font-weight: var(--font-weight-strong);
+  font-size: 9.5px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -1039,34 +3186,43 @@ function arrowTransform(arrow: RouteArrow): string {
   text-anchor: middle;
 }
 
+.truck-pill-text {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  fill: #0f172a;
+}
+
 .truck-code {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: var(--font-weight-strong);
   fill: var(--color-text);
 }
 
 .truck-state {
-  font-size: 9px;
+  font-size: 8.5px;
   fill: var(--color-text-muted);
 }
 
+.truck--blocked .truck-pill-text,
 .truck--blocked .truck-code {
   fill: #86198f;
 }
 
 .truck-frozen {
-  font-size: 9px;
+  font-size: 8.5px;
+  font-weight: 600;
   fill: #86198f;
 }
 
 .truck-stale {
-  font-size: 9px;
+  font-size: 8.5px;
   fill: var(--color-text-muted);
 }
 
 .fault-mark {
-  font-size: 14px;
-  font-weight: var(--font-weight-strong);
+  font-size: 12px;
+  font-weight: 800;
   fill: #86198f;
 }
 
@@ -1076,18 +3232,219 @@ function arrowTransform(arrow: RouteArrow): string {
   outline-offset: var(--focus-outline-offset);
 }
 
-.station:focus-visible .station-hit,
-.truck:focus-visible rect {
-  stroke: var(--color-transit);
-  stroke-width: 2px;
-}
-
-.station {
-  cursor: pointer;
-}
-
+.station,
 .truck {
   cursor: pointer;
+}
+
+/* 右下角极简浮窗控件 */
+.corner-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.corner-popover {
+  padding: 10px 12px;
+  border: 1px solid rgb(226 232 240 / 85%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px rgb(15 23 42 / 8%);
+}
+
+.popover-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.legend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  gap: 6px 14px;
+  font-size: 11.5px;
+  color: #334155;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  border: 1.5px solid transparent;
+}
+
+.dot--normal {
+  background: #ecfdf5;
+  border-color: #10b981;
+}
+
+.dot--backlog {
+  background: #fffbeb;
+  border-color: #f59e0b;
+}
+
+.dot--shortage {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+
+.line {
+  width: 14px;
+  height: 3px;
+  border-radius: 9999px;
+}
+
+.line--t1 {
+  background: #10b981;
+}
+
+.line--t2 {
+  background: #f59e0b;
+}
+
+.line--t3 {
+  background: #0ea5e9;
+}
+
+.layer-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.corner-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid rgb(226 232 240 / 85%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 6%);
+}
+
+.corner-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.corner-icon-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.corner-icon-btn.is-active {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.corner-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.corner-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: #e2e8f0;
+}
+
+.zoom-readout {
+  min-width: 36px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.map-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid #d4d8df;
+  border-radius: 8px;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.map-tool-btn:hover:not(:disabled) {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.map-tool-btn.is-active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.map-tool-icon-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.tool-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 
 .map-empty {

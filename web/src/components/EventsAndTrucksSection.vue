@@ -529,8 +529,17 @@ select {
 
 .event-table th {
   color: var(--color-text-muted);
-  font-weight: var(--font-weight-regular);
+  font-weight: 500;
   font-size: var(--font-size-caption);
+  background: #fafafa;
+}
+
+.event-table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.event-table tbody tr:hover {
+  background: #fafafa;
 }
 
 .event-table .number-col {
@@ -548,15 +557,20 @@ select {
 
 .enabled-label {
   display: inline-flex;
-  padding: 0 var(--space-2);
+  align-items: center;
+  padding: 2px 10px;
+  border: 1px solid #bbf7d0;
   border-radius: var(--radius-tag);
-  background: var(--color-surface);
+  background: #f0fdf4;
   color: var(--color-normal);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
+  font-weight: 500;
 }
 
 .enabled-label.disabled {
+  border-color: var(--color-divider);
+  background: var(--color-surface);
   color: var(--color-text-muted);
 }
 
@@ -566,13 +580,16 @@ button {
   padding: 0 var(--space-4);
   border-radius: var(--radius-control);
   font: inherit;
-  font-weight: var(--font-weight-strong);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 button.primary {
@@ -581,16 +598,26 @@ button.primary {
   color: var(--color-bg);
 }
 
+button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
+}
+
 button.secondary {
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--control-border-color);
   background: var(--color-bg);
   color: var(--color-text);
 }
 
+button.secondary:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
+}
+
 .error-banner {
   padding: var(--space-3);
-  border: 1px solid var(--color-shortage);
+  border: 1px solid #f5c2be;
   border-radius: var(--radius-control);
+  background: #fef2f2;
   color: var(--color-shortage);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);

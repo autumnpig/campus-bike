@@ -1017,6 +1017,7 @@ onBeforeUnmount(() => {
   padding: var(--space-4);
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-control);
+  background: var(--color-bg);
 }
 
 h2 {
@@ -1070,6 +1071,12 @@ select {
   color: var(--color-text);
   font: inherit;
   font-variant-numeric: tabular-nums;
+  transition: border-color 150ms ease;
+}
+
+input:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: #525252;
 }
 
 button {
@@ -1078,13 +1085,16 @@ button {
   padding: 0 var(--space-4);
   border-radius: var(--radius-control);
   font: inherit;
-  font-weight: var(--font-weight-strong);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 button.primary {
@@ -1093,10 +1103,19 @@ button.primary {
   color: var(--color-bg);
 }
 
+button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
+}
+
 button.secondary {
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--control-border-color);
   background: var(--color-bg);
   color: var(--color-text);
+}
+
+button.secondary:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
 }
 
 .meta,
@@ -1130,8 +1149,17 @@ button.secondary {
 
 .station-table th {
   color: var(--color-text-muted);
-  font-weight: var(--font-weight-regular);
+  font-weight: 500;
   font-size: var(--font-size-caption);
+  background: #fafafa;
+}
+
+.station-table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.station-table tbody tr:hover {
+  background: #fafafa;
 }
 
 .station-table .number-col {
@@ -1139,7 +1167,7 @@ button.secondary {
 }
 
 .station-table tr.selected {
-  background: var(--color-surface);
+  background: #eff6ff;
 }
 
 .station-link {
@@ -1165,11 +1193,19 @@ button.secondary {
 .inventory-readonly {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--space-3);
+  gap: 10px;
   margin: 0;
-  padding: var(--space-3);
-  background: var(--color-surface);
+  padding: 12px;
+  border: 1px solid #eaeaea;
+  background: #fafafa;
   border-radius: var(--radius-control);
+}
+
+.inventory-readonly > div {
+  padding: 8px 10px;
+  border: 1px solid #ececec;
+  border-radius: 8px;
+  background: var(--color-bg);
 }
 
 .inventory-readonly dt {
@@ -1198,8 +1234,9 @@ button.secondary {
 
 .error-banner {
   padding: var(--space-3);
-  border: 1px solid var(--color-shortage);
+  border: 1px solid #f5c2be;
   border-radius: var(--radius-control);
+  background: #fef2f2;
   color: var(--color-shortage);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);

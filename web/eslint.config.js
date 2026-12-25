@@ -23,4 +23,10 @@ export default typescript.config(
       parserOptions: { parser: typescript.parser },
     },
   },
+  {
+    files: ["src/components/ui/**/*.vue"],
+    rules: {
+      "vue/multi-word-component-names": "off",
+    },
+  },
 );

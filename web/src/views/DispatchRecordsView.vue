@@ -1451,6 +1451,7 @@ onBeforeUnmount(() => {
         :trucks="mapTrucks"
         :selected-station-id="selectedMapStationId"
         :selected-trip-route="selectedTripRoute"
+        layout-mode="real-campus"
         :sim-at="mapSimAt"
         :paused="mapPaused"
         :route-captured-at="routeCapturedAt"
@@ -2305,8 +2306,11 @@ button {
   padding: 0 var(--space-4);
   border-radius: var(--radius-control);
   font: inherit;
-  font-weight: var(--font-weight-strong);
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 button.primary {
@@ -2315,15 +2319,24 @@ button.primary {
   color: var(--color-bg);
 }
 
+button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
+}
+
 button.secondary {
-  border: 1px solid var(--color-divider);
+  border: 1px solid var(--control-border-color);
   background: var(--color-bg);
   color: var(--color-text);
 }
 
+button.secondary:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
+}
+
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .inline-btn {
@@ -2381,8 +2394,9 @@ button:disabled {
 
 .error-banner {
   padding: var(--space-3);
-  border: 1px solid var(--color-shortage);
+  border: 1px solid #f5c2be;
   border-radius: var(--radius-control);
+  background: #fef2f2;
   color: var(--color-shortage);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
@@ -2423,7 +2437,16 @@ button:disabled {
 .audit-table th {
   color: var(--color-text-muted);
   font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-regular);
+  font-weight: 500;
+  background: #fafafa;
+}
+
+.plan-table tbody tr:not(.detail-row) {
+  transition: background-color 120ms ease;
+}
+
+.plan-table tbody tr:not(.detail-row):hover {
+  background: #fafafa;
 }
 
 .number-col {
@@ -2433,12 +2456,38 @@ button:disabled {
 .tag {
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--space-2);
+  padding: 2px 10px;
+  border: 1px solid #e5e5e5;
   border-radius: var(--radius-tag);
   background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
+  font-weight: 500;
+}
+
+.tag[data-plan-state="SUCCESS"] {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: var(--color-normal);
+}
+
+.tag[data-plan-state="EXECUTING"] {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: var(--color-transit);
+}
+
+.tag[data-plan-state="PARTIAL_SUCCESS"] {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: var(--color-backlog);
+}
+
+.tag[data-plan-state="FAILED"] {
+  border-color: #f5c2be;
+  background: #fef2f2;
+  color: var(--color-shortage);
 }
 
 .detail-row > td {
@@ -2545,8 +2594,9 @@ button:disabled {
 
 .frozen-panel {
   padding: var(--space-3);
-  border: 1px solid var(--color-fault);
+  border: 1px solid #f0abfc;
   border-radius: var(--radius-control);
+  background: #fdf4ff;
   color: var(--color-fault);
 }
 

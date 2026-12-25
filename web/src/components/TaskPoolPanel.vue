@@ -8,7 +8,9 @@
  * - 写请求超时后记录原 Idempotency-Key，重试沿用原键，禁止换新键重复提交。
  */
 import { computed, ref, watch } from "vue";
+import { PanelLeftClose, Shield } from "lucide-vue-next";
 import { ApiError, ApiTimeoutError } from "../api/client";
+import { Progress } from "./ui/progress";
 import {
   cancelTask,
   createManualTask,
@@ -39,6 +41,7 @@ const props = withDefaults(
     busy?: boolean;
     error?: { message: string; requestId?: string } | null;
     routeNotice?: string | null;
+    collapsible?: boolean;
   }>(),
   {
     stations: () => [],
@@ -48,12 +51,14 @@ const props = withDefaults(
     busy: false,
     error: null,
     routeNotice: null,
+    collapsible: false,
   },
 );
 
 const emit = defineEmits<{
   "select-task": [taskId: string];
   refresh: [];
+  collapse: [];
 }>();
 
 const SOURCE_LABELS: Readonly<Record<Source, string>> = {
@@ -149,6 +154,15 @@ const isTimeoutPending = computed(
 
 const selectedTask = computed(
   () => props.tasks.find((task) => task.id === props.selectedTaskId) ?? null,
+);
+
+/** 当前周期已认领/执行中的调度车搬运量与每仿真分钟 120 辆上限护栏。 */
+const QUOTA_LIMIT = 120;
+const usedQuota = computed(() =>
+  props.tasks.reduce(
+    (sum, task) => sum + task.claimedPending + task.delivered,
+    0,
+  ),
 );
 
 watch(
@@ -419,8 +433,24 @@ async function onSubmitCancel() {
 <template>
   <section class="panel task-pool" aria-labelledby="task-pool-title">
     <div class="pool-head">
-      <h2 id="task-pool-title">任务池</h2>
-      <span v-if="loading" class="pool-loading" role="status">读取中…</span>
+      <div>
+        <h2 id="task-pool-title">统一四级任务池</h2>
+        <p class="pool-sub">Unified Task Pool</p>
+      </div>
+      <div class="pool-head-right">
+        <span v-if="loading" class="pool-loading" role="status">读取中…</span>
+        <span v-else class="pool-count numeric">{{ tasks.length }} 项</span>
+        <button
+          v-if="collapsible"
+          type="button"
+          class="collapse-btn"
+          aria-label="收起任务池"
+          title="收起任务池"
+          @click="emit('collapse')"
+        >
+          <PanelLeftClose class="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
     </div>
 
     <div class="pool-actions" role="group" aria-label="任务池操作">
@@ -629,6 +659,28 @@ async function onSubmitCancel() {
       </li>
     </ol>
     <p v-else class="pool-empty">暂无任务。</p>
+
+    <footer class="quota-guardrail" aria-label="搬运限额护栏">
+      <div class="quota-head">
+        <span class="quota-label">
+          <Shield class="size-3.5 text-[#166534]" aria-hidden="true" />
+          <span>搬运限额护栏</span>
+        </span>
+        <span class="quota-val numeric">
+          {{ usedQuota }} / {{ QUOTA_LIMIT }} 辆/分
+        </span>
+      </div>
+      <Progress
+        :model-value="usedQuota"
+        :max="QUOTA_LIMIT"
+        :indicator-class="
+          usedQuota >= QUOTA_LIMIT * 0.85
+            ? 'bg-[#B42318]'
+            : 'bg-gradient-to-r from-[#10B981] to-[#0EA5E9]'
+        "
+        class="h-1.5"
+      />
+    </footer>
   </section>
 </template>
 
@@ -636,21 +688,71 @@ async function onSubmitCancel() {
 .task-pool {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 10px;
   min-width: 0;
   max-height: 440px;
-  padding: var(--space-4);
+  padding: 14px;
   overflow-y: auto;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
-  background: var(--color-bg);
+  border: 1px solid rgb(226 232 240 / 92%);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 94%);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 7%);
 }
 
 .pool-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.pool-head h2 {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.pool-sub {
+  margin: 1px 0 0;
+  font-size: 11px;
+  line-height: 14px;
+  color: #737373;
+}
+
+.pool-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.collapse-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.pool-count {
+  padding: 2px 8px;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
 }
 
 .pool-loading {
@@ -660,27 +762,43 @@ async function onSubmitCancel() {
 }
 
 .pool-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .pool-actions button,
 .inline-form button {
-  height: var(--control-height);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--control-border-color);
-  border-radius: var(--radius-control);
+  min-height: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d4d8df;
+  border-radius: 9px;
   background: var(--color-bg);
   color: var(--color-text);
   font: inherit;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.pool-actions button:hover:not(:disabled),
+.inline-form button:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: #525252;
 }
 
 .pool-actions button.primary {
   border-color: var(--color-text);
   background: var(--color-text);
   color: var(--color-bg);
+}
+
+.pool-actions button.primary:hover:not(:disabled) {
+  background: #2c2c2c;
 }
 
 .pool-actions button:disabled,
@@ -701,11 +819,11 @@ async function onSubmitCancel() {
 
 .inline-form {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
+  gap: 10px;
+  padding: 12px;
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-control);
-  background: var(--color-surface);
+  background: #fafafa;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
 }
@@ -714,6 +832,7 @@ async function onSubmitCancel() {
   display: grid;
   gap: var(--space-1);
   color: var(--color-text-muted);
+  font-weight: 500;
 }
 
 .inline-form label.checkbox {
@@ -741,7 +860,8 @@ async function onSubmitCancel() {
 
 .notice {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: 8px 12px;
+  border: 1px solid var(--color-divider);
   border-radius: var(--radius-control);
   background: var(--color-surface);
   color: var(--color-text);
@@ -751,18 +871,26 @@ async function onSubmitCancel() {
 }
 
 .notice--success {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
   color: var(--color-normal);
 }
 
 .notice--error {
+  border-color: #f5c2be;
+  background: #fef2f2;
   color: var(--color-shortage);
 }
 
 .notice--timeout {
+  border-color: #fde68a;
+  background: #fffbeb;
   color: var(--color-backlog);
 }
 
 .route-notice {
+  border-color: #fde68a;
+  background: #fffbeb;
   color: var(--color-backlog);
 }
 
@@ -773,7 +901,10 @@ async function onSubmitCancel() {
 
 .task-list {
   display: grid;
-  gap: 0;
+  align-content: start;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 120px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -782,40 +913,62 @@ async function onSubmitCancel() {
 
 .task-item {
   display: flex;
+  align-items: flex-start;
   width: 100%;
+  height: auto;
   min-height: var(--table-row-height);
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-1);
-  border: 0;
-  border-bottom: 1px solid var(--color-divider);
-  background: transparent;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #e7eaef;
+  border-radius: 10px;
+  background: #fafbfc;
   color: inherit;
   font: inherit;
   text-align: left;
+  white-space: normal;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 
 .task-item:hover {
-  background: var(--color-surface);
+  background: #ffffff;
+  border-color: #cbd5e1;
 }
 
 .task-item--selected {
-  background: var(--color-surface);
-  box-shadow: inset 2px 0 0 var(--color-transit);
+  background: #f0f6ff;
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1px rgb(29 78 216 / 14%);
 }
 
 .task-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 9999px;
+  background: var(--color-surface);
   color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.task-item--selected .task-order {
+  background: #1d4ed8;
+  color: #ffffff;
 }
 
 .task-main {
   display: grid;
   min-width: 0;
   flex: 1;
-  gap: 2px;
+  gap: 4px;
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
 }
@@ -824,7 +977,7 @@ async function onSubmitCancel() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   overflow-wrap: anywhere;
 }
 
@@ -839,12 +992,14 @@ async function onSubmitCancel() {
 
 .source-tag,
 .state-tag {
-  padding: 0 var(--space-2);
+  padding: 1px 8px;
+  border: 1px solid #e5e5e5;
   border-radius: var(--radius-tag);
   background: var(--color-surface);
   color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -853,13 +1008,52 @@ async function onSubmitCancel() {
   background: var(--color-bg);
 }
 
-.source-tag[data-source="EVENT"],
+.source-tag[data-source="EVENT"] {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b42318;
+}
+
+.source-tag[data-source="PATROL"] {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
 .source-tag[data-source="COMPENSATION"] {
+  border-color: #e9d5ff;
+  background: #faf5ff;
+  color: #7e22ce;
+}
+
+.source-tag[data-source="MANUAL"] {
+  border-color: #c7d2fe;
+  background: #eef2ff;
+  color: #3730a3;
+}
+
+.state-tag[data-state="EXECUTING"],
+.state-tag[data-state="CLAIMED"] {
+  border-color: #bfdbfe;
+  background: #eff6ff;
   color: var(--color-transit);
+}
+
+.state-tag[data-state="COMPLETED"] {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: var(--color-normal);
+}
+
+.state-tag[data-state="FAILED"] {
+  border-color: #f5c2be;
+  background: #fef2f2;
+  color: var(--color-shortage);
 }
 
 .cancel-flag {
   color: var(--color-backlog);
+  font-weight: 500;
 }
 
 .result-code {
@@ -868,7 +1062,41 @@ async function onSubmitCancel() {
 
 .pool-empty {
   margin: 0;
+  padding: 24px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
   color: var(--color-text-muted);
+  text-align: center;
+  flex: 1 1 auto;
+}
+
+.quota-guardrail {
+  display: grid;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid #e7eaef;
+}
+
+.quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.quota-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.quota-val {
+  font-weight: 600;
+  color: #0f172a;
 }
 
 @media (min-width: 1600px) {

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 /**
- * 调度首页主视图（T-29）。
- * - 并行加载 /dashboard 与 /map，展示全校站内、在途、合计与总缺口 KPI；
- * - 地图与统一任务池联动：选中任务或活动车辆时按 /trips/{id}/route 拉取路线；
- * - 站点详情通过侧栏切换，关闭后保留选中项并恢复焦点；
- * - 仿真 RUNNING 且页面可见时按固定周期静默刷新，全部异步响应经 createLatestGuard
- *   丢弃旧轮次或乱序结果；请求失败保留最后一次成功快照与更新时间。
- * - 页面标题由根壳 AdminLayout 统一渲染，本视图不修改库存、不提供逐单确认执行。
+ * 调度首页主视图（全屏真实南信大地图 + 4 区极简悬浮 HUD）。
+ * - 地图铺满整个 100dvh 视口，默认零滚动条、释放 ≥75% 视野；
+ * - 顶部悬浮条由 AdminLayout 承接，此处实时同步守恒与站况指标到 dashboardHudState；
+ * - 左侧可折叠 300px 统一四级任务池，点击任务平滑居中高亮目标站点；
+ * - 右侧默认完全隐藏，仅右上角保留极简迷你车条；点击站点气泡或车辆胶囊平滑滑出 340px 详情抽屉；
+ * - 底部居中悬浮仿真控制 + 6 大潮汐时间轴；右下角独立极简地图工具按钮。
  */
 import {
   computed,
@@ -16,6 +15,7 @@ import {
   shallowRef,
   watch,
 } from "vue";
+import { PanelLeftOpen, Truck } from "lucide-vue-next";
 import { ApiError, createLatestGuard } from "../api/client";
 import { getCampusMap, getDashboard, getTripRoute } from "../api/reporting";
 import type {
@@ -27,9 +27,13 @@ import type {
   TripRoute,
   TruckItem,
 } from "../api/types";
+import BottomSimTimelineBar from "../components/BottomSimTimelineBar.vue";
 import CampusMapSvg from "../components/CampusMapSvg.vue";
 import StationDrawer from "../components/StationDrawer.vue";
 import TaskPoolPanel from "../components/TaskPoolPanel.vue";
+import TruckDrawer from "../components/TruckDrawer.vue";
+import { Alert } from "../components/ui/alert";
+import { dashboardHudState } from "../stores/dashboardHudState";
 
 interface UiError {
   message: string;
@@ -37,6 +41,7 @@ interface UiError {
 }
 
 const POLL_INTERVAL_MS = 5_000;
+const TRUCK_DOT_COLORS = ["#10B981", "#F59E0B", "#0EA5E9"] as const;
 
 const dashboard = ref<DashboardSnapshot | null>(null);
 const campusMap = ref<CampusMap | null>(null);
@@ -44,13 +49,19 @@ const loading = ref(true);
 const loadError = ref<UiError | null>(null);
 const lastSuccessAt = ref<Date | null>(null);
 
+const leftCollapsed = ref(false);
 const selectedTaskId = ref<EntityId | null>(null);
 const selectedTruckId = ref<EntityId | null>(null);
 const selectedStationId = ref<EntityId | null>(null);
-const drawerOpen = ref(false);
+const focusStationId = ref<EntityId | null>(null);
+const focusNonce = ref(0);
+
+const stationDrawerOpen = ref(false);
+const truckDrawerOpen = ref(false);
 const returnFocusTo = shallowRef<HTMLElement | null>(null);
 
 const selectedTripRoute = ref<TripRoute | null>(null);
+const activeTripRoutes = ref<TripRoute[]>([]);
 const routeCapturedAt = ref<string | null>(null);
 const routeLoading = ref(false);
 const routeError = ref<string | null>(null);
@@ -59,6 +70,7 @@ const reducedMotion = ref(false);
 
 const dataGuard = createLatestGuard();
 const routeGuard = createLatestGuard();
+const activeRoutesGuard = createLatestGuard();
 let inFlight = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -87,6 +99,14 @@ const selectedTruck = computed(() => {
   return truckId
     ? (trucks.value.find((truck) => truck.id === truckId) ?? null)
     : null;
+});
+
+const linkedTaskForTruck = computed(() => {
+  const truck = selectedTruck.value;
+  if (!truck) {
+    return null;
+  }
+  return tasks.value.find((task) => task.truckId === truck.id) ?? null;
 });
 
 const activeTripId = computed(() => selectedTruck.value?.activeTripId ?? null);
@@ -122,6 +142,49 @@ const lastSuccessLabel = computed(() => {
     hourCycle: "h23",
   }).format(lastSuccessAt.value);
 });
+
+function syncHudStore(snapshot: DashboardSnapshot) {
+  let normal = 0;
+  let backlog = 0;
+  let shortage = 0;
+  for (const st of snapshot.stations) {
+    if (st.gap > 0) {
+      shortage += 1;
+    } else if ((st.availableSurplus ?? 0) > 0) {
+      backlog += 1;
+    } else {
+      normal += 1;
+    }
+  }
+  dashboardHudState.scenarioVersion = snapshot.scenarioVersion;
+  dashboardHudState.simAt = snapshot.simAt;
+  dashboardHudState.clock = snapshot.clock;
+  dashboardHudState.mode = snapshot.mode;
+  dashboardHudState.speed = snapshot.speed;
+  dashboardHudState.configVersion = snapshot.configVersion;
+  dashboardHudState.atStation = snapshot.atStation;
+  dashboardHudState.inTransit = snapshot.inTransit;
+  dashboardHudState.total = snapshot.total;
+  dashboardHudState.totalGap = snapshot.totalGap;
+  dashboardHudState.normalStations = normal;
+  dashboardHudState.backlogStations = backlog;
+  dashboardHudState.shortageStations = shortage;
+}
+
+function truckDotColor(truck: TruckItem, idx: number): string {
+  if (truck.state === "BLOCKED") {
+    return "#86198F";
+  }
+  return TRUCK_DOT_COLORS[idx % TRUCK_DOT_COLORS.length];
+}
+
+function truckShortLabel(truck: TruckItem, idx: number): string {
+  const match = /(\d+)$/.exec(truck.code);
+  const num = match
+    ? match[1].padStart(2, "0")
+    : String(idx + 1).padStart(2, "0");
+  return `#${num}`;
+}
 
 function describeError(cause: unknown): UiError {
   if (cause instanceof ApiError) {
@@ -166,8 +229,10 @@ async function loadDashboardData(silent = false) {
     }
     dashboard.value = nextDashboard;
     campusMap.value = nextMap;
+    syncHudStore(nextDashboard);
     lastSuccessAt.value = new Date();
     loadError.value = null;
+    void loadActiveTruckRoutes(nextDashboard);
   } catch (cause) {
     if (dataGuard.isCurrent(token)) {
       loadError.value = describeError(cause);
@@ -177,6 +242,43 @@ async function loadDashboardData(silent = false) {
     if (dataGuard.isCurrent(token)) {
       loading.value = false;
     }
+  }
+}
+
+async function loadActiveTruckRoutes(snapshot: DashboardSnapshot) {
+  const tripIds = Array.from(
+    new Set(
+      snapshot.trucks
+        .map((t) => t.activeTripId)
+        .filter((id): id is EntityId => Boolean(id)),
+    ),
+  );
+  if (tripIds.length === 0) {
+    activeRoutesGuard.reset();
+    activeTripRoutes.value = [];
+    return;
+  }
+  const token = activeRoutesGuard.begin(tripIds.join(","));
+  try {
+    const settled = await activeRoutesGuard.guard(
+      token,
+      Promise.allSettled(tripIds.map((id) => getTripRoute(id))),
+    );
+    if (!settled) {
+      return;
+    }
+    const routes: TripRoute[] = [];
+    for (const item of settled) {
+      if (item.status === "fulfilled" && item.value) {
+        routes.push(item.value);
+      }
+    }
+    activeTripRoutes.value = routes;
+    if (!routeCapturedAt.value) {
+      routeCapturedAt.value = snapshot.simAt ?? null;
+    }
+  } catch {
+    // 后台批量路线刷新失败不覆盖主界面错误条
   }
 }
 
@@ -215,15 +317,36 @@ function clearRoute() {
 function selectTask(taskId: EntityId) {
   selectedTaskId.value = taskId;
   selectedTruckId.value = null;
+  truckDrawerOpen.value = false;
   const task = tasks.value.find((item) => item.id === taskId);
   if (task) {
     selectedStationId.value = task.stationId;
+    focusStationId.value = task.stationId;
+    focusNonce.value += 1;
   }
 }
 
-function selectTruck(truckId: EntityId) {
+function openTruckDrawer(truckId: EntityId) {
+  if (typeof document !== "undefined") {
+    const active =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    returnFocusTo.value = active;
+  }
   selectedTruckId.value = truckId;
   selectedTaskId.value = null;
+  stationDrawerOpen.value = false;
+  truckDrawerOpen.value = true;
+}
+
+function toggleTruckPopover(truckId: EntityId) {
+  if (truckDrawerOpen.value && selectedTruck.value?.id === truckId) {
+    truckDrawerOpen.value = false;
+    return;
+  }
+  openTruckDrawer(truckId);
 }
 
 function openStationDrawer(stationId: EntityId) {
@@ -238,15 +361,24 @@ function openStationDrawer(stationId: EntityId) {
       document.activeElement !== document.body
         ? document.activeElement
         : null;
-    // 优先恢复至被选中的地图站点标记，避免指针点击地图后关闭侧栏焦点跳回无关按钮。
     returnFocusTo.value = marker ?? active;
   }
   selectedStationId.value = stationId;
-  drawerOpen.value = true;
+  truckDrawerOpen.value = false;
+  stationDrawerOpen.value = true;
 }
 
 function closeStationDrawer() {
-  drawerOpen.value = false;
+  stationDrawerOpen.value = false;
+}
+
+function closeTruckDrawer() {
+  truckDrawerOpen.value = false;
+}
+
+function focusLinkedTask(taskId: EntityId) {
+  leftCollapsed.value = false;
+  selectTask(taskId);
 }
 
 function refreshAfterAction() {
@@ -339,54 +471,66 @@ onBeforeUnmount(() => {
   );
   dataGuard.reset();
   routeGuard.reset();
+  activeRoutesGuard.reset();
 });
 </script>
 
 <template>
-  <div class="dashboard-view">
-    <dl class="counts" aria-label="全校车辆统计">
+  <div class="hud-canvas">
+    <!-- 无障碍与自动化测试统计节点（视觉由顶部 HUD 胶囊统一承载，避免重复占屏） -->
+    <dl class="counts sr-only" aria-label="全校车辆统计">
       <div v-for="item in countItems" :key="item.label">
         <dt>{{ item.label }}</dt>
         <dd class="numeric">{{ item.value }}</dd>
       </div>
     </dl>
-    <p class="freshness" role="status">
+    <p class="sr-only" role="status">
       <span v-if="lastSuccessAt" class="numeric">
         最近成功更新 {{ lastSuccessLabel }}
       </span>
       <span v-else>尚未取得首页数据。</span>
     </p>
-    <p v-if="loadError" class="load-error" role="alert">
-      首页数据刷新失败：{{ loadError.message }}
-      <span v-if="loadError.requestId">
-        （请求编号 {{ loadError.requestId }}）
-      </span>
-      <span class="keep-hint">已保留最近成功数据，请核实后再重试。</span>
-    </p>
 
-    <div class="dashboard">
-      <section class="panel map" aria-labelledby="map-title">
-        <div class="map-head">
-          <h2 id="map-title">校园地图</h2>
-          <span v-if="routeLoading" class="map-loading" role="status">
-            路线读取中…
-          </span>
-        </div>
-        <CampusMapSvg
-          :map="campusMap"
-          :stations="stations"
-          :trucks="trucks"
-          :selected-station-id="selectedStationId"
-          :selected-trip-route="selectedTripRoute"
-          :sim-at="dashboard?.simAt ?? null"
-          :paused="dashboard?.clock === 'PAUSED'"
-          :reduced-motion="reducedMotion"
-          :route-captured-at="routeCapturedAt"
-          @select-station="openStationDrawer"
-          @select-truck="selectTruck"
-        />
-      </section>
+    <!-- 全屏底层真实南信大地图 -->
+    <section class="map-stage" aria-labelledby="map-title">
+      <h2 id="map-title" class="sr-only">校园地图</h2>
 
+      <Alert
+        v-if="loadError"
+        variant="destructive"
+        class="floating-error"
+        role="alert"
+      >
+        首页数据刷新失败：{{ loadError.message }}
+        <span v-if="loadError.requestId">
+          （请求编号 {{ loadError.requestId }}）
+        </span>
+        <span class="keep-hint">已保留最近成功数据，请核实后再重试。</span>
+      </Alert>
+
+      <CampusMapSvg
+        :map="campusMap"
+        :stations="stations"
+        :trucks="trucks"
+        :selected-station-id="selectedStationId"
+        :selected-trip-route="selectedTripRoute"
+        :active-trip-routes="activeTripRoutes"
+        :focus-station-id="focusStationId"
+        :focus-nonce="focusNonce"
+        :sim-at="dashboard?.simAt ?? null"
+        :paused="dashboard?.clock === 'PAUSED'"
+        :reduced-motion="reducedMotion"
+        :route-captured-at="routeCapturedAt"
+        :left-panel-collapsed="leftCollapsed"
+        layout-mode="real-campus"
+        :immersive="true"
+        @select-station="openStationDrawer"
+        @select-truck="openTruckDrawer"
+      />
+    </section>
+
+    <!-- 左侧可折叠悬浮面板（300px） -->
+    <div v-if="!leftCollapsed" class="hud-left">
       <TaskPoolPanel
         :tasks="tasks"
         :stations="stations"
@@ -395,130 +539,256 @@ onBeforeUnmount(() => {
         :loading="loading"
         :error="loadError"
         :route-notice="routeNotice"
+        :collapsible="true"
         @select-task="selectTask"
         @refresh="refreshAfterAction"
+        @collapse="leftCollapsed = true"
       />
     </div>
+    <button
+      v-else
+      type="button"
+      class="hud-left-expand"
+      aria-label="展开统一任务池"
+      @click="leftCollapsed = false"
+    >
+      <PanelLeftOpen class="size-4 text-slate-700" aria-hidden="true" />
+      <span>任务池</span>
+      <span class="expand-count numeric">{{ tasks.length }}</span>
+    </button>
 
+    <!-- 右上角极简迷你调度车条（常驻可见，点击任意车辆在其正下方弹出详情浮窗） -->
+    <div
+      v-if="trucks.length > 0"
+      class="mini-fleet-strip"
+      role="group"
+      aria-label="调度车快捷入口"
+    >
+      <Truck class="size-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+      <button
+        v-for="(truck, idx) in trucks"
+        :key="truck.id"
+        type="button"
+        class="mini-truck-pill"
+        :class="{
+          'is-active': truckDrawerOpen && selectedTruck?.id === truck.id,
+        }"
+        :aria-expanded="truckDrawerOpen && selectedTruck?.id === truck.id"
+        :title="`查看 ${truck.code} 详情`"
+        @click="toggleTruckPopover(truck.id)"
+      >
+        <span
+          class="mini-truck-dot"
+          :style="{ background: truckDotColor(truck, idx) }"
+          aria-hidden="true"
+        />
+        <span class="numeric">
+          {{ truckShortLabel(truck, idx) }} · {{ truck.cargo }}/{{
+            truck.capacity
+          }}
+        </span>
+      </button>
+    </div>
+
+    <!-- 底部居中悬浮条：仿真控制 + 6 大潮汐时间轴 -->
+    <BottomSimTimelineBar
+      :sim-at="dashboard?.simAt ?? null"
+      @updated="refreshAfterAction"
+    />
+
+    <!-- 右侧滑出抽屉（默认完全隐藏，点站点或车辆后呼出） -->
     <StationDrawer
-      :open="drawerOpen"
+      :open="stationDrawerOpen"
       :station="selectedStation"
       :return-focus-to="returnFocusTo"
       @close="closeStationDrawer"
       @changed="refreshAfterAction"
     />
+
+    <TruckDrawer
+      :open="truckDrawerOpen"
+      :truck="selectedTruck"
+      :route="selectedTripRoute"
+      :route-loading="routeLoading"
+      :linked-task="linkedTaskForTruck"
+      :return-focus-to="returnFocusTo"
+      @close="closeTruckDrawer"
+      @select-task="focusLinkedTask"
+    />
   </div>
 </template>
 
 <style scoped>
-.dashboard-view {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
+.hud-canvas {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #f1f4f7;
 }
 
-.counts,
-.dashboard {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
+.map-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
 }
 
-.counts {
-  grid-template-columns: repeat(4, 1fr);
-  margin: 0;
-}
-
-.counts div,
-.panel {
-  padding: var(--space-4);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
-}
-
-.counts dt {
-  color: var(--color-text-muted);
-}
-
-.counts dd {
-  margin: 0;
-  font-size: var(--font-size-metric);
-  line-height: var(--line-height-metric);
-}
-
-.freshness {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-}
-
-.load-error {
-  margin: 0;
-  color: var(--color-shortage);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  overflow-wrap: anywhere;
+.floating-error {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  z-index: 30;
+  transform: translateX(-50%);
+  max-width: min(560px, calc(100% - 64px));
 }
 
 .keep-hint {
-  margin-left: var(--space-1);
+  margin-left: 4px;
 }
 
-.dashboard {
-  grid-template-columns: minmax(0, 1fr) 340px;
-}
-
-.map {
+/* 左侧悬浮任务池（300px） */
+.hud-left {
+  position: absolute;
+  top: 76px;
+  left: 16px;
+  bottom: 84px;
+  z-index: 22;
+  width: 300px;
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  min-height: 440px;
-  background: var(--color-surface);
+  pointer-events: none;
 }
 
-.map-head {
-  display: flex;
+.hud-left > * {
+  pointer-events: auto;
+  height: 100%;
+  max-height: 100% !important;
+}
+
+/* 折叠后的悬浮展开小按钮 */
+.hud-left-expand {
+  position: absolute;
+  top: 76px;
+  left: 16px;
+  z-index: 22;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: 8px;
+  min-height: 38px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid rgb(226 232 240 / 85%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 7%);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
 }
 
-.map-loading {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+.hud-left-expand:hover {
+  background: #ffffff;
 }
 
-.map-head + * {
-  margin-top: var(--space-2);
+.expand-count {
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
 }
 
-@media (min-width: 1600px) {
-  .dashboard-view,
-  .counts,
-  .dashboard {
-    gap: var(--space-6);
+/* 右上角极简迷你调度车条 */
+.mini-fleet-strip {
+  position: absolute;
+  top: 76px;
+  right: 16px;
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid rgb(226 232 240 / 85%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 90%);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 10px rgb(15 23 42 / 6%);
+}
+
+.mini-truck-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.mini-truck-pill:hover {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.mini-truck-pill.is-active {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #0f172a;
+}
+
+.mini-truck-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 1080px) {
+  .hud-canvas {
+    height: auto;
+    overflow: visible;
+    display: grid;
+    gap: 12px;
+    padding: 12px;
   }
 
-  .dashboard {
-    grid-template-columns: minmax(0, 1fr) 420px;
+  .map-stage {
+    height: 500px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid #e2e8f0;
   }
 
-  .map {
-    min-height: 620px;
-  }
-}
-
-@media (max-width: 900px) {
-  .dashboard {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .counts {
-    grid-template-columns: repeat(2, 1fr);
+  .hud-left,
+  .hud-left-expand,
+  .mini-fleet-strip {
+    position: static;
+    width: 100%;
+    height: auto;
   }
 }
 </style>

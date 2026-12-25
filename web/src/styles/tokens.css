@@ -1,12 +1,14 @@
+@import "tailwindcss";
+
 /**
- * 校骑潮汐设计 Token，对齐 docs/DESIGN.md 第 2 节。
+ * 校骑潮汐设计 Token（Tailwind CSS v4 + shadcn-vue，对齐 docs/DESIGN.md 第 2 节）。
  * 全部资源本机可用，不引用远程字体、CDN 或地图贴图。
  */
 
 :root {
   color-scheme: light;
 
-  /* 基础色 */
+  /* 基础色（DESIGN.md） */
   --color-bg: #ffffff;
   --color-surface: #f5f5f5;
   --color-text: #171717;
@@ -25,6 +27,28 @@
   --color-ok: var(--color-normal);
   --color-warning: var(--color-backlog);
   --color-info: var(--color-transit);
+
+  /* shadcn-vue 语义变量映射 */
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #525252;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --border: #dddddd;
+  --input: #8a8a8a;
+  --ring: #1d4ed8;
+  --radius: 10px;
 
   /* 本机中文字体栈 */
   --font-family-base:
@@ -71,35 +95,97 @@
 
   /* 兼容既有变量名 */
   --surface: var(--color-surface);
-  --muted: var(--color-text-muted);
   --line: var(--color-divider);
 }
 
-html {
-  font-family: var(--font-family-base);
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-  font-variant-numeric: tabular-nums;
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-shortage: var(--color-shortage);
+  --color-normal: var(--color-normal);
+  --color-backlog: var(--color-backlog);
+  --color-transit: var(--color-transit);
+  --color-fault: var(--color-fault);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: var(--radius);
+  --radius-xl: 14px;
+  --font-sans: var(--font-family-base);
 }
 
-body {
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-text);
-  font-family: var(--font-family-base);
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-  font-weight: var(--font-weight-regular);
-  font-variant-numeric: tabular-nums;
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
+
+  html {
+    font-family: var(--font-family-base);
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-family-base);
+    font-size: var(--font-size-body);
+    line-height: var(--line-height-body);
+    font-weight: var(--font-weight-regular);
+    font-variant-numeric: tabular-nums;
+  }
+
+  h1,
+  h2 {
+    margin: 0;
+    font-weight: var(--font-weight-strong);
+  }
+
+  h1 {
+    font-size: var(--font-size-page-title);
+    line-height: var(--line-height-page-title);
+  }
+
+  h2 {
+    font-size: var(--font-size-section-title);
+    line-height: var(--line-height-section-title);
+  }
+
+  ::selection {
+    background: #dbeafe;
+    color: #171717;
+  }
+
+  :focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: var(--focus-outline-offset);
+  }
 }
 
 /* 数字默认等宽，避免刷新时数字跳动 */
 .numeric,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-}
-
-:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
 }

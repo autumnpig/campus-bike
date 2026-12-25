@@ -442,7 +442,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: rgb(23 23 23 / 45%);
+  background: rgb(23 23 23 / 48%);
+  backdrop-filter: blur(2px);
 }
 
 .rebuild-dialog {
@@ -453,10 +454,10 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: var(--space-6);
   border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
+  border-radius: 12px;
   background: var(--color-bg);
   color: var(--color-text);
-  box-shadow: 0 12px 32px rgb(23 23 23 / 20%);
+  box-shadow: 0 20px 48px rgb(23 23 23 / 22%);
 }
 
 .dialog-header {
@@ -573,6 +574,8 @@ onBeforeUnmount(() => {
 
 .rebuild-dialog button[aria-pressed="true"] {
   border-color: var(--color-text);
+  background: var(--color-text);
+  color: var(--color-bg);
   font-weight: var(--font-weight-strong);
 }
 
@@ -587,7 +590,11 @@ onBeforeUnmount(() => {
 .confirm-row {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-control);
+  background: #fafafa;
   cursor: pointer;
 }
 
@@ -598,9 +605,10 @@ onBeforeUnmount(() => {
 
 .error-block {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: 10px 12px;
+  border: 1px solid #f5c2be;
   border-radius: var(--radius-control);
-  background: var(--color-surface);
+  background: #fef2f2;
   color: var(--color-danger);
 }
 

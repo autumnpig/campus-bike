@@ -298,6 +298,7 @@ h3 {
   padding: var(--space-3);
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-control);
+  background: #fafafa;
 }
 
 .metric dt {
@@ -370,7 +371,8 @@ h3 {
 .station-effects-table th {
   color: var(--color-text-muted);
   font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-regular);
+  font-weight: 500;
+  background: #fafafa;
 }
 
 .station-effects-table .number-col {

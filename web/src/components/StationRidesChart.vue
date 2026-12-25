@@ -214,6 +214,10 @@ onBeforeUnmount(disposeChart);
 .rides-chart {
   display: grid;
   gap: var(--space-2);
+  padding: 12px;
+  border: 1px solid #eaeaea;
+  border-radius: var(--radius-control);
+  background: #fafafa;
 }
 
 .header {

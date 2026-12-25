@@ -174,6 +174,7 @@ interface MountOptions {
   reducedMotion?: boolean;
   routeCapturedAt?: string | null;
   truckSpeedMps?: number;
+  layoutMode?: "schematic" | "real-campus";
 }
 
 let mounted: {
@@ -472,5 +473,273 @@ describe("离线 SVG 校园地图渲染", () => {
     const { container } = mountMap({ map: null });
     expect(container.querySelector("svg")).toBeNull();
     expect(container.textContent).toContain("校园场景尚未初始化。");
+  });
+
+  it("支持简化标准地图底图图层开关、比例尺、指北针与缩放重置", async () => {
+    const { container } = mountMap();
+    const svg = container.querySelector("svg");
+    expect(
+      container.querySelector('[data-testid="standard-basemap-layer"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="north-arrow"]'),
+    ).not.toBeNull();
+    expect(container.querySelector('[data-testid="scale-bar"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="metric-grid-layer"]'),
+    ).toBeNull();
+
+    // 切换 200m 坐标网显示
+    const gridToggle = container.querySelector(
+      '[data-testid="toggle-grid-layer"]',
+    ) as HTMLButtonElement;
+    gridToggle.click();
+    await Promise.resolve();
+    expect(
+      container.querySelector('[data-testid="metric-grid-layer"]'),
+    ).not.toBeNull();
+
+    // 切换标准底图隐藏
+    const standardToggle = container.querySelector(
+      '[data-testid="toggle-standard-layer"]',
+    ) as HTMLButtonElement;
+    standardToggle.click();
+    await Promise.resolve();
+    expect(
+      container.querySelector('[data-testid="standard-basemap-layer"]'),
+    ).toBeNull();
+
+    // 放大并重置视图，viewBox 恢复标准范围
+    const zoomInBtn = container.querySelector(
+      '[data-testid="map-zoom-in"]',
+    ) as HTMLButtonElement;
+    const resetBtn = container.querySelector(
+      '[data-testid="map-zoom-reset"]',
+    ) as HTMLButtonElement;
+    zoomInBtn.click();
+    await Promise.resolve();
+    expect(svg?.getAttribute("viewBox")).not.toBe("0 0 2488 808");
+
+    resetBtn.click();
+    await Promise.resolve();
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 2488 808");
+  });
+
+  it("仅 Command 加纵向滚轮改变地图比例，并限制缩放范围", async () => {
+    const { container } = mountMap({ layoutMode: "real-campus" });
+    const svg = container.querySelector("svg")!;
+    const scroll = async (
+      deltaY: number,
+      metaKey = true,
+      extra: WheelEventInit = {},
+    ) => {
+      const event = new WheelEvent("wheel", {
+        deltaY,
+        metaKey,
+        cancelable: true,
+        ...extra,
+      });
+      svg.dispatchEvent(event);
+      await Promise.resolve();
+      return event.defaultPrevented;
+    };
+    expect(await scroll(-100, false)).toBe(false);
+    expect(await scroll(-100, true, { ctrlKey: true })).toBe(false);
+    expect(await scroll(0)).toBe(false);
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1600 892");
+    expect(await scroll(-100)).toBe(true);
+    expect(svg.getAttribute("viewBox")).toBe("160 89.2 1280 713.6");
+    await scroll(100);
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1600 892");
+    for (let i = 0; i < 10; i++) await scroll(-100);
+    expect(svg.getAttribute("viewBox")).toBe("514.3 286.7 571.4 318.6");
+    // 达到上限后继续 Command+滚轮仍阻止浏览器默认缩放，且比例不再越界
+    expect(await scroll(-100)).toBe(true);
+    expect(svg.getAttribute("viewBox")).toBe("514.3 286.7 571.4 318.6");
+    for (let i = 0; i < 10; i++) await scroll(100);
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1600 892");
+    // 达到下限后继续 Command+滚轮仍阻止默认动作，且比例不低于 100%
+    expect(await scroll(100)).toBe(true);
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1600 892");
+  });
+
+  it("Command+滚轮以鼠标指针为中心缩放，并兼容细小滚动、拖动、按钮控件与重置", async () => {
+    const { container } = mountMap({ layoutMode: "real-campus" });
+    const svg = container.querySelector("svg")!;
+
+    // 模拟非等比容器（留白 letterboxing），验证 preserveAspectRatio="xMidYMid meet" 下光标锚定精度
+    const box = {
+      x: 100,
+      y: 50,
+      left: 100,
+      top: 50,
+      right: 1100,
+      bottom: 942,
+      width: 1000,
+      height: 892,
+      toJSON: () => ({}),
+    } as DOMRect;
+    Object.defineProperty(svg, "getBoundingClientRect", {
+      value: () => box,
+      configurable: true,
+    });
+
+    const parseViewBox = () => {
+      const [x, y, width, height] = (svg.getAttribute("viewBox") ?? "")
+        .split(/\s+/)
+        .map(Number);
+      return { x, y, width, height };
+    };
+
+    const clientToSvgWorld = (clientX: number, clientY: number) => {
+      const vb = parseViewBox();
+      const scale = Math.min(box.width / vb.width, box.height / vb.height);
+      const renderedW = vb.width * scale;
+      const renderedH = vb.height * scale;
+      const offsetX = (box.width - renderedW) / 2;
+      const offsetY = (box.height - renderedH) / 2;
+      return {
+        x: vb.x + (clientX - box.left - offsetX) / scale,
+        y: vb.y + (clientY - box.top - offsetY) / scale,
+      };
+    };
+
+    // 1. 细小触控板滚动（deltaY = -2）应平滑生效，不被四舍五入吞掉，也不会一次跳变 25%
+    const initialVb = parseViewBox();
+    const tinyEvent = new WheelEvent("wheel", {
+      metaKey: true,
+      deltaY: -2,
+      clientX: 600,
+      clientY: 496,
+      cancelable: true,
+    });
+    svg.dispatchEvent(tinyEvent);
+    await Promise.resolve();
+    expect(tinyEvent.defaultPrevented).toBe(true);
+    const afterTiny = parseViewBox();
+    expect(afterTiny.width).toBeLessThan(initialVb.width);
+    expect(afterTiny.width).toBeGreaterThan(1550);
+
+    // 反向细小滚动应平滑回到原范围
+    svg.dispatchEvent(
+      new WheelEvent("wheel", {
+        metaKey: true,
+        deltaY: 2,
+        clientX: 600,
+        clientY: 496,
+        cancelable: true,
+      }),
+    );
+    await Promise.resolve();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1600 892");
+
+    // 2. 偏离中心的光标位置缩放（u = 0.75, v = 0.25），缩放前后指针下方 SVG 世界坐标保持不变
+    const scale0 = Math.min(box.width / 1600, box.height / 892);
+    const renderedW0 = 1600 * scale0;
+    const renderedH0 = 892 * scale0;
+    const cursorX = box.left + (box.width - renderedW0) / 2 + renderedW0 * 0.75;
+    const cursorY = box.top + (box.height - renderedH0) / 2 + renderedH0 * 0.25;
+
+    const worldBefore = clientToSvgWorld(cursorX, cursorY);
+    const zoomInWheel = new WheelEvent("wheel", {
+      metaKey: true,
+      deltaY: -100,
+      clientX: cursorX,
+      clientY: cursorY,
+      cancelable: true,
+    });
+    svg.dispatchEvent(zoomInWheel);
+    await Promise.resolve();
+    expect(zoomInWheel.defaultPrevented).toBe(true);
+
+    const vbAfterIn = parseViewBox();
+    expect(vbAfterIn.width).toBeCloseTo(1280, 1);
+    const worldAfterIn = clientToSvgWorld(cursorX, cursorY);
+    expect(worldAfterIn.x).toBeCloseTo(worldBefore.x, 0);
+    expect(worldAfterIn.y).toBeCloseTo(worldBefore.y, 0);
+
+    // 3. 滚轮缩放后可继续正常拖动平移
+    const beforeDrag = parseViewBox();
+    svg.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        clientX: 500,
+        clientY: 400,
+        pointerId: 1,
+        bubbles: true,
+      }),
+    );
+    svg.dispatchEvent(
+      new PointerEvent("pointermove", {
+        clientX: 440,
+        clientY: 360,
+        pointerId: 1,
+        bubbles: true,
+      }),
+    );
+    svg.dispatchEvent(
+      new PointerEvent("pointerup", {
+        clientX: 440,
+        clientY: 360,
+        pointerId: 1,
+        bubbles: true,
+      }),
+    );
+    await Promise.resolve();
+    const afterDrag = parseViewBox();
+    expect(afterDrag.x).toBeGreaterThan(beforeDrag.x);
+    expect(afterDrag.y).toBeGreaterThan(beforeDrag.y);
+
+    // 4. 缩放控件按钮（放大/缩小/重置）与滚轮缩放无缝衔接
+    const zoomInBtn = container.querySelector(
+      '[data-testid="map-zoom-in"]',
+    ) as HTMLButtonElement;
+    const zoomOutBtn = container.querySelector(
+      '[data-testid="map-zoom-out"]',
+    ) as HTMLButtonElement;
+    const resetBtn = container.querySelector(
+      '[data-testid="map-zoom-reset"]',
+    ) as HTMLButtonElement;
+
+    const widthBeforeBtn = parseViewBox().width;
+    zoomInBtn.click();
+    await Promise.resolve();
+    expect(parseViewBox().width).toBeLessThan(widthBeforeBtn);
+
+    const widthBeforeOut = parseViewBox().width;
+    zoomOutBtn.click();
+    await Promise.resolve();
+    expect(parseViewBox().width).toBeGreaterThan(widthBeforeOut);
+
+    resetBtn.click();
+    await Promise.resolve();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 1600 892");
+    expect(resetBtn.disabled).toBe(true);
+  });
+
+  it("real-campus 模式渲染三苑高精度离线矢量底图（分级路网、分类建筑与1600×892等比视图）", () => {
+    const fixture = buildFixture();
+    const { container } = mountMap({
+      selectedTripRoute: fixture.route,
+      layoutMode: "real-campus",
+    });
+
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 1600 892");
+    expect(
+      container.querySelectorAll(".real-building-layer path").length,
+    ).toBeGreaterThanOrEqual(180);
+    expect(
+      container.querySelectorAll(".real-roads-footways path").length,
+    ).toBeGreaterThan(50);
+    expect(
+      container.querySelectorAll(".real-roads-service path").length,
+    ).toBeGreaterThan(100);
+    expect(
+      container.querySelectorAll(".building-micro-label").length,
+    ).toBeGreaterThanOrEqual(20);
+    expect(container.querySelectorAll("g.station")).toHaveLength(24);
+    expect(
+      container.querySelector('[data-testid="route-layer"]'),
+    ).not.toBeNull();
   });
 });

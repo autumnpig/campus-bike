@@ -901,7 +901,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: rgb(23 23 23 / 45%);
+  background: rgb(23 23 23 / 48%);
+  backdrop-filter: blur(2px);
 }
 
 .event-dialog {
@@ -912,10 +913,10 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: var(--space-6);
   border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
+  border-radius: 12px;
   background: var(--color-bg);
   color: var(--color-text);
-  box-shadow: 0 12px 32px rgb(23 23 23 / 20%);
+  box-shadow: 0 20px 48px rgb(23 23 23 / 22%);
 }
 
 .dialog-header {
@@ -1071,8 +1072,9 @@ input[type="checkbox"] {
 
 .error-banner {
   padding: var(--space-3);
-  border: 1px solid var(--color-shortage);
+  border: 1px solid #f5c2be;
   border-radius: var(--radius-control);
+  background: #fef2f2;
   color: var(--color-shortage);
   font-size: var(--font-size-caption);
   line-height: var(--line-height-caption);
