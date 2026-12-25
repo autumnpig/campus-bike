@@ -1,5 +1,6 @@
 package cn.campusbike.identity.api;
 
+import cn.campusbike.http.AdminPageRouteRegistry;
 import cn.campusbike.http.ApiResponse;
 import cn.campusbike.http.RequestIdFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,7 +8,9 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -74,12 +77,25 @@ public class IdentitySecurity {
     return handler;
   }
 
+  /** 公开 GET 白名单：固定静态资源与接口路径 + 注册表自动发现的管理页路径。 */
+  public static List<String> permittedGetPaths(AdminPageRouteRegistry pages) {
+    Set<String> paths = new LinkedHashSet<>();
+    paths.add("/api/v1/health");
+    paths.add("/api/v1/auth/csrf");
+    paths.add("/");
+    paths.add("/index.html");
+    paths.add("/assets/**");
+    paths.addAll(pages.paths());
+    return List.copyOf(paths);
+  }
+
   @Bean
   SecurityFilterChain apiSecurity(
       HttpSecurity http,
       SecurityContextRepository contexts,
       HttpSessionCsrfTokenRepository tokens,
-      ObjectMapper json)
+      ObjectMapper json,
+      AdminPageRouteRegistry pages)
       throws Exception {
     return http.securityContext(context -> context.securityContextRepository(contexts))
         .requestCache(AbstractHttpConfigurer::disable)
@@ -100,14 +116,7 @@ public class IdentitySecurity {
                     .dispatcherTypeMatchers(DispatcherType.ERROR)
                     .permitAll()
                     .requestMatchers(
-                        HttpMethod.GET,
-                        "/api/v1/health",
-                        "/api/v1/auth/csrf",
-                        "/",
-                        "/index.html",
-                        "/assets/**",
-                        "/stations",
-                        "/dispatch-records")
+                        HttpMethod.GET, permittedGetPaths(pages).toArray(String[]::new))
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/v1/auth/login")
                     .permitAll()
