@@ -479,9 +479,9 @@ function generateClientTs(ir, operations) {
   lines.push("  config: OpenApiClientConfig = {},");
   lines.push(") {");
   lines.push("  return {");
-  lines.push("    async call<K extends OpenApiOperationId>(");
-  lines.push("      ...args: OpenApiCallTuple<K>");
-  lines.push('    ): Promise<OpenApiOperations[K]["response"]> {');
+  lines.push("    async call<T extends OpenApiCallTuple>(");
+  lines.push("      ...args: T");
+  lines.push('    ): Promise<OpenApiOperations[T[0]]["response"]> {');
   lines.push("      const [operationId, rawOptions] = args;");
   lines.push("      const options = (rawOptions ?? {}) as Record<string, unknown>;");
   lines.push("      const meta = OPENAPI_OPERATION_META[operationId];");
@@ -516,7 +516,7 @@ function generateClientTs(ir, operations) {
   lines.push('          headers["X-CSRF-TOKEN"] = token;');
   lines.push("        }");
   lines.push("      }");
-  lines.push('      return fetcher<OpenApiOperations[K]["response"]>({');
+  lines.push('      return fetcher<OpenApiOperations[T[0]]["response"]>({');
   lines.push("        method: meta.method,");
   lines.push("        url,");
   lines.push("        headers,");

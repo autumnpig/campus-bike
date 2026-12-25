@@ -1655,9 +1655,9 @@ export function createOpenApiClient(
   config: OpenApiClientConfig = {},
 ) {
   return {
-    async call<K extends OpenApiOperationId>(
-      ...args: OpenApiCallTuple<K>
-    ): Promise<OpenApiOperations[K]["response"]> {
+    async call<T extends OpenApiCallTuple>(
+      ...args: T
+    ): Promise<OpenApiOperations[T[0]]["response"]> {
       const [operationId, rawOptions] = args;
       const options = (rawOptions ?? {}) as Record<string, unknown>;
       const meta = OPENAPI_OPERATION_META[operationId];
@@ -1692,7 +1692,7 @@ export function createOpenApiClient(
           headers["X-CSRF-TOKEN"] = token;
         }
       }
-      return fetcher<OpenApiOperations[K]["response"]>({
+      return fetcher<OpenApiOperations[T[0]]["response"]>({
         method: meta.method,
         url,
         headers,
