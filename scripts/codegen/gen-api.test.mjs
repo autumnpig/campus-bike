@@ -46,7 +46,7 @@ test("gen-api --check matches live OpenAPI IR and repo generated artifacts byte-
     assert.match(clientTs, new RegExp(`\\b${opId}:\\s*\\{`));
   }
   assert.match(clientTs, /csrfTokenProvider/);
-  assert.match(clientTs, /OpenApiCallArgs/);
+  assert.match(clientTs, /OpenApiCallTuple/);
   // login requires body
   assert.match(clientTs, /login:[\s\S]*?body:\s*\{/);
 

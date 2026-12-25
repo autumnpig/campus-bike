@@ -10,7 +10,7 @@ import {
   runWorktreeLifecycle,
 } from "./engine.mjs";
 import { renderTasksMarkdown } from "./render-tasks.mjs";
-import { analyzeDag, globsOverlap, loadTasks } from "./task-loader.mjs";
+import { analyzeDag, globsOverlap, loadTasks, matchGlob } from "./task-loader.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -192,6 +192,8 @@ test("regression: globsOverlap catches distinct wildcards matching the same file
   assert.equal(globsOverlap("a/**/c.js", "a/b/c.js"), true);
   assert.equal(globsOverlap("a/**/c.js", "a/c.js"), true);
   assert.equal(globsOverlap("web/src/a**/*.ts", "web/src/a/b/*.ts"), true);
+  assert.equal(globsOverlap("scripts/dag/**", "scripts/dag"), true);
+  assert.equal(matchGlob("scripts/dag", "scripts/dag/**"), true);
   assert.equal(globsOverlap("scripts/dag/*.mjs", "scripts/verify/*.mjs"), false);
 });
 

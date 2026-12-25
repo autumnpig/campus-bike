@@ -1604,10 +1604,13 @@ type OperationNeedsOptions<K extends OpenApiOperationId> = K extends unknown
   ? HasRequiredKeys<OpenApiOperations[K]["request"]>
   : never;
 
-type OpenApiCallArgs<K extends OpenApiOperationId> =
-  true extends OperationNeedsOptions<K>
-    ? [options: OpenApiOperations[K]["request"]]
-    : [options?: OpenApiOperations[K]["request"]];
+export type OpenApiCallTuple<
+  K extends OpenApiOperationId = OpenApiOperationId,
+> = {
+  [P in K]: OperationNeedsOptions<P> extends true
+    ? [operationId: P, options: OpenApiRequestOptions<P>]
+    : [operationId: P, options?: OpenApiRequestOptions<P>];
+}[K];
 
 export interface OpenApiClientConfig {
   csrfHandling?: "client" | "fetcher";
@@ -1653,10 +1656,10 @@ export function createOpenApiClient(
 ) {
   return {
     async call<K extends OpenApiOperationId>(
-      operationId: K,
-      ...args: OpenApiCallArgs<K>
+      ...args: OpenApiCallTuple<K>
     ): Promise<OpenApiOperations[K]["response"]> {
-      const options = (args[0] ?? {}) as Record<string, unknown>;
+      const [operationId, rawOptions] = args;
+      const options = (rawOptions ?? {}) as Record<string, unknown>;
       const meta = OPENAPI_OPERATION_META[operationId];
       const url = buildUrl(
         meta.path,

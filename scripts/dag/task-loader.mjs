@@ -38,7 +38,17 @@ function compileGlobNfa(glob) {
 
   for (let i = 0; i < g.length; i += 1) {
     const ch = g[i];
-    if (ch === "*") {
+    if (ch === "/" && g[i + 1] === "*" && g[i + 2] === "*" && i + 3 === g.length) {
+      // Trailing '/**' matches either the directory itself (epsilon) or '/<any>'
+      const slashDone = newState();
+      const accept = newState();
+      states[cur].eps.push(accept);
+      states[cur].trans.push({ kind: "lit", ch: "/", to: slashDone });
+      states[slashDone].trans.push({ kind: "any", to: slashDone });
+      states[slashDone].eps.push(accept);
+      cur = accept;
+      i += 2;
+    } else if (ch === "*") {
       if (g[i + 1] === "*") {
         const next = newState();
         if (g[i + 2] === "/") {
@@ -115,13 +125,7 @@ export function matchGlob(filePath, glob) {
     active = stepNfa(nfa, active, rel[i]);
     if (active.size === 0) break;
   }
-  if (active.has(nfa.accept)) return true;
-  // Treat trailing '/**' as matching the directory path itself if passed directly
-  if (g.endsWith("/**")) {
-    const dir = g.slice(0, -3);
-    return rel === dir;
-  }
-  return false;
+  return active.has(nfa.accept);
 }
 
 export function matchesAnyGlob(filePath, globs) {
