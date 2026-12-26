@@ -38,11 +38,33 @@ class ExperimentComparisonServiceTest {
     assertThat(first.limitationsNote())
         .contains("固定搬运与自动算法分别统计")
         .contains("不宣称全局最优")
-        .contains("未改善站点")
+        .contains("仍未改善的站点")
         .contains("运力受限");
     // 固定搬运与自动调度单独统计，且自动调度在窗口内应优于无调度。
     assertThat(auto.shortageMinutes()).isLessThanOrEqualTo(noDispatch.shortageMinutes());
     assertThat(fixed.relocatedBikes()).isGreaterThan(0);
+  }
+
+  @Test
+  void unimprovedStationsOnlyCoverStationsThatWereBrokenInBaseline() {
+    var service = new ExperimentComparisonService(catalog);
+    var view = service.compare(null, null, null);
+    var baselineProblem =
+        view.stations().stream()
+            .filter(
+                station ->
+                    station.noDispatch().borrowFailures() > 0
+                        || station.noDispatch().returnFailures() > 0
+                        || station.noDispatch().shortageMinutes() > 0)
+            .map(ExperimentComparisonService.StationImprovement::stationCode)
+            .toList();
+
+    // 基线本来正常的站点不得进入「未改善」清单，避免出现近乎全校未改善的误导结论。
+    assertThat(view.unimprovedStations()).isSubsetOf(baselineProblem);
+    assertThat(baselineProblem).isNotEmpty();
+    assertThat(view.unimprovedStations().size()).isLessThanOrEqualTo(baselineProblem.size());
+    assertThat(view.unimprovedStations().size()).isLessThan(view.stations().size());
+    assertThat(view.limitationsNote()).contains("基线存在问题（无调度时已出现借还失败或缺车）但仍未改善的站点");
   }
 
   @Test

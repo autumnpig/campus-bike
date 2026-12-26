@@ -93,6 +93,7 @@ public class ExperimentComparisonService {
     var stations = stationComparisons(noDispatch, fixed, auto);
     var unimproved =
         stations.stream()
+            .filter(station -> hasBaselineProblem(station.noDispatch()))
             .filter(station -> !station.improvement().improved())
             .map(StationImprovement::stationCode)
             .toList();
@@ -129,7 +130,7 @@ public class ExperimentComparisonService {
     String limitations =
         "固定搬运与自动算法分别统计：FIXED_REBALANCE 按固定时段、固定站点对执行，不参考实时缺口；"
             + "AUTO_DISPATCH 使用 Dijkstra 最短路径 + 多趟贪心分配，不宣称全局最优。"
-            + "未改善站点："
+            + "基线存在问题（无调度时已出现借还失败或缺车）但仍未改善的站点："
             + (unimproved.isEmpty() ? "无" : String.join("、", unimproved))
             + "；仍存在失败或缺口（含运力受限）的站点："
             + (capacityLimited.isEmpty() ? "无" : String.join("、", capacityLimited))
@@ -468,6 +469,16 @@ public class ExperimentComparisonService {
       }
     }
     return count;
+  }
+
+  /**
+   * 基线（无调度）本就存在借还失败或缺车的站点。只有这类站点未改善才有叙事意义：
+   * 基线本来正常的站点不参与「未改善」统计，避免出现「21/24 个站点未改善」的误导性结论。
+   */
+  private static boolean hasBaselineProblem(StationMetrics metrics) {
+    return metrics.borrowFailures() > 0
+        || metrics.returnFailures() > 0
+        || metrics.shortageMinutes() > 0;
   }
 
   private List<StationImprovement> stationComparisons(

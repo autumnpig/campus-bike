@@ -52,6 +52,7 @@ const DISPOSITION_LABELS: Readonly<Record<ReportDisposition, string>> = {
   LINKED_EVENT: "关联有效事件",
   RECORDED_ONLY: "仅登记",
   SUPPRESSED: "已抑制，不生成任务",
+  DEDUPLICATED: "已去重，未重复派车",
 };
 
 interface Notice {
@@ -276,20 +277,63 @@ async function report(reason: ReportReason) {
   }
 }
 
+const BURST_EXTRA_DEMAND_MIN = 1;
+const BURST_EXTRA_DEMAND_MAX = 120;
+
+function parseBurstExtraDemand(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) &&
+      raw >= BURST_EXTRA_DEMAND_MIN &&
+      raw <= BURST_EXTRA_DEMAND_MAX
+      ? raw
+      : null;
+  }
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return Number.isInteger(value) &&
+    value >= BURST_EXTRA_DEMAND_MIN &&
+    value <= BURST_EXTRA_DEMAND_MAX
+    ? value
+    : null;
+}
+
 async function submitBurstReport(replaySameEvent = false) {
   const station = props.station;
   if (!station || isBusy.value) {
     return;
   }
-  const extraDemand = replaySameEvent
-    ? (lastBurstSubmission.value?.extraDemand ?? burstExtraDemand.value)
-    : Math.max(1, Math.round(Number(burstExtraDemand.value) || 1));
-  const eventKey = replaySameEvent
-    ? (lastBurstSubmission.value?.eventKey ?? "")
-    : burstEventKey.value.trim() || `burst-${station.code}-${Date.now()}`;
-  const idempotencyKey = replaySameEvent
-    ? (lastBurstSubmission.value?.idempotencyKey ?? nextIdempotencyKey())
-    : nextIdempotencyKey();
+  let extraDemand: number;
+  let eventKey: string;
+  let idempotencyKey: string;
+  if (replaySameEvent) {
+    const last = lastBurstSubmission.value;
+    if (!last || last.stationId !== station.stationId) {
+      return;
+    }
+    extraDemand = last.extraDemand;
+    eventKey = last.eventKey;
+    idempotencyKey = last.idempotencyKey;
+  } else {
+    const parsed = parseBurstExtraDemand(burstExtraDemand.value);
+    if (parsed === null) {
+      notice.value = {
+        kind: "error",
+        message: `额外缺口辆数必须是 ${BURST_EXTRA_DEMAND_MIN} 至 ${BURST_EXTRA_DEMAND_MAX} 的整数，未提交请求。`,
+        requestId: "",
+      };
+      return;
+    }
+    extraDemand = parsed;
+    eventKey =
+      burstEventKey.value.trim() || `burst-${station.code}-${Date.now()}`;
+    idempotencyKey = nextIdempotencyKey();
+  }
 
   if (!eventKey) {
     return;
@@ -314,9 +358,10 @@ async function submitBurstReport(replaySameEvent = false) {
       eventKey,
       idempotencyKey,
     };
-    const dedupHint = result.deduplicated
-      ? "（已去重 deduplicated，需求与派车未重复增加）"
-      : "";
+    const dedupHint =
+      result.deduplicated && result.disposition !== "DEDUPLICATED"
+        ? "（已去重 deduplicated，需求与派车未重复增加）"
+        : "";
     notice.value = {
       kind: "success",
       message: `${replaySameEvent ? "重复提交结果" : "突发缺车上报"}：${DISPOSITION_LABELS[result.disposition]}，结果码 ${result.resultCode}${dedupHint}${result.detail ? `，${result.detail}` : ""}。`,
@@ -503,8 +548,10 @@ async function startManualTask() {
           <input
             v-model.number="burstExtraDemand"
             type="number"
+            required
             min="1"
             max="120"
+            step="1"
             class="numeric"
             aria-label="额外缺口辆数"
             data-testid="burst-extra-demand-input"

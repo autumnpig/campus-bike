@@ -49,6 +49,7 @@ import { Alert } from "../components/ui/alert";
 import {
   dashboardHudState,
   resolveCampusMinutes,
+  resolveTidalPeriod,
 } from "../stores/dashboardHudState";
 
 interface UiError {
@@ -121,31 +122,12 @@ const simTimeLabel = computed(() => {
   }).format(d);
 });
 
-const scenarioName = computed(() => {
-  const min = resolveCampusMinutes(dashboard.value?.simAt);
-  if (min === null) {
-    return "早八上课前";
-  }
-  if (min < 460) {
-    return "早八上课前";
-  }
-  if (min < 510) {
-    return "早高峰潮汐";
-  }
-  if (min < 600) {
-    return "上午课程与下课潮汐";
-  }
-  if (min < 780) {
-    return "午饭高峰";
-  }
-  if (min < 1050) {
-    return "下午教学时段";
-  }
-  if (min < 1140) {
-    return "晚饭高峰";
-  }
-  return "夜间闭馆回流";
-});
+const scenarioName = computed(
+  () => resolveTidalPeriod(dashboard.value?.simAt).label,
+);
+const morningPeak = computed(
+  () => (resolveCampusMinutes(dashboard.value?.simAt) ?? 490) < 490,
+);
 
 const isPausedOrStopped = computed(() => {
   const clock = dashboard.value?.clock;
@@ -184,37 +166,6 @@ const highlightedStationIds = computed<number[]>(() => {
   }
 
   return Array.from(ids);
-});
-
-const studentFlows = computed<StudentFlowItem[]>(() => {
-  if (backendStudentFlows.value.length > 0) {
-    return backendStudentFlows.value;
-  }
-  const out: StudentFlowItem[] = [];
-  for (const item of movements.value) {
-    if (
-      item.kind !== "BORROW" &&
-      item.kind !== "RETURN" &&
-      item.kind !== "STUDENT_BORROW" &&
-      item.kind !== "STUDENT_RETURN" &&
-      item.kind !== "RIDE"
-    ) {
-      continue;
-    }
-    const fromId = Number(item.fromStationId ?? item.stationId);
-    const toId = Number(item.toStationId ?? item.stationId);
-    if (!Number.isFinite(fromId) || !Number.isFinite(toId)) {
-      continue;
-    }
-    out.push({
-      id: item.id,
-      fromStationId: fromId,
-      toStationId: toId,
-      mode: item.mode ?? "RIDE",
-      count: Math.max(1, Math.abs(item.delta || 1)),
-    });
-  }
-  return out.length > 0 ? out : [];
 });
 
 const inventoryDeltas = computed<InventoryDeltaItem[]>(() => {
@@ -509,10 +460,11 @@ async function loadMovementsAndCheckAutoPause(snapshot: DashboardSnapshot) {
             fromStationId: Number(f.fromStationId),
             toStationId: Number(f.toStationId),
             mode: f.mode === "WALK" ? ("WALK" as const) : ("RIDE" as const),
-            count: Math.max(1, f.totalCount),
+            count: f.totalCount,
           }))
           .filter(
             (f) =>
+              f.count > 0 &&
               Number.isFinite(f.fromStationId) &&
               Number.isFinite(f.toStationId),
           );
@@ -586,8 +538,10 @@ async function playMorningPeakFromBanner() {
       new CustomEvent("campus-bike:simulation-updated", { detail: started }),
     );
     void loadDashboardData(true);
-  } catch {
-    // 保留现有状态，由底层错误条或用户重试。
+  } catch (cause) {
+    autoPauseNotice.value =
+      cause instanceof Error ? cause.message : "启动失败，请刷新后重试";
+    void loadDashboardData(true);
   } finally {
     peakBusy.value = false;
   }
@@ -874,7 +828,7 @@ onBeforeUnmount(() => {
           data-testid="banner-play-morning-peak"
           @click="playMorningPeakFromBanner"
         >
-          ▶ 播放早高峰
+          ▶ {{ morningPeak ? "播放早高峰" : "60× 继续播放" }}
         </button>
         <button
           type="button"
@@ -921,7 +875,7 @@ onBeforeUnmount(() => {
         :reduced-motion="reducedMotion"
         :route-captured-at="routeCapturedAt"
         :left-panel-collapsed="leftCollapsed"
-        :student-flows="studentFlows.length > 0 ? studentFlows : undefined"
+        :student-flows="backendStudentFlows"
         :inventory-deltas="inventoryDeltas"
         :highlighted-station-ids="highlightedStationIds"
         :sim-time-label="simTimeLabel"

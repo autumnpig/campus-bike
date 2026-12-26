@@ -5,9 +5,11 @@ import type { SimulationState } from "@/api/types";
 import { dashboardHudState } from "@/stores/dashboardHudState";
 import BottomSimTimelineBar from "./BottomSimTimelineBar.vue";
 import {
+  getSimulation,
   jumpSimulation,
   pauseSimulation,
   startSimulation,
+  stepSimulation,
   updateSimulationConfig,
 } from "@/api/simulation";
 
@@ -138,12 +140,21 @@ describe("BottomSimTimelineBar", () => {
     );
     expect(el.textContent).toContain("跳转接口暂不可用");
 
-    expect(el.querySelector('[data-jump-time="09:50"]')?.textContent).toContain(
-      "09:50 下课前",
+    expect(el.querySelector('[data-jump-time="08:40"]')?.textContent).toContain(
+      "开馆",
     );
-    expect(el.querySelector('[data-jump-time="10:00"]')?.textContent).toContain(
-      "派车决策时刻",
+    expect(el.querySelector('[data-jump-time="11:40"]')?.textContent).toContain(
+      "下课",
     );
+  });
+
+  it("早课结束后仅允许跳转到未来时刻", () => {
+    const el = mountBar({ simAt: "2026-12-21T08:27:00+08:00" });
+    expect(el.querySelector(".dock-peak-btn")?.textContent).toContain(
+      "60× 继续播放",
+    );
+    expect(el.querySelector('[data-jump-time="07:40"]:disabled')).toBeTruthy();
+    expect(el.querySelector('[data-jump-time="08:40"]:enabled')).toBeTruthy();
   });
 
   it("播放中点击跳转时先自动暂停再调用 jumpSimulation", async () => {
@@ -171,6 +182,35 @@ describe("BottomSimTimelineBar", () => {
       expect.objectContaining({ ifMatch: 6 }),
     );
     expect(el.textContent).toContain("已跳转至 07:40 早高峰");
+  });
+
+  it("版本冲突（2001）时重新读取 configVersion 并自动重试一次", async () => {
+    vi.mocked(stepSimulation).mockRejectedValueOnce(
+      new ApiError(409, "req-409", "版本已更新，请重新读取", 2001),
+    );
+    vi.mocked(getSimulation).mockResolvedValueOnce(
+      baseState({ configVersion: 9 }),
+    );
+    vi.mocked(stepSimulation).mockResolvedValueOnce(
+      baseState({ configVersion: 10, simAt: "2026-12-21T07:31:00+08:00" }),
+    );
+    const el = mountBar();
+
+    el.querySelector<HTMLButtonElement>(".dock-btn")?.click();
+    await flush();
+    await flush();
+
+    expect(stepSimulation).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(stepSimulation).mock.calls[0][0]).toMatchObject({
+      ifMatch: 5,
+    });
+    expect(vi.mocked(stepSimulation).mock.calls[1][0]).toMatchObject({
+      ifMatch: 9,
+    });
+    expect(getSimulation).toHaveBeenCalledTimes(1);
+    expect(dashboardHudState.configVersion).toBe(10);
+    expect(dashboardHudState.simAt).toBe("2026-12-21T07:31:00+08:00");
+    expect(el.textContent).not.toContain("版本已更新");
   });
 
   it("切换关键事件自动暂停开关会发出 update:autoPause 事件", async () => {

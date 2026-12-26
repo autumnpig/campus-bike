@@ -8,6 +8,7 @@ import { computed, ref, shallowRef } from "vue";
 import { Pause, Play, RotateCcw, StepForward } from "lucide-vue-next";
 import { ApiError, ApiTimeoutError } from "@/api/client";
 import {
+  getSimulation,
   jumpSimulation,
   pauseSimulation,
   startSimulation,
@@ -52,56 +53,56 @@ const TIDAL_NODES: readonly TidalNode[] = [
     label: "07:40 早高峰",
     timeText: "07:40",
     targetTime: "07:40",
-    startMin: 450,
-    endMin: 475,
+    startMin: 460,
+    endMin: 479,
   },
   {
     code: "E1",
     label: "早课",
     timeText: "08:00",
     targetTime: "08:00",
-    startMin: 476,
-    endMin: 500,
+    startMin: 480,
+    endMin: 489,
   },
   {
     code: "M2",
-    label: "09:50 下课前",
-    timeText: "09:50",
-    targetTime: "09:50",
-    startMin: 580,
-    endMin: 598,
+    label: "开馆",
+    timeText: "08:40",
+    targetTime: "08:40",
+    startMin: 520,
+    endMin: 529,
   },
   {
     code: "D1",
-    label: "派车决策时刻",
-    timeText: "10:00",
-    targetTime: "10:00",
-    startMin: 599,
-    endMin: 625,
+    label: "下课",
+    timeText: "11:40",
+    targetTime: "11:40",
+    startMin: 700,
+    endMin: 729,
   },
   {
     code: "E3",
     label: "午饭",
-    timeText: "12:00",
-    targetTime: "12:00",
-    startMin: 690,
-    endMin: 780,
+    timeText: "12:40",
+    targetTime: "12:40",
+    startMin: 760,
+    endMin: 789,
   },
   {
     code: "E5",
     label: "晚饭",
-    timeText: "18:00",
-    targetTime: "18:00",
-    startMin: 1050,
-    endMin: 1080,
+    timeText: "17:40",
+    targetTime: "17:40",
+    startMin: 1060,
+    endMin: 1079,
   },
   {
     code: "E6",
     label: "闭馆",
-    timeText: "22:00",
-    targetTime: "22:00",
-    startMin: 1290,
-    endMin: 1320,
+    timeText: "21:40",
+    targetTime: "21:40",
+    startMin: 1300,
+    endMin: 1329,
   },
 ];
 
@@ -130,6 +131,15 @@ const canPlayPause = computed(
 
 const effectiveSimAt = computed(() => props.simAt ?? dashboardHudState.simAt);
 const currentMin = computed(() => resolveCampusMinutes(effectiveSimAt.value));
+const quickPlayLabel = computed(() =>
+  currentMin.value !== null && currentMin.value < 490
+    ? "播放早高峰"
+    : "60× 继续播放",
+);
+
+function canJump(node: TidalNode) {
+  return currentMin.value !== null && currentMin.value < node.startMin;
+}
 
 function nodeState(node: TidalNode): "active" | "done" | "upcoming" {
   const min = currentMin.value;
@@ -169,6 +179,47 @@ function broadcast(next: SimulationState) {
   emit("updated");
 }
 
+const VERSION_CONFLICT_CODE = 2001;
+
+/**
+ * 重新读取服务端仿真状态，用最新 configVersion 覆盖本地缓存。
+ * 用于 If-Match 版本冲突（如演示期间其他入口也改过仿真配置）后的自愈。
+ */
+async function readSimulationFromServer(): Promise<number | null> {
+  try {
+    const state = await getSimulation();
+    broadcast(state);
+    return state.configVersion;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 执行仿真写操作；若因 If-Match 版本过期返回 2001，则重新读取版本后重试一次，
+ * 避免演示现场因版本冲突让「播放 / +60s / 跳转」直接失败。
+ */
+async function runWithVersionRetry(
+  run: (version: number) => Promise<SimulationState>,
+): Promise<SimulationState> {
+  const version = configVersion.value;
+  if (version === null) {
+    throw new ApiError(409, "", "尚未取得仿真版本，请稍后重试。", VERSION_CONFLICT_CODE);
+  }
+  try {
+    return await run(version);
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.code !== VERSION_CONFLICT_CODE) {
+      throw cause;
+    }
+    const refreshed = await readSimulationFromServer();
+    if (refreshed === null) {
+      throw cause;
+    }
+    return await run(refreshed);
+  }
+}
+
 async function runAction(run: (version: number) => Promise<SimulationState>) {
   if (busy.value || configVersion.value === null) {
     return;
@@ -177,8 +228,7 @@ async function runAction(run: (version: number) => Promise<SimulationState>) {
   errorHint.value = "";
   infoHint.value = "";
   try {
-    const next = await run(configVersion.value);
-    broadcast(next);
+    broadcast(await runWithVersionRetry(run));
   } catch (cause) {
     if (cause instanceof ApiTimeoutError || cause instanceof ApiError) {
       errorHint.value = cause.message;
@@ -201,25 +251,28 @@ async function onPlayMorningPeak() {
   errorHint.value = "";
   infoHint.value = "";
   try {
-    let version = configVersion.value;
-    if (speed.value !== 60) {
-      const configured = await updateSimulationConfig(
-        { speed: 60 },
-        { ifMatch: version },
-      );
-      broadcast(configured);
-      version = configured.configVersion;
-    }
-    const started = await startSimulation({
-      ifMatch: version,
-      idempotencyKey: nextKey(),
-    });
-    broadcast(started);
+    broadcast(
+      await runWithVersionRetry(async (version) => {
+        let current = version;
+        if (speed.value !== 60) {
+          const configured = await updateSimulationConfig(
+            { speed: 60 },
+            { ifMatch: current },
+          );
+          broadcast(configured);
+          current = configured.configVersion;
+        }
+        return startSimulation({
+          ifMatch: current,
+          idempotencyKey: nextKey(),
+        });
+      }),
+    );
   } catch (cause) {
     if (cause instanceof ApiTimeoutError || cause instanceof ApiError) {
       errorHint.value = cause.message;
     } else {
-      errorHint.value = "播放早高峰未完成，请稍后重试";
+      errorHint.value = "启动仿真未完成，请稍后重试";
     }
   } finally {
     busy.value = false;
@@ -234,21 +287,24 @@ async function onJumpToNode(node: TidalNode) {
   errorHint.value = "";
   infoHint.value = "";
   try {
-    // 后端要求仿真处于暂停态才允许跳转；播放中时先自动暂停。
-    if (clock.value === "RUNNING" && configVersion.value !== null) {
-      const paused = await pauseSimulation({
-        ifMatch: configVersion.value,
-        idempotencyKey: nextKey(),
-      });
-      broadcast(paused);
-    }
-    const next = await jumpSimulation(
-      { targetTime: node.targetTime },
-      configVersion.value !== null
-        ? { ifMatch: configVersion.value, idempotencyKey: nextKey() }
-        : { idempotencyKey: nextKey() },
+    broadcast(
+      await runWithVersionRetry(async (version) => {
+        // 后端要求仿真处于暂停态才允许跳转；播放中时先自动暂停。
+        if (clock.value === "RUNNING") {
+          broadcast(
+            await pauseSimulation({
+              ifMatch: version,
+              idempotencyKey: nextKey(),
+            }),
+          );
+        }
+        const jumpVersion = configVersion.value ?? version;
+        return await jumpSimulation(
+          { targetTime: node.targetTime },
+          { ifMatch: jumpVersion, idempotencyKey: nextKey() },
+        );
+      }),
     );
-    broadcast(next);
     infoHint.value = `已跳转至 ${node.label}（${node.timeText}）`;
   } catch (cause) {
     if (
@@ -351,11 +407,11 @@ function onRebuilt(next: SimulationState) {
         class="dock-peak-btn"
         data-testid="play-morning-peak-btn"
         :disabled="busy"
-        title="切换 60× 倍速并启动早高峰演示"
+        title="从当前仿真时刻以 60× 播放"
         @click="onPlayMorningPeak"
       >
         <Play class="size-3.5" aria-hidden="true" />
-        <span>播放早高峰</span>
+        <span>{{ quickPlayLabel }}</span>
       </button>
 
       <div class="speed-group" role="group" aria-label="快捷倍速">
@@ -409,14 +465,20 @@ function onRebuilt(next: SimulationState) {
         <button
           type="button"
           class="tidal-jump-btn"
-          :disabled="busy"
+          :disabled="busy || !canJump(node)"
           :data-jump-time="node.targetTime"
-          :title="`跳转到 ${node.label}（${node.timeText}）`"
+          :title="
+            canJump(node)
+              ? `跳转到 ${node.timeText}`
+              : '仅可跳转到当天尚未到达的时刻'
+          "
           @click="onJumpToNode(node)"
         >
           <span class="step-dot" aria-hidden="true" />
           <span class="step-label">{{ node.label }}</span>
-          <span class="step-time numeric">{{ node.timeText }}</span>
+          <span v-if="node.code !== 'M1'" class="step-time numeric">{{
+            node.timeText
+          }}</span>
         </button>
       </li>
     </ol>

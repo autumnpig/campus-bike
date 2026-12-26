@@ -44,12 +44,12 @@ export interface TidalPeriodInfo {
 }
 
 const TIDAL_WINDOWS = [
-  { code: "E1", label: "早课潮汐", startMin: 450, endMin: 480 },
-  { code: "E2", label: "开馆潮汐", startMin: 510, endMin: 540 },
-  { code: "E3", label: "下课潮汐", startMin: 690, endMin: 720 },
-  { code: "E4", label: "午饭潮汐", startMin: 750, endMin: 780 },
-  { code: "E5", label: "晚饭潮汐", startMin: 1050, endMin: 1080 },
-  { code: "E6", label: "闭馆潮汐", startMin: 1290, endMin: 1320 },
+  { code: "E1", label: "早课", startMin: 460, endMin: 489 },
+  { code: "E2", label: "开馆", startMin: 520, endMin: 529 },
+  { code: "E3", label: "下课", startMin: 700, endMin: 729 },
+  { code: "E4", label: "午饭", startMin: 760, endMin: 789 },
+  { code: "E5", label: "晚饭", startMin: 1060, endMin: 1079 },
+  { code: "E6", label: "闭馆", startMin: 1300, endMin: 1329 },
 ] as const;
 
 export function resolveCampusMinutes(
@@ -86,7 +86,7 @@ export function resolveTidalPeriod(
   }
   const next = TIDAL_WINDOWS.find((w) => min < w.startMin);
   if (next) {
-    return { code: next.code, label: `待${next.label}`, active: false };
+    return { code: next.code, label: `${next.label}前`, active: false };
   }
   return { code: "E6", label: "夜间平稳", active: false };
 }

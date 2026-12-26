@@ -79,6 +79,7 @@ export const REPORT_DISPOSITIONS = [
   "LINKED_EVENT",
   "RECORDED_ONLY",
   "SUPPRESSED",
+  "DEDUPLICATED",
 ] as const;
 export type ReportDisposition = (typeof REPORT_DISPOSITIONS)[number];
 

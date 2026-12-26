@@ -105,6 +105,7 @@ const DISPOSITION_LABELS: Readonly<Record<ReportDisposition, string>> = {
   LINKED_EVENT: "关联有效事件",
   RECORDED_ONLY: "仅登记",
   SUPPRESSED: "已抑制，不生成任务",
+  DEDUPLICATED: "已去重，未重复派车",
 };
 
 const REVERSE_STATE_LABELS: Readonly<Record<ReverseState, string>> = {

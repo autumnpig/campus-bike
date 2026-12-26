@@ -5,9 +5,10 @@
  * 无调度 / 固定搬运（单独标注） / 自动调度 三组结果。
  * 醒目展示同条件参数与算法局限说明（不宣称贪心全局最优）。
  */
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { ApiError } from "@/api/client";
 import { runComparisonExperiment } from "@/api/reporting";
+import { formatCampusClock } from "@/stores/dashboardHudState";
 import type {
   ExperimentCompareResult,
   ExperimentScenarioSummary,
@@ -20,6 +21,11 @@ const loading = ref(false);
 const error = ref("");
 const result = ref<ExperimentCompareResult | null>(null);
 
+watch([seed, windowStart, windowEnd], () => {
+  result.value = null;
+  error.value = "";
+});
+
 const GROUP_TAG_MAP: Record<ExperimentScenarioSummary["key"], string> = {
   NO_DISPATCH: "基准组",
   FIXED_REBALANCE: "固定搬运（规则对照）",
@@ -30,13 +36,28 @@ async function onRunExperiment() {
   if (loading.value) {
     return;
   }
+  if (!Number.isSafeInteger(seed.value) || seed.value <= 0) {
+    error.value = "请输入正整数作为随机种子";
+    return;
+  }
+  const start = Date.parse(`2000-01-01T${windowStart.value}Z`);
+  const end = Date.parse(`2000-01-01T${windowEnd.value}Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    error.value = "请填写完整的起始时刻和结束时刻";
+    return;
+  }
+  if (end <= start || end - start > 8 * 3600000) {
+    error.value = "结束时刻须晚于当天的起始时刻，实验时长不能超过 8 小时";
+    return;
+  }
+  result.value = null;
   loading.value = true;
   error.value = "";
   try {
     result.value = await runComparisonExperiment({
-      seed: Number(seed.value) || 20261219,
-      windowStart: windowStart.value.trim() || undefined,
-      windowEnd: windowEnd.value.trim() || undefined,
+      seed: seed.value,
+      windowStart: windowStart.value,
+      windowEnd: windowEnd.value,
     });
   } catch (cause) {
     if (
@@ -74,6 +95,7 @@ async function onRunExperiment() {
           随机种子
           <input
             v-model.number="seed"
+            :disabled="loading"
             type="number"
             class="numeric"
             aria-label="实验随机种子"
@@ -83,7 +105,8 @@ async function onRunExperiment() {
           起始时刻
           <input
             v-model="windowStart"
-            type="text"
+            :disabled="loading"
+            type="time"
             class="numeric start-input"
             aria-label="实验起始时刻"
           />
@@ -92,7 +115,8 @@ async function onRunExperiment() {
           结束时刻
           <input
             v-model="windowEnd"
-            type="text"
+            :disabled="loading"
+            type="time"
             class="numeric duration-input"
             aria-label="实验结束时刻"
           />
@@ -123,8 +147,8 @@ async function onRunExperiment() {
         <span>种子 {{ result.conditions.seed }}</span>
         <span>
           窗口 {{ result.conditions.windowMinutes }} 分（{{
-            result.conditions.windowStart.slice(11, 16)
-          }}–{{ result.conditions.windowEnd.slice(11, 16) }}）
+            formatCampusClock(result.conditions.windowStart).slice(0, 5)
+          }}–{{ formatCampusClock(result.conditions.windowEnd).slice(0, 5) }}）
         </span>
         <span>场景 {{ result.conditions.scenarioVersion }}</span>
         <span>单车总量 {{ result.conditions.initialBikesTotal }} 辆</span>
@@ -157,8 +181,8 @@ async function onRunExperiment() {
               <dd>{{ group.returnFailures }} 次</dd>
             </div>
             <div>
-              <dt>缺车持续时间</dt>
-              <dd>{{ group.shortageMinutes }} 分</dd>
+              <dt>各站累计缺车</dt>
+              <dd>{{ group.shortageMinutes }} 站·分钟</dd>
             </div>
             <div>
               <dt>搬运数量</dt>
@@ -183,16 +207,24 @@ async function onRunExperiment() {
         class="result-note"
       >
         <span v-if="result.unimprovedStations.length > 0">
-          未改善站点：{{ result.unimprovedStations.join("、") }}；
+          基线有问题但仍未改善的站点：{{
+            result.unimprovedStations.join("、")
+          }}；
         </span>
         <span v-if="result.capacityLimitedStations.length > 0">
-          运力受限/仍有失败站点：{{ result.capacityLimitedStations.join("、") }}
+          自动调度期间曾低于目标或发生借还失败的站点：{{
+            result.capacityLimitedStations.join("、")
+          }}
         </span>
       </p>
 
-      <p v-if="result.limitationsNote" class="result-note">
-        {{ result.limitationsNote }}
+      <p class="result-note">
+        每个站点的库存低于基础目标 1 分钟，累计计入 1 站·分钟。步行不计入实验。
       </p>
+      <details v-if="result.limitationsNote" class="result-note">
+        <summary>查看完整实验说明</summary>
+        {{ result.limitationsNote }}
+      </details>
     </div>
 
     <p v-else-if="!loading && !error" class="compare-empty">
@@ -256,12 +288,9 @@ async function onRunExperiment() {
   width: 110px;
 }
 
-.compare-controls .start-input {
-  width: 195px;
-}
-
+.compare-controls .start-input,
 .compare-controls .duration-input {
-  width: 78px;
+  width: 122px;
 }
 
 .run-btn {

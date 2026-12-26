@@ -117,5 +117,7 @@ describe("ComparisonExperimentPanel", () => {
     expect(text).toContain("5800 m");
     expect(text).toContain("种子 20261219");
     expect(text).toContain("S01");
+    expect(text).toContain("自动调度期间曾低于目标或发生借还失败的站点：S01");
+    expect(text).not.toContain("运力受限/仍有失败站点");
   });
 });

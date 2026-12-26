@@ -177,7 +177,9 @@ const STATION_RADIUS = computed(() =>
     : 32,
 );
 const STATION_HIT_RADIUS = computed(() =>
-  isRealCampus.value ? screenToUser(STATION_SCREEN_RADIUS_PX, ctmScale.value) : 57,
+  isRealCampus.value
+    ? screenToUser(STATION_SCREEN_RADIUS_PX, ctmScale.value)
+    : 57,
 );
 const STATION_KEY_VISUAL_RADIUS = computed(() =>
   isRealCampus.value ? screenToUser(12, ctmScale.value) : 32,
@@ -365,7 +367,7 @@ const viewOriginX = computed(() => {
   if (!isRealCampus.value || !props.immersive) {
     return 0;
   }
-  return props.leftPanelCollapsed ? -70 : -320;
+  return -70;
 });
 const viewOriginY = computed(() =>
   isRealCampus.value && props.immersive ? -78 : 0,
@@ -377,9 +379,7 @@ const viewWidth = computed(() => {
   if (!props.immersive) {
     return NUIST_REAL_WIDTH;
   }
-  return props.leftPanelCollapsed
-    ? NUIST_REAL_WIDTH + 140
-    : NUIST_REAL_WIDTH + 400;
+  return NUIST_REAL_WIDTH + 140;
 });
 const viewHeight = computed(() =>
   isRealCampus.value
@@ -1054,8 +1054,7 @@ const stationViews = computed<StationView[]>(() => {
       parseStationNumericId(item.code) ?? parseStationNumericId(item.stationId);
     const selected = props.selectedStationId === item.stationId;
     const highlighted = numericId !== null && highlightedSet.has(numericId);
-    const isKeyStation =
-      selected || semantics === "SHORTAGE" || highlighted;
+    const isKeyStation = selected || semantics === "SHORTAGE" || highlighted;
     const visualRadius = isRealCampus.value
       ? isKeyStation
         ? STATION_KEY_VISUAL_RADIUS.value
@@ -1486,6 +1485,39 @@ const studentRoadPathCache = computed(() => {
       return pts;
     },
   };
+});
+
+// 只平移站点标记和点击区域，保留道路端点与车辆停靠的地理坐标。
+const stationMarkers = computed(() => {
+  const markers = stationViews.value.map((station) => ({
+    station,
+    x: station.x,
+    y: station.y,
+  }));
+  if (isRealCampus.value) {
+    const spacing = STATION_HIT_RADIUS.value * 2;
+    for (let pass = 0; pass < 8; pass++) {
+      let moved = false;
+      for (const [index, a] of markers.entries()) {
+        for (const b of markers.slice(index + 1)) {
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const distance = Math.hypot(dx, dy);
+          if (distance >= spacing - 0.01) continue;
+          const shift = (spacing - distance) / 2;
+          const sx = distance ? (dx / distance) * shift : shift;
+          const sy = distance ? (dy / distance) * shift : 0;
+          a.x -= sx;
+          a.y -= sy;
+          b.x += sx;
+          b.y += sy;
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+  }
+  return markers;
 });
 
 const stationByNumericId = computed(() => {
@@ -1935,7 +1967,11 @@ function arrowTransform(arrow: RouteArrow): string {
 
 <template>
   <div class="campus-map" :class="{ 'campus-map--immersive': immersive }">
-    <div v-if="map" class="map-canvas-frame">
+    <div
+      v-if="map"
+      class="map-canvas-frame"
+      :class="{ 'with-task-panel': immersive && !leftPanelCollapsed }"
+    >
       <svg
         ref="svgRef"
         class="campus-map-svg"
@@ -3165,8 +3201,9 @@ function arrowTransform(arrow: RouteArrow): string {
         <!-- =================== 5. 站点圆层（始终置顶，屏幕直径锁定 32px） =================== -->
         <g class="station-layer" data-testid="station-layer">
           <g
-            v-for="station in stationViews"
+            v-for="{ station, x, y } in stationMarkers"
             :key="station.id"
+            :transform="`translate(${x - station.x} ${y - station.y})`"
             class="station"
             :class="{
               'station--selected': station.selected,
@@ -3750,8 +3787,23 @@ function arrowTransform(arrow: RouteArrow): string {
 .campus-map--immersive .map-canvas-frame {
   flex: 1 1 auto;
   height: 100%;
+  padding-block: 72px 112px;
   border: 0;
   border-radius: 0;
+}
+
+.map-canvas-frame.with-task-panel {
+  padding-left: 328px;
+}
+
+@media (max-width: 1080px) {
+  .campus-map--immersive .map-canvas-frame {
+    padding-bottom: 48px;
+  }
+
+  .map-canvas-frame.with-task-panel {
+    padding-left: 290px;
+  }
 }
 
 .map-canvas-frame {
