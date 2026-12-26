@@ -1176,6 +1176,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+  /* 面板按自身可用高度自适应：子面板通过容器查询收缩低优先级内容。 */
+  container-type: size;
 }
 
 .hud-left > * {
@@ -1184,8 +1186,10 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
+/* 任务池优先保证「固定操作区 + 任务列表最小滚动高度」完整可见，不被下方流水面板裁掉。 */
 .hud-left > :first-child {
   flex: 1 1 56%;
+  min-height: min-content;
 }
 
 .hud-left > :last-child {
