@@ -837,12 +837,17 @@ async function onSubmitCancel() {
   min-width: 0;
   max-height: 440px;
   padding: 14px;
-  overflow-y: auto;
+  overflow: hidden;
   border: 1px solid rgb(226 232 240 / 92%);
   border-radius: 14px;
   background: rgb(255 255 255 / 94%);
   backdrop-filter: blur(10px);
   box-shadow: 0 8px 24px rgb(15 23 42 / 7%);
+}
+
+/* 头部、操作区、提示与限额护栏保持固有高度，只有任务列表参与伸缩与内部滚动。 */
+.task-pool > :not(.task-list) {
+  flex-shrink: 0;
 }
 
 .pool-head {
@@ -1048,7 +1053,7 @@ async function onSubmitCancel() {
   display: grid;
   align-content: start;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 120px;
   margin: 0;
   padding: 0;
@@ -1290,6 +1295,13 @@ async function onSubmitCancel() {
 @media (min-width: 1600px) {
   .task-pool {
     max-height: 620px;
+  }
+}
+
+/* 左侧栏高度不足时，优先收起低优先级的操作提示，把高度让给任务清单与流水面板。 */
+@container (max-height: 480px) {
+  .hint {
+    display: none;
   }
 }
 </style>

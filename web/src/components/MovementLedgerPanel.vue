@@ -191,6 +191,8 @@ function onSelectRecord(item: SimulationMovementItem) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
+  overflow: hidden;
   padding: 10px 12px;
   border: 1px solid rgb(226 232 240 / 92%);
   border-radius: 12px;
@@ -242,6 +244,8 @@ function onSelectRecord(item: SimulationMovementItem) {
 .ledger-list {
   display: grid;
   gap: 5px;
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: 180px;
   overflow-y: auto;
   margin: 0;
