@@ -9,7 +9,14 @@
  *   调度车采用紧凑圆角胶囊标签（小货车 SVG + #01 · 载货/容量）。
  * - 图例与图层开关收拢至右下角极简浮窗按钮，绝不拥挤底部悬浮栏。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import {
   Building2,
   Grid2x2,
@@ -223,6 +230,25 @@ const ctmEpoch = ref(0);
 let resizeObserver: ResizeObserver | null = null;
 let rafSyncId: number | null = null;
 
+/** 地图浮层（任务池、车队条、缩放栏、图例等）与地图画布之间的最小安全间距。 */
+const MAP_OVERLAY_GAP_PX = 4;
+/** 浮层避让后地图画布至少保留的宽高比例，避免极端尺寸下画布被完全挤占。 */
+const MAP_OVERLAY_MIN_VISIBLE_RATIO = 0.5;
+interface MapOverlayInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+const overlayInsets = ref<MapOverlayInsets>({
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+});
+let overlayResizeObserver: ResizeObserver | null = null;
+let overlayFrameId: number | null = null;
+
 const showStandardLayer = ref(true);
 const showBuildings = ref(true);
 const showGrid = ref(false);
@@ -267,14 +293,25 @@ const ctmScale = computed(() => {
       // jsdom 环境未实现 getScreenCTM 时安全回退
     }
   }
-  return computeCtmScale({
-    zoom: zoom.value,
-    viewWidth: viewWidth.value,
-    viewHeight: viewHeight.value,
-    rectWidth,
-    rectHeight,
-    screenCtmA,
-  });
+  return computeCtmScale(
+    usesCompensatedBase.value && compensatedBaseViewBox.value
+      ? {
+          zoom: 1,
+          viewWidth: compensatedBaseViewBox.value.width,
+          viewHeight: compensatedBaseViewBox.value.height,
+          rectWidth,
+          rectHeight,
+          screenCtmA,
+        }
+      : {
+          zoom: zoom.value,
+          viewWidth: viewWidth.value,
+          viewHeight: viewHeight.value,
+          rectWidth,
+          rectHeight,
+          screenCtmA,
+        },
+  );
 });
 
 function px(screenPx: number): number {
@@ -309,6 +346,131 @@ function scheduleSvgRectSync() {
   }
 }
 
+function collectMapOverlays(): Element[] {
+  const svg = svgRef.value;
+  if (!svg) return [];
+  const root = svg.closest(".hud-canvas") ?? document;
+  return Array.from(root.querySelectorAll("[data-map-overlay]"));
+}
+
+function writeOverlayInsetVars(insets: MapOverlayInsets) {
+  const frame = svgRef.value?.parentElement;
+  if (!frame) return;
+  frame.style.setProperty("--map-overlay-inset-top", `${insets.top}px`);
+  frame.style.setProperty("--map-overlay-inset-right", `${insets.right}px`);
+  frame.style.setProperty("--map-overlay-inset-bottom", `${insets.bottom}px`);
+  frame.style.setProperty("--map-overlay-inset-left", `${insets.left}px`);
+}
+
+/**
+ * 按实际浮层的屏幕矩形计算地图画布的避让内边距，并写入 CSS 变量。
+ * 画布框（含设计留白）记为 base；浮层压在画布上时，向距离浮层最近的边退让，
+ * 使 SVG 的命中区域永远不落在浮层下方，与窗口尺寸/字号/换行无关。
+ */
+function measureMapOverlayInsets() {
+  const svg = svgRef.value;
+  if (!svg || !props.immersive || !isRealCampus.value) return;
+  const svgRect = svg.getBoundingClientRect?.();
+  if (!svgRect || svgRect.width <= 0 || svgRect.height <= 0) return;
+  const current = overlayInsets.value;
+  const base = {
+    left: svgRect.left - current.left,
+    top: svgRect.top - current.top,
+    right: svgRect.right + current.right,
+    bottom: svgRect.bottom + current.bottom,
+  };
+  const baseWidth = base.right - base.left;
+  const baseHeight = base.bottom - base.top;
+  if (baseWidth <= 0 || baseHeight <= 0) return;
+
+  const next: MapOverlayInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+  for (const el of collectMapOverlays()) {
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    if (
+      rect.right <= base.left ||
+      rect.left >= base.right ||
+      rect.bottom <= base.top ||
+      rect.top >= base.bottom
+    ) {
+      continue;
+    }
+    const candidates: MapOverlayInsets = {
+      top: rect.bottom + MAP_OVERLAY_GAP_PX - base.top,
+      right: base.right - rect.left + MAP_OVERLAY_GAP_PX,
+      bottom: base.bottom - rect.top + MAP_OVERLAY_GAP_PX,
+      left: rect.right + MAP_OVERLAY_GAP_PX - base.left,
+    };
+    const side = (Object.keys(candidates) as (keyof MapOverlayInsets)[]).reduce(
+      (best, key) => (candidates[key] < candidates[best] ? key : best),
+    );
+    if (candidates[side] > next[side]) {
+      next[side] = candidates[side];
+    }
+  }
+
+  const maxInsetSum = (axisSize: number) =>
+    axisSize * (1 - MAP_OVERLAY_MIN_VISIBLE_RATIO);
+  const scaleAxis = (start: number, end: number, axisSize: number) => {
+    const sum = start + end;
+    const max = maxInsetSum(axisSize);
+    if (sum <= max || sum <= 0) return 1;
+    return max / sum;
+  };
+  const verticalScale = scaleAxis(next.top, next.bottom, baseHeight);
+  next.top *= verticalScale;
+  next.bottom *= verticalScale;
+  const horizontalScale = scaleAxis(next.left, next.right, baseWidth);
+  next.left *= horizontalScale;
+  next.right *= horizontalScale;
+
+  const round = (value: number) => Math.round(value * 2) / 2;
+  const rounded: MapOverlayInsets = {
+    top: round(next.top),
+    right: round(next.right),
+    bottom: round(next.bottom),
+    left: round(next.left),
+  };
+  const changed =
+    rounded.top !== current.top ||
+    rounded.right !== current.right ||
+    rounded.bottom !== current.bottom ||
+    rounded.left !== current.left;
+  if (changed) {
+    overlayInsets.value = rounded;
+    writeOverlayInsetVars(rounded);
+    scheduleSvgRectSync();
+  }
+}
+
+function scheduleOverlayMeasure() {
+  if (typeof requestAnimationFrame === "undefined") {
+    measureMapOverlayInsets();
+    return;
+  }
+  if (overlayFrameId !== null) return;
+  overlayFrameId = requestAnimationFrame(() => {
+    overlayFrameId = null;
+    measureMapOverlayInsets();
+  });
+}
+
+function observeMapOverlays() {
+  overlayResizeObserver?.disconnect();
+  overlayResizeObserver = null;
+  const svg = svgRef.value;
+  if (!svg || typeof ResizeObserver === "undefined") return;
+  const overlays = collectMapOverlays();
+  if (overlays.length === 0) return;
+  const observer = new ResizeObserver(() => scheduleOverlayMeasure());
+  for (const el of overlays) observer.observe(el);
+  const stage = svg.closest(".map-stage");
+  if (stage) observer.observe(stage);
+  overlayResizeObserver = observer;
+}
+
 watch(
   svgRef,
   (el) => {
@@ -339,15 +501,22 @@ watch(
     props.map?.scenarioVersion ?? null,
     props.immersive,
     props.leftPanelCollapsed,
+    props.trucks.length,
+    props.stations.length,
   ],
-  () => {
+  async () => {
     scheduleSvgRectSync();
+    await nextTick();
+    observeMapOverlays();
+    measureMapOverlayInsets();
   },
   { flush: "post" },
 );
 
 onMounted(() => {
   scheduleSvgRectSync();
+  observeMapOverlays();
+  measureMapOverlayInsets();
 });
 
 onBeforeUnmount(() => {
@@ -355,8 +524,14 @@ onBeforeUnmount(() => {
     cancelAnimationFrame(rafSyncId);
     rafSyncId = null;
   }
+  if (overlayFrameId !== null && typeof cancelAnimationFrame !== "undefined") {
+    cancelAnimationFrame(overlayFrameId);
+    overlayFrameId = null;
+  }
   resizeObserver?.disconnect();
   resizeObserver = null;
+  overlayResizeObserver?.disconnect();
+  overlayResizeObserver = null;
 });
 
 /**
@@ -388,6 +563,59 @@ const viewHeight = computed(() =>
       : NUIST_REAL_HEIGHT
     : projection.value.viewHeight,
 );
+
+interface MapViewBoxRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * 100% 视角补偿：浮层避让会缩小 SVG 元素框，但不应改变地图本身的取景比例与位置。
+ * 以「含设计留白的画布框」为基准计算等比缩放与偏移，再把当前（避让后）的 SVG 框
+ * 映射回同一套屏幕坐标，保证 100% 时地图像素与未避让前一致。
+ */
+const compensatedBaseViewBox = computed<MapViewBoxRect | null>(() => {
+  if (!isRealCampus.value || !props.immersive) return null;
+  const visibleWidth = svgRectSize.value.width;
+  const visibleHeight = svgRectSize.value.height;
+  const { top, right, bottom, left } = overlayInsets.value;
+  if (
+    visibleWidth <= 0 ||
+    visibleHeight <= 0 ||
+    top + right + bottom + left <= 0
+  ) {
+    return null;
+  }
+  const baseWidth = viewWidth.value;
+  const baseHeight = viewHeight.value;
+  const frameWidth = visibleWidth + left + right;
+  const frameHeight = visibleHeight + top + bottom;
+  const scale = Math.min(frameWidth / baseWidth, frameHeight / baseHeight);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  const offsetX = (frameWidth - baseWidth * scale) / 2;
+  const offsetY = (frameHeight - baseHeight * scale) / 2;
+  return {
+    x: viewOriginX.value + (left - offsetX) / scale,
+    y: viewOriginY.value + (top - offsetY) / scale,
+    width: visibleWidth / scale,
+    height: visibleHeight / scale,
+  };
+});
+
+const usesCompensatedBase = computed(
+  () =>
+    compensatedBaseViewBox.value !== null &&
+    zoom.value <= 1 &&
+    panX.value === 0 &&
+    panY.value === 0,
+);
+
+function formatViewBox(box: MapViewBoxRect): string {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return `${round(box.x)} ${round(box.y)} ${round(box.width)} ${round(box.height)}`;
+}
 
 function clampPan(nextX: number, nextY: number, currentZoom: number) {
   const maxX = Math.max(
@@ -454,6 +682,10 @@ function onMapWheel(event: WheelEvent) {
   const before = zoom.value;
   const oldPanX = panX.value;
   const oldPanY = panY.value;
+  const compensatedBefore =
+    before <= 1 && oldPanX === 0 && oldPanY === 0
+      ? compensatedBaseViewBox.value
+      : null;
   const clampedDelta = Math.max(
     -WHEEL_DELTA_CLAMP,
     Math.min(WHEEL_DELTA_CLAMP, pixelDelta),
@@ -478,7 +710,36 @@ function onMapWheel(event: WheelEvent) {
     const newVbW = viewWidth.value / after;
     const newVbH = viewHeight.value / after;
 
-    if (rect && rect.width > 0 && rect.height > 0) {
+    if (compensatedBefore && rect && rect.width > 0 && rect.height > 0) {
+      // 100% 视角经过屏幕取景补偿，需按补偿后的实际渲染框换算光标下的地图坐标。
+      const oldScale = Math.min(
+        rect.width / compensatedBefore.width,
+        rect.height / compensatedBefore.height,
+      );
+      const oldRenderedW = compensatedBefore.width * oldScale;
+      const oldRenderedH = compensatedBefore.height * oldScale;
+      const oldOffsetX = (rect.width - oldRenderedW) / 2;
+      const oldOffsetY = (rect.height - oldRenderedH) / 2;
+      const worldX =
+        compensatedBefore.x +
+        (event.clientX - rect.left - oldOffsetX) / oldScale;
+      const worldY =
+        compensatedBefore.y +
+        (event.clientY - rect.top - oldOffsetY) / oldScale;
+      const newScale = Math.min(rect.width / newVbW, rect.height / newVbH);
+      const newRenderedW = newVbW * newScale;
+      const newRenderedH = newVbH * newScale;
+      const newOffsetX = (rect.width - newRenderedW) / 2;
+      const newOffsetY = (rect.height - newRenderedH) / 2;
+      const nextX =
+        worldX - (event.clientX - rect.left - newOffsetX) / newScale;
+      const nextY = worldY - (event.clientY - rect.top - newOffsetY) / newScale;
+      const defaultX = viewOriginX.value + (viewWidth.value - newVbW) / 2;
+      const defaultY = viewOriginY.value + (viewHeight.value - newVbH) / 2;
+      const clampedPan = clampPan(nextX - defaultX, nextY - defaultY, after);
+      panX.value = clampedPan.x;
+      panY.value = clampedPan.y;
+    } else if (rect && rect.width > 0 && rect.height > 0) {
       const scale = Math.min(rect.width / oldVbW, rect.height / oldVbH);
       const renderedW = oldVbW * scale;
       const renderedH = oldVbH * scale;
@@ -731,7 +992,9 @@ function projectMapNode(node: MapNode): { x: number; y: number } {
 const activeViewBox = computed(() => {
   const baseBox = isRealCampus.value
     ? props.immersive
-      ? `${viewOriginX.value} ${viewOriginY.value} ${viewWidth.value} ${viewHeight.value}`
+      ? usesCompensatedBase.value && compensatedBaseViewBox.value
+        ? formatViewBox(compensatedBaseViewBox.value)
+        : `${viewOriginX.value} ${viewOriginY.value} ${viewWidth.value} ${viewHeight.value}`
       : NUIST_REAL_VIEWBOX
     : projection.value.viewBox;
   if (zoom.value <= 1 && panX.value === 0 && panY.value === 0) {
@@ -3530,6 +3793,7 @@ function arrowTransform(arrow: RouteArrow): string {
       role="group"
       aria-label="流动图层开关"
       data-testid="layer-toggle-bar"
+      data-map-overlay
     >
       <button
         type="button"
@@ -3573,6 +3837,7 @@ function arrowTransform(arrow: RouteArrow): string {
       role="toolbar"
       aria-label="地图缩放控制"
       data-testid="zoom-control-bar"
+      data-map-overlay
     >
       <span class="zoom-readout numeric" data-testid="zoom-percent">{{
         zoomPercent
@@ -3623,6 +3888,7 @@ function arrowTransform(arrow: RouteArrow): string {
       aria-label="地图图例"
       data-testid="map-legend"
       :data-zoom-tier="zoomTier"
+      data-map-overlay
     >
       <span
         v-if="effectiveShowWalk"
@@ -3654,7 +3920,7 @@ function arrowTransform(arrow: RouteArrow): string {
     </div>
 
     <!-- 沉浸模式：右下角极简底图图层切换按钮 -->
-    <div v-if="map && immersive" class="corner-controls">
+    <div v-if="map && immersive" class="corner-controls" data-map-overlay>
       <div
         v-if="layerMenuOpen"
         class="corner-popover"
@@ -3785,24 +4051,39 @@ function arrowTransform(arrow: RouteArrow): string {
 }
 
 .campus-map--immersive .map-canvas-frame {
+  /* 设计取景留白（按顺序避开左侧任务池与底部时间轴/图例） */
+  --map-frame-pad-top: 72px;
+  --map-frame-pad-right: 0px;
+  --map-frame-pad-bottom: 112px;
+  --map-frame-pad-left: 0px;
+  /* 浮层实际避让量（运行时按浮层矩形实测写入，保证 SVG 不落在任何浮层下方） */
+  --map-overlay-inset-top: 0px;
+  --map-overlay-inset-right: 0px;
+  --map-overlay-inset-bottom: 0px;
+  --map-overlay-inset-left: 0px;
   flex: 1 1 auto;
   height: 100%;
-  padding-block: 72px 112px;
+  padding-block: calc(var(--map-frame-pad-top) + var(--map-overlay-inset-top))
+    calc(var(--map-frame-pad-bottom) + var(--map-overlay-inset-bottom));
+  padding-inline: calc(
+      var(--map-frame-pad-left) + var(--map-overlay-inset-left)
+    )
+    calc(var(--map-frame-pad-right) + var(--map-overlay-inset-right));
   border: 0;
   border-radius: 0;
 }
 
 .map-canvas-frame.with-task-panel {
-  padding-left: 328px;
+  --map-frame-pad-left: 328px;
 }
 
 @media (max-width: 1080px) {
   .campus-map--immersive .map-canvas-frame {
-    padding-bottom: 48px;
+    --map-frame-pad-bottom: 48px;
   }
 
   .map-canvas-frame.with-task-panel {
-    padding-left: 290px;
+    --map-frame-pad-left: 290px;
   }
 }
 

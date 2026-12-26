@@ -853,6 +853,7 @@ onBeforeUnmount(() => {
         variant="destructive"
         class="floating-error"
         role="alert"
+        data-map-overlay
       >
         首页数据刷新失败：{{ loadError.message }}
         <span v-if="loadError.requestId">
@@ -886,7 +887,7 @@ onBeforeUnmount(() => {
       />
 
       <!-- 左侧可折叠悬浮面板（308px） -->
-      <div v-if="!leftCollapsed" class="hud-left">
+      <div v-if="!leftCollapsed" class="hud-left" data-map-overlay>
         <TaskPoolPanel
           :tasks="tasks"
           :stations="stations"
@@ -912,6 +913,7 @@ onBeforeUnmount(() => {
         type="button"
         class="hud-left-expand"
         aria-label="展开统一任务池"
+        data-map-overlay
         @click="leftCollapsed = false"
       >
         <PanelLeftOpen class="size-4 text-slate-700" aria-hidden="true" />
@@ -925,6 +927,7 @@ onBeforeUnmount(() => {
         class="mini-fleet-strip"
         role="group"
         aria-label="调度车快捷入口"
+        data-map-overlay
       >
         <Truck class="size-3.5 text-slate-400 shrink-0" aria-hidden="true" />
         <button
