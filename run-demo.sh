@@ -26,6 +26,11 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in ''|'#'*) continue ;; esac
   case "$line" in *=*) : ;; *) continue ;; esac
   key="${line%%=*}"; val="${line#*=}"
+  val="${val%$'\r'}"
+  case "$val" in
+    \"*\") val="${val:1:${#val}-2}" ;;
+    \'*\') val="${val:1:${#val}-2}" ;;
+  esac
   [ -n "${!key:-}" ] && continue
   export "$key=$val"
 done < "$ENV_FILE"
