@@ -3,6 +3,7 @@ import type { MapNode, TripRoute } from "../api/types";
 import { NUIST_REAL_NODE_COORDS } from "../data/nuistRealMap";
 import {
   expandRealCampusRoute,
+  expandRealCampusStudentFlow,
   pointOnRealRouteAtDistance,
   sampleArrowsAlongPolyline,
 } from "./realRouteGeometry";
@@ -64,5 +65,21 @@ describe("真实校园路网路径展开与贴路插值", () => {
 
     const arrows = sampleArrowsAlongPolyline(expanded!.loadedPoints, 96);
     expect(arrows.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("学生流向（S01 -> S12）严格沿真实校内路网展开多段折线，绝不退化为两点穿楼直线", () => {
+    const pts = expandRealCampusStudentFlow(
+      "S01",
+      "S12",
+      [],
+      new Map<string, MapNode>(),
+    );
+    expect(pts).not.toBeNull();
+    expect(pts!.length).toBeGreaterThanOrEqual(8);
+    expect(pts![0].x).toBeCloseTo(NUIST_REAL_NODE_COORDS.S01.x, 1);
+    expect(pts![0].y).toBeCloseTo(NUIST_REAL_NODE_COORDS.S01.y, 1);
+    const last = pts![pts!.length - 1];
+    expect(last.x).toBeCloseTo(NUIST_REAL_NODE_COORDS.S12.x, 1);
+    expect(last.y).toBeCloseTo(NUIST_REAL_NODE_COORDS.S12.y, 1);
   });
 });

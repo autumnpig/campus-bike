@@ -61,6 +61,7 @@ import {
 } from "../data/nuistRealMap";
 import {
   expandRealCampusRoute,
+  expandRealCampusStudentFlow,
   pointOnRealRouteAtDistance,
   sampleArrowsAlongPolyline,
   type ExpandedRealRoute,
@@ -176,7 +177,13 @@ const STATION_RADIUS = computed(() =>
     : 32,
 );
 const STATION_HIT_RADIUS = computed(() =>
-  isRealCampus.value ? screenToUser(20, ctmScale.value) : 57,
+  isRealCampus.value ? screenToUser(STATION_SCREEN_RADIUS_PX, ctmScale.value) : 57,
+);
+const STATION_KEY_VISUAL_RADIUS = computed(() =>
+  isRealCampus.value ? screenToUser(12, ctmScale.value) : 32,
+);
+const STATION_NORMAL_VISUAL_RADIUS = computed(() =>
+  isRealCampus.value ? screenToUser(7.5, ctmScale.value) : 32,
 );
 const ROUTE_LOADED_WIDTH = computed(() =>
   isRealCampus.value
@@ -210,7 +217,9 @@ const ZOOM_EDGE_EPSILON = 0.0005;
 
 const svgRef = ref<SVGSVGElement | null>(null);
 const svgRectSize = ref({ width: 0, height: 0 });
+const ctmEpoch = ref(0);
 let resizeObserver: ResizeObserver | null = null;
+let rafSyncId: number | null = null;
 
 const showStandardLayer = ref(true);
 const showBuildings = ref(true);
@@ -234,6 +243,7 @@ const effectiveShowWalk = computed(
 );
 
 const ctmScale = computed(() => {
+  void ctmEpoch.value;
   const svg = svgRef.value;
   let rectWidth = svgRectSize.value.width;
   let rectHeight = svgRectSize.value.height;
@@ -274,26 +284,75 @@ function syncSvgRect() {
   if (!svg) return;
   const rect = svg.getBoundingClientRect?.();
   if (rect && rect.width > 0 && rect.height > 0) {
-    svgRectSize.value = { width: rect.width, height: rect.height };
+    if (
+      Math.abs(svgRectSize.value.width - rect.width) > 0.5 ||
+      Math.abs(svgRectSize.value.height - rect.height) > 0.5
+    ) {
+      svgRectSize.value = { width: rect.width, height: rect.height };
+    }
+  }
+  ctmEpoch.value += 1;
+}
+
+function scheduleSvgRectSync() {
+  syncSvgRect();
+  if (typeof requestAnimationFrame !== "undefined") {
+    if (rafSyncId !== null) {
+      cancelAnimationFrame(rafSyncId);
+    }
+    rafSyncId = requestAnimationFrame(() => {
+      rafSyncId = null;
+      syncSvgRect();
+    });
   }
 }
 
+watch(
+  svgRef,
+  (el) => {
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    if (!el) {
+      return;
+    }
+    scheduleSvgRectSync();
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const { width, height } = entry.contentRect;
+        if (width > 0 && height > 0) {
+          svgRectSize.value = { width, height };
+          ctmEpoch.value += 1;
+        }
+      });
+      resizeObserver.observe(el);
+    }
+  },
+  { immediate: true, flush: "post" },
+);
+
+watch(
+  () => [
+    props.map?.scenarioVersion ?? null,
+    props.immersive,
+    props.leftPanelCollapsed,
+  ],
+  () => {
+    scheduleSvgRectSync();
+  },
+  { flush: "post" },
+);
+
 onMounted(() => {
-  syncSvgRect();
-  if (typeof ResizeObserver !== "undefined" && svgRef.value) {
-    resizeObserver = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) {
-        svgRectSize.value = { width, height };
-      }
-    });
-    resizeObserver.observe(svgRef.value);
-  }
+  scheduleSvgRectSync();
 });
 
 onBeforeUnmount(() => {
+  if (rafSyncId !== null && typeof cancelAnimationFrame !== "undefined") {
+    cancelAnimationFrame(rafSyncId);
+    rafSyncId = null;
+  }
   resizeObserver?.disconnect();
   resizeObserver = null;
 });
@@ -923,6 +982,7 @@ const buildingViews = computed<BuildingView[]>(() => {
 
 interface StationView {
   id: string;
+  nodeId: string;
   numericId: number | null;
   code: string;
   name: string;
@@ -941,6 +1001,9 @@ interface StationView {
   bubble: { stroke: string; fill: string; text: string; pulse: string };
   selected: boolean;
   highlighted: boolean;
+  isKeyStation: boolean;
+  visualRadius: number;
+  showLabelByDefault: boolean;
   ariaLabel: string;
   label: LabelPlacement;
   labelText: string;
@@ -989,8 +1052,20 @@ const stationViews = computed<StationView[]>(() => {
     const semantics = stationSemantics(item);
     const numericId =
       parseStationNumericId(item.code) ?? parseStationNumericId(item.stationId);
+    const selected = props.selectedStationId === item.stationId;
+    const highlighted = numericId !== null && highlightedSet.has(numericId);
+    const isKeyStation =
+      selected || semantics === "SHORTAGE" || highlighted;
+    const visualRadius = isRealCampus.value
+      ? isKeyStation
+        ? STATION_KEY_VISUAL_RADIUS.value
+        : STATION_NORMAL_VISUAL_RADIUS.value
+      : STATION_RADIUS.value;
+    const showLabelByDefault =
+      !isRealCampus.value || isKeyStation || zoomTier.value !== "overview";
     items.push({
       id: item.stationId,
+      nodeId,
       numericId,
       code: item.code,
       name: item.name,
@@ -1007,19 +1082,23 @@ const stationViews = computed<StationView[]>(() => {
       semantics,
       color: schematicColor[semantics],
       bubble: bubblePalette[semantics],
-      selected: props.selectedStationId === item.stationId,
-      highlighted: numericId !== null && highlightedSet.has(numericId),
+      selected,
+      highlighted,
+      isKeyStation,
+      visualRadius,
+      showLabelByDefault,
       ariaLabel: stationAriaLabel(item, semantics),
       labelText: isRealCampus.value ? item.name : `${item.code} ${item.onHand}`,
     });
   }
 
-  const radius = STATION_RADIUS.value;
   const placements = layoutLabels(
     items.map((item) => ({
       id: item.id,
       x: item.x,
-      y: isRealCampus.value ? item.y + radius + 14 : item.y - radius - 4,
+      y: isRealCampus.value
+        ? item.y + item.visualRadius + px(11)
+        : item.y - STATION_RADIUS.value - 4,
       width: Math.max(
         30,
         item.labelText.length * (isRealCampus.value ? 9.5 : 7),
@@ -1378,9 +1457,36 @@ interface StudentFlowView {
   dashArray: string | undefined;
   arrow: RouteArrow | null;
   iconPoint: { x: number; y: number } | null;
+  showCapsule: boolean;
   dimmed: boolean;
   highlighted: boolean;
 }
+
+const studentRoadPathCache = computed(() => {
+  const cache = new Map<string, { x: number; y: number }[] | null>();
+  const map = props.map;
+  if (!isRealCampus.value || !map || map.edges.length === 0) {
+    return cache;
+  }
+  const nodes = nodesById.value;
+  return {
+    getOrCompute(fromNodeId: string, toNodeId: string) {
+      const key = `${fromNodeId}->${toNodeId}`;
+      if (cache.has(key)) {
+        return cache.get(key) ?? null;
+      }
+      const pts = expandRealCampusStudentFlow(
+        fromNodeId,
+        toNodeId,
+        map.edges,
+        nodes,
+        projectMapNode,
+      );
+      cache.set(key, pts);
+      return pts;
+    },
+  };
+});
 
 const stationByNumericId = computed(() => {
   const map = new Map<number, StationView>();
@@ -1409,28 +1515,48 @@ const studentFlowViews = computed<StudentFlowView[]>(() => {
   }
   const merged = mergeStudentFlowsBySegment(rawStudentFlows.value);
   const selectedNum = selectedStation.value?.numericId ?? null;
-  const views: StudentFlowView[] = [];
-  for (const flow of merged) {
+  const visibleFlows = merged.filter((flow) => {
     if (flow.mode === "RIDE" && !showBikeLayer.value) {
-      continue;
+      return false;
     }
     if (flow.mode === "WALK" && !effectiveShowWalk.value) {
-      continue;
+      return false;
     }
+    return byNum.has(flow.fromStationId) && byNum.has(flow.toStationId);
+  });
+
+  // 全景（100%–140%）强降噪：未选中站点时仅保留 Top 4 主干流向，避免蜘蛛网
+  const scopedFlows =
+    zoomTier.value === "overview" && selectedNum === null
+      ? [...visibleFlows].sort((a, b) => b.count - a.count).slice(0, 4)
+      : zoomTier.value === "overview" && selectedNum !== null
+        ? visibleFlows.filter(
+            (flow) =>
+              flow.fromStationId === selectedNum ||
+              flow.toStationId === selectedNum,
+          )
+        : visibleFlows;
+
+  const roadCache = studentRoadPathCache.value;
+  const views: StudentFlowView[] = [];
+  for (const flow of scopedFlows) {
     const from = byNum.get(flow.fromStationId);
     const to = byNum.get(flow.toStationId);
     if (!from || !to) {
       continue;
     }
+    const basePts =
+      isRealCampus.value && "getOrCompute" in roadCache
+        ? roadCache.getOrCompute(from.nodeId, to.nodeId)
+        : [
+            { x: from.x, y: from.y },
+            { x: to.x, y: to.y },
+          ];
+    if (!basePts || basePts.length < 2) {
+      continue;
+    }
     const offsetPx = laneScreenOffsetPx(flow.mode, zoomTier.value);
-    const pts = offsetPolylineByScreenPx(
-      [
-        { x: from.x, y: from.y },
-        { x: to.x, y: to.y },
-      ],
-      offsetPx,
-      ctmScale.value,
-    );
+    const pts = offsetPolylineByScreenPx(basePts, offsetPx, ctmScale.value);
     const widthScreen = laneScreenWidthPx(flow.mode, zoomTier.value);
     const strokeWidth = screenToUser(Math.max(2, widthScreen), ctmScale.value);
     const safePt = computeSafeLabelPoint(
@@ -1443,6 +1569,8 @@ const studentFlowViews = computed<StudentFlowView[]>(() => {
     const related =
       selectedNum !== null &&
       (flow.fromStationId === selectedNum || flow.toStationId === selectedNum);
+    const showCapsule =
+      related || zoomTier.value === "detail" || !props.immersive;
     views.push({
       key: flow.key,
       mode: flow.mode,
@@ -1464,6 +1592,7 @@ const studentFlowViews = computed<StudentFlowView[]>(() => {
           ? { x: safePt.x, y: safePt.y, angle: safePt.angle }
           : null,
       iconPoint: safePt ? { x: safePt.x, y: safePt.y } : null,
+      showCapsule,
       highlighted: related,
       dimmed: selectedNum !== null && !related,
     });
@@ -1480,28 +1609,79 @@ interface InventoryDeltaView {
   delta: number;
 }
 
+const activeDeltaIds = ref<Set<string>>(new Set());
+const seenDeltaIds = new Set<string>();
+const deltaTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+watch(
+  () => props.inventoryDeltas,
+  (list) => {
+    if (!props.immersive) {
+      return;
+    }
+    for (const item of list) {
+      if (seenDeltaIds.has(item.id)) {
+        continue;
+      }
+      seenDeltaIds.add(item.id);
+      if (props.paused) {
+        continue;
+      }
+      const next = new Set(activeDeltaIds.value);
+      next.add(item.id);
+      activeDeltaIds.value = next;
+      const timer = setTimeout(() => {
+        deltaTimers.delete(item.id);
+        const after = new Set(activeDeltaIds.value);
+        after.delete(item.id);
+        activeDeltaIds.value = after;
+      }, 2800);
+      deltaTimers.set(item.id, timer);
+    }
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  for (const timer of deltaTimers.values()) {
+    clearTimeout(timer);
+  }
+  deltaTimers.clear();
+});
+
 const inventoryDeltaViews = computed<InventoryDeltaView[]>(() => {
   if (!props.inventoryDeltas.length) {
     return [];
   }
+  if (props.immersive && props.paused) {
+    return [];
+  }
   const byNum = stationByNumericId.value;
-  const offsetMap = new Map<number, number>();
+  const seenStations = new Set<number>();
   const views: InventoryDeltaView[] = [];
   for (const item of props.inventoryDeltas) {
+    if (props.immersive && !activeDeltaIds.value.has(item.id)) {
+      continue;
+    }
+    if (seenStations.has(item.stationId)) {
+      continue;
+    }
     const st = byNum.get(item.stationId);
     if (!st) {
       continue;
     }
-    const idx = offsetMap.get(item.stationId) ?? 0;
-    offsetMap.set(item.stationId, idx + 1);
+    seenStations.add(item.stationId);
     views.push({
       id: item.id,
       x: st.x,
-      y: st.y - STATION_RADIUS.value - px(14 + idx * 18),
+      y: st.y - st.visualRadius - px(14),
       label: item.label,
       kind: item.kind,
       delta: item.delta,
     });
+    if (views.length >= 3) {
+      break;
+    }
   }
   return views;
 });
@@ -2792,7 +2972,7 @@ function arrowTransform(arrow: RouteArrow): string {
               :transform="`translate(${flow.arrow.x} ${flow.arrow.y}) rotate(${flow.arrow.angle}) scale(${px(1)})`"
             />
             <g
-              v-if="flow.iconPoint"
+              v-if="flow.iconPoint && flow.showCapsule"
               :transform="`translate(${flow.iconPoint.x} ${flow.iconPoint.y - px(12)})`"
             >
               <rect
@@ -2988,9 +3168,15 @@ function arrowTransform(arrow: RouteArrow): string {
             :data-marker-size="isRealCampus ? 32 : STATION_RADIUS * 2"
             :data-screen-diameter="
               isRealCampus
-                ? Math.round(STATION_RADIUS * 2 * ctmScale)
+                ? Math.round(STATION_HIT_RADIUS * 2 * ctmScale)
                 : undefined
             "
+            :data-visual-diameter="
+              isRealCampus
+                ? Math.round(station.visualRadius * 2 * ctmScale)
+                : undefined
+            "
+            :data-key-station="station.isKeyStation ? 'true' : 'false'"
             tabindex="0"
             role="button"
             :aria-label="station.ariaLabel"
@@ -2999,25 +3185,18 @@ function arrowTransform(arrow: RouteArrow): string {
             @keydown.space.prevent="handleSelectStation(station.id)"
           >
             <title>{{ station.ariaLabel }}</title>
-            <circle
-              class="station-hit"
-              :cx="station.x"
-              :cy="station.y"
-              :r="STATION_HIT_RADIUS"
-              fill="transparent"
-            />
 
-            <!-- real-campus：始终置顶的 32px 屏幕直径圆形气泡节点 -->
+            <!-- real-campus：视觉做轻（关键站 24px / 普通站 15px）、热区做大（透明 32px 置顶） -->
             <template v-if="isRealCampus">
               <circle
                 v-if="station.semantics === 'SHORTAGE' && !reducedMotion"
                 class="shortage-pulse-ring"
                 :cx="station.x"
                 :cy="station.y"
-                :r="STATION_RADIUS + px(4)"
+                :r="station.visualRadius + px(3.5)"
                 fill="none"
                 stroke="#DC2626"
-                :stroke-width="px(2)"
+                :stroke-width="px(1.8)"
               />
               <circle
                 v-if="station.highlighted"
@@ -3025,33 +3204,39 @@ function arrowTransform(arrow: RouteArrow): string {
                 data-testid="station-guide-ring"
                 :cx="station.x"
                 :cy="station.y"
-                :r="STATION_RADIUS + px(6)"
+                :r="station.visualRadius + px(4.5)"
                 fill="none"
                 :stroke="station.bubble.stroke"
-                :stroke-width="px(2)"
-                :stroke-dasharray="`${px(4).toFixed(1)} ${px(3).toFixed(1)}`"
+                :stroke-width="px(1.6)"
+                :stroke-dasharray="`${px(3.5).toFixed(1)} ${px(2.5).toFixed(1)}`"
                 pointer-events="none"
               />
               <circle
                 class="station-shape station-bubble"
+                :class="{ 'station-bubble--quiet': !station.isKeyStation }"
                 :cx="station.x"
                 :cy="station.y"
-                :r="STATION_RADIUS"
+                :r="station.visualRadius"
                 :fill="station.bubble.fill"
                 :stroke="station.bubble.stroke"
-                :stroke-width="px(2)"
+                :stroke-width="station.isKeyStation ? px(2) : px(1.5)"
                 filter="url(#bubble-shadow)"
               />
               <text
+                v-if="station.isKeyStation || zoomTier !== 'overview'"
                 class="bubble-ratio-num"
                 :x="station.x"
                 :y="station.y"
-                :font-size="px(9.5)"
+                :font-size="station.isKeyStation ? px(8.5) : px(7.5)"
                 :fill="station.bubble.text"
                 text-anchor="middle"
                 dominant-baseline="central"
               >
-                {{ station.onHand }}/{{ station.capacity }}
+                {{
+                  station.isKeyStation
+                    ? `${station.onHand}/${station.capacity}`
+                    : station.onHand
+                }}
               </text>
             </template>
 
@@ -3095,13 +3280,17 @@ function arrowTransform(arrow: RouteArrow): string {
               class="station-selection-ring"
               :cx="station.x"
               :cy="station.y"
-              :r="STATION_RADIUS + (isRealCampus ? px(4.5) : 5)"
+              :r="station.visualRadius + (isRealCampus ? px(4) : 5)"
               fill="none"
               stroke="#0F172A"
               :stroke-width="isRealCampus ? px(2) : 2"
             />
 
-            <g class="station-label" data-station-label>
+            <g
+              class="station-label"
+              :class="{ 'station-label--quiet': !station.showLabelByDefault }"
+              data-station-label
+            >
               <line
                 v-if="station.label.leader"
                 class="station-leader"
@@ -3122,6 +3311,14 @@ function arrowTransform(arrow: RouteArrow): string {
                 {{ station.labelText }}
               </text>
             </g>
+
+            <circle
+              class="station-hit"
+              :cx="station.x"
+              :cy="station.y"
+              :r="STATION_HIT_RADIUS"
+              fill="transparent"
+            />
           </g>
         </g>
 
@@ -3843,6 +4040,17 @@ function arrowTransform(arrow: RouteArrow): string {
   cursor: pointer;
 }
 
+.station-label--quiet {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.station:hover .station-label--quiet,
+.station:focus-visible .station-label--quiet {
+  opacity: 1;
+}
+
 /* 左上角独立图层开关胶囊条 */
 .hud-layer-pills {
   position: absolute;
@@ -3858,6 +4066,18 @@ function arrowTransform(arrow: RouteArrow): string {
   background: rgb(255 255 255 / 92%);
   backdrop-filter: blur(12px);
   box-shadow: 0 2px 10px rgb(15 23 42 / 7%);
+}
+
+.campus-map--immersive .hud-layer-pills,
+.campus-map--immersive .hud-zoom-bar {
+  top: 76px;
+}
+
+@media (max-width: 1200px) {
+  .campus-map--immersive .hud-layer-pills,
+  .campus-map--immersive .hud-zoom-bar {
+    top: 120px;
+  }
 }
 
 .flow-pill-btn {
@@ -3934,6 +4154,7 @@ function arrowTransform(arrow: RouteArrow): string {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  max-width: calc(100% - 88px);
   padding: 6px 10px;
   border: 1px solid rgb(226 232 240 / 90%);
   border-radius: 10px;

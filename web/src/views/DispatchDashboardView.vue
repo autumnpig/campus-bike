@@ -154,18 +154,35 @@ const isPausedOrStopped = computed(() => {
 
 const highlightedStationIds = computed<number[]>(() => {
   const ids = new Set<number>();
-  for (const st of stations.value) {
-    const numericId = Number(st.stationId);
-    if (!Number.isFinite(numericId)) {
-      continue;
-    }
-    const isShortage = st.gap > 0;
-    const isSupply = (st.availableSurplus ?? 0) > 0;
-    const isTeaching = /教学|明德|尚贤|逸夫|图书馆/.test(st.name);
-    if (isShortage || isSupply || isTeaching) {
-      ids.add(numericId);
-    }
+  const toNum = (st: StationInventoryItem) => Number(st.stationId);
+
+  // 1. 优先突出真实缺车站点（最多 3 个）
+  for (const st of [...stations.value]
+    .filter((s) => s.gap > 0)
+    .sort((a, b) => b.gap - a.gap)
+    .slice(0, 3)) {
+    const id = toNum(st);
+    if (Number.isFinite(id)) ids.add(id);
   }
+
+  // 2. 突出可调出余量最多的供车宿舍（最多 2 个）
+  for (const st of [...stations.value]
+    .filter((s) => (s.availableSurplus ?? 0) > 0)
+    .sort((a, b) => (b.availableSurplus ?? 0) - (a.availableSurplus ?? 0))
+    .slice(0, 2)) {
+    const id = toNum(st);
+    if (Number.isFinite(id)) ids.add(id);
+  }
+
+  // 3. 突出核心教学楼（剩余还车空位最多，最多 2 个）
+  for (const st of [...stations.value]
+    .filter((s) => /教学|明德|尚贤|逸夫|图书馆/.test(s.name))
+    .sort((a, b) => b.capacity - b.onHand - (a.capacity - a.onHand))
+    .slice(0, 2)) {
+    const id = toNum(st);
+    if (Number.isFinite(id)) ids.add(id);
+  }
+
   return Array.from(ids);
 });
 
@@ -1062,14 +1079,20 @@ onBeforeUnmount(() => {
 /* 顶部居中场景引导与全校总量守恒条 */
 .hud-top-center {
   position: absolute;
-  top: 76px;
+  top: 74px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 23;
   display: grid;
   justify-items: center;
-  gap: 6px;
-  max-width: calc(100% - 660px);
+  gap: 4px;
+  max-width: calc(100% - 620px);
+}
+
+@media (max-width: 1200px) {
+  .hud-top-center {
+    max-width: calc(100% - 24px);
+  }
 }
 
 .scenario-banner {

@@ -6,9 +6,10 @@
  * 1) 渲染贴合真实校园道路的平滑调度路径（杜绝穿楼直线与坐标错位跳变）；
  * 2) 按后端边长比例将调度车位置精确插值到真实道路折线上。
  */
-import type { MapNode, TripRoute } from "../api/types";
+import type { MapEdge, MapNode, TripRoute } from "../api/types";
 import {
   getRealEdgePolyline,
+  NUIST_REAL_EDGE_POLYLINES,
   NUIST_REAL_NODE_COORDS,
 } from "../data/nuistRealMap";
 
@@ -131,6 +132,170 @@ export function expandRealCampusRoute(
     emptyPoints: stitchAndCleanPolyline(emptySegments),
     loadedPoints: stitchAndCleanPolyline(loadedSegments),
   };
+}
+
+/**
+ * 在场景路网边集合上执行 Dijkstra 最短路，返回从 fromNodeId 到 toNodeId 的有序节点 ID 序列。
+ */
+export function findShortestPathOnMapEdges(
+  fromNodeId: string,
+  toNodeId: string,
+  edges: readonly MapEdge[],
+): string[] | null {
+  if (!fromNodeId || !toNodeId) {
+    return null;
+  }
+  if (fromNodeId === toNodeId) {
+    return [fromNodeId];
+  }
+  const adj = new Map<string, { to: string; weight: number }[]>();
+  const addEdge = (u: string, v: string, w: number) => {
+    let list = adj.get(u);
+    if (!list) {
+      list = [];
+      adj.set(u, list);
+    }
+    list.push({ to: v, weight: w });
+  };
+  for (const edge of edges) {
+    const w = Math.max(1, Number.isFinite(edge.lengthM) ? edge.lengthM : 1);
+    addEdge(edge.from, edge.to, w);
+    addEdge(edge.to, edge.from, w);
+  }
+  if (!adj.has(fromNodeId) || !adj.has(toNodeId)) {
+    return null;
+  }
+
+  const dist = new Map<string, number>([[fromNodeId, 0]]);
+  const prev = new Map<string, string>();
+  const visited = new Set<string>();
+  const queue: { id: string; d: number }[] = [{ id: fromNodeId, d: 0 }];
+
+  while (queue.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < queue.length; i += 1) {
+      if (queue[i].d < queue[bestIdx].d) {
+        bestIdx = i;
+      }
+    }
+    const curr = queue.splice(bestIdx, 1)[0];
+    if (visited.has(curr.id)) {
+      continue;
+    }
+    visited.add(curr.id);
+    if (curr.id === toNodeId) {
+      break;
+    }
+    const neighbors = adj.get(curr.id);
+    if (!neighbors) {
+      continue;
+    }
+    for (const next of neighbors) {
+      if (visited.has(next.to)) {
+        continue;
+      }
+      const nd = curr.d + next.weight;
+      const old = dist.get(next.to);
+      if (old === undefined || nd < old) {
+        dist.set(next.to, nd);
+        prev.set(next.to, curr.id);
+        queue.push({ id: next.to, d: nd });
+      }
+    }
+  }
+
+  if (!dist.has(toNodeId)) {
+    return null;
+  }
+  const path: string[] = [];
+  let cursor: string | undefined = toNodeId;
+  while (cursor !== undefined) {
+    path.push(cursor);
+    if (cursor === fromNodeId) {
+      break;
+    }
+    cursor = prev.get(cursor);
+  }
+  path.reverse();
+  return path[0] === fromNodeId ? path : null;
+}
+
+let cachedRealGraphEdges: MapEdge[] | null = null;
+
+function getBuiltInRealCampusEdges(): MapEdge[] {
+  if (cachedRealGraphEdges) {
+    return cachedRealGraphEdges;
+  }
+  const edges: MapEdge[] = [];
+  for (const [key, raw] of Object.entries(NUIST_REAL_EDGE_POLYLINES)) {
+    const [from, to] = key.split("|");
+    if (!from || !to || raw.length < 2) {
+      continue;
+    }
+    let len = 0;
+    for (let i = 0; i < raw.length - 1; i += 1) {
+      len += Math.hypot(raw[i + 1][0] - raw[i][0], raw[i + 1][1] - raw[i][1]);
+    }
+    edges.push({
+      from,
+      to,
+      lengthM: Math.max(1, len),
+      roadType: "BRANCH",
+    });
+  }
+  cachedRealGraphEdges = edges;
+  return edges;
+}
+
+/**
+ * 将真实校园路网上的起止节点展开为严格贴合校内道路的连续点列，杜绝穿楼直线。
+ */
+export function expandRealCampusStudentFlow(
+  fromNodeId: string,
+  toNodeId: string,
+  edges: readonly MapEdge[],
+  nodesById: ReadonlyMap<string, MapNode>,
+  fallbackProject?: (node: MapNode) => Point2D,
+): Point2D[] | null {
+  const nodeIds =
+    findShortestPathOnMapEdges(fromNodeId, toNodeId, edges) ??
+    findShortestPathOnMapEdges(
+      fromNodeId,
+      toNodeId,
+      getBuiltInRealCampusEdges(),
+    );
+  if (!nodeIds || nodeIds.length < 2) {
+    return null;
+  }
+  const resolveCoord = (nodeId: string): Point2D | null => {
+    const real = NUIST_REAL_NODE_COORDS[nodeId];
+    if (real) {
+      return { x: real.x, y: real.y };
+    }
+    const node = nodesById.get(nodeId);
+    if (node && fallbackProject) {
+      return fallbackProject(node);
+    }
+    return null;
+  };
+  const segments: Point2D[][] = [];
+  for (let i = 0; i < nodeIds.length - 1; i += 1) {
+    const u = nodeIds[i];
+    const v = nodeIds[i + 1];
+    const realPoly = getRealEdgePolyline(u, v);
+    if (realPoly && realPoly.length >= 2) {
+      segments.push(realPoly);
+      continue;
+    }
+    const pFrom = resolveCoord(u);
+    const pTo = resolveCoord(v);
+    if (!pFrom || !pTo) {
+      return null;
+    }
+    segments.push([pFrom, pTo]);
+  }
+  const stitched = stitchAndCleanPolyline(segments);
+  return stitched.length >= 2 ? stitched : null;
 }
 
 /** 按比例 ratio ∈ [0, 1] 沿单条折线按弧长线性插值。 */
