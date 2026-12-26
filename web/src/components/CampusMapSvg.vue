@@ -1887,7 +1887,17 @@ function handleSelectRoute(rv: RouteView) {
 
 const hudLeftOffsetStyle = computed(() => {
   if (props.immersive && !props.leftPanelCollapsed) {
-    return { left: "324px" };
+    return { left: "336px" };
+  }
+  return { left: "12px" };
+});
+
+const hudLayerPillsStyle = computed(() => {
+  if (props.immersive && !props.leftPanelCollapsed) {
+    return { left: "336px" };
+  }
+  if (props.immersive && props.leftPanelCollapsed) {
+    return { left: "124px" };
   }
   return { left: "12px" };
 });
@@ -3479,7 +3489,7 @@ function arrowTransform(arrow: RouteArrow): string {
     <div
       v-if="map"
       class="hud-layer-pills"
-      :style="hudLeftOffsetStyle"
+      :style="hudLayerPillsStyle"
       role="group"
       aria-label="流动图层开关"
       data-testid="layer-toggle-bar"
@@ -4070,13 +4080,27 @@ function arrowTransform(arrow: RouteArrow): string {
 
 .campus-map--immersive .hud-layer-pills,
 .campus-map--immersive .hud-zoom-bar {
-  top: 76px;
+  top: 12px;
 }
 
-@media (max-width: 1200px) {
+.campus-map--immersive .hud-legend {
+  bottom: 84px;
+}
+
+.campus-map--immersive .corner-controls {
+  bottom: 84px;
+  right: 16px;
+}
+
+@media (max-width: 1080px) {
   .campus-map--immersive .hud-layer-pills,
   .campus-map--immersive .hud-zoom-bar {
-    top: 120px;
+    top: 10px;
+  }
+
+  .campus-map--immersive .hud-legend,
+  .campus-map--immersive .corner-controls {
+    bottom: 14px;
   }
 }
 

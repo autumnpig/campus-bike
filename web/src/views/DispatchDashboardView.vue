@@ -850,6 +850,46 @@ onBeforeUnmount(() => {
       <span v-else>尚未取得首页数据。</span>
     </p>
 
+    <!-- 地图外部顶部单行状态细条（不压盖地图与四角控件） -->
+    <div class="hud-top-center">
+      <div class="scenario-banner" data-testid="scenario-banner">
+        <span class="scenario-pill">{{ scenarioName }}</span>
+        <span
+          class="conservation-bar numeric"
+          :class="{ 'is-unbalanced': !conservation.conserved }"
+          data-testid="conservation-bar"
+        >
+          全校总量 {{ conservation.total }} = 站点实际库存
+          {{ conservation.atStation }} + 骑行中 {{ conservation.riding }} +
+          调度车装载 {{ conservation.inTransit }}
+          <strong class="conservation-tag">
+            {{ conservation.conserved ? "✓ 守恒" : "⚠ 待核" }}
+          </strong>
+        </span>
+        <button
+          v-if="isPausedOrStopped"
+          type="button"
+          class="banner-peak-btn"
+          :disabled="peakBusy"
+          data-testid="banner-play-morning-peak"
+          @click="playMorningPeakFromBanner"
+        >
+          ▶ 播放早高峰
+        </button>
+        <button
+          type="button"
+          class="banner-compare-btn"
+          data-testid="open-comparison-btn"
+          @click="compareModalOpen = !compareModalOpen"
+        >
+          对照实验
+        </button>
+      </div>
+      <p v-if="autoPauseNotice" class="autopause-toast" role="status">
+        {{ autoPauseNotice }}
+      </p>
+    </div>
+
     <!-- 全屏底层真实南信大地图 -->
     <section class="map-stage" aria-labelledby="map-title">
       <h2 id="map-title" class="sr-only">校园地图</h2>
@@ -890,114 +930,74 @@ onBeforeUnmount(() => {
         @select-station="openStationDrawer"
         @select-truck="openTruckDrawer"
       />
-    </section>
 
-    <!-- 顶部居中场景引导 + 守恒核验条 -->
-    <div class="hud-top-center">
-      <div class="scenario-banner" data-testid="scenario-banner">
-        <span class="scenario-pill">{{ scenarioName }}</span>
-        <span
-          class="conservation-bar numeric"
-          :class="{ 'is-unbalanced': !conservation.conserved }"
-          data-testid="conservation-bar"
-        >
-          全校总量 {{ conservation.total }} = 站点实际库存
-          {{ conservation.atStation }} + 骑行中 {{ conservation.riding }} +
-          调度车装载 {{ conservation.inTransit }}
-          <strong class="conservation-tag">
-            {{ conservation.conserved ? "✓ 守恒" : "⚠ 待核" }}
-          </strong>
-        </span>
+      <!-- 左侧可折叠悬浮面板（308px） -->
+      <div v-if="!leftCollapsed" class="hud-left">
+        <TaskPoolPanel
+          :tasks="tasks"
+          :stations="stations"
+          :trucks="trucks"
+          :selected-task-id="selectedTaskId"
+          :loading="loading"
+          :error="loadError"
+          :route-notice="routeNotice"
+          :collapsible="true"
+          @select-task="selectTask"
+          @refresh="refreshAfterAction"
+          @collapse="leftCollapsed = true"
+        />
+        <MovementLedgerPanel
+          :movements="movements"
+          :highlighted-station-id="selectedStationId"
+          @select-station="focusStationFromLedger"
+          @select-task="focusTaskFromLedger"
+        />
+      </div>
+      <button
+        v-else
+        type="button"
+        class="hud-left-expand"
+        aria-label="展开统一任务池"
+        @click="leftCollapsed = false"
+      >
+        <PanelLeftOpen class="size-4 text-slate-700" aria-hidden="true" />
+        <span>任务池</span>
+        <span class="expand-count numeric">{{ tasks.length }}</span>
+      </button>
+
+      <!-- 右上角缩放栏下方：极简迷你调度车条 -->
+      <div
+        v-if="trucks.length > 0"
+        class="mini-fleet-strip"
+        role="group"
+        aria-label="调度车快捷入口"
+      >
+        <Truck class="size-3.5 text-slate-400 shrink-0" aria-hidden="true" />
         <button
-          v-if="isPausedOrStopped"
+          v-for="(truck, idx) in trucks"
+          :key="truck.id"
           type="button"
-          class="banner-peak-btn"
-          :disabled="peakBusy"
-          data-testid="banner-play-morning-peak"
-          @click="playMorningPeakFromBanner"
+          class="mini-truck-pill"
+          :class="{
+            'is-active': truckDrawerOpen && selectedTruck?.id === truck.id,
+          }"
+          :aria-expanded="truckDrawerOpen && selectedTruck?.id === truck.id"
+          :title="`查看 ${truck.code} 详情`"
+          @click="toggleTruckPopover(truck.id)"
         >
-          ▶ 播放早高峰
-        </button>
-        <button
-          type="button"
-          class="banner-compare-btn"
-          data-testid="open-comparison-btn"
-          @click="compareModalOpen = !compareModalOpen"
-        >
-          对照实验
+          <span
+            class="mini-truck-dot"
+            :style="{ background: truckDotColor(truck, idx) }"
+            aria-hidden="true"
+          />
+          <span class="numeric">
+            {{ truckShortLabel(truck, idx) }} · {{ truck.cargo }}/{{
+              truck.capacity
+            }}
+          </span>
         </button>
       </div>
-      <p v-if="autoPauseNotice" class="autopause-toast" role="status">
-        {{ autoPauseNotice }}
-      </p>
-    </div>
-
-    <!-- 左侧可折叠悬浮面板（300px） -->
-    <div v-if="!leftCollapsed" class="hud-left">
-      <TaskPoolPanel
-        :tasks="tasks"
-        :stations="stations"
-        :trucks="trucks"
-        :selected-task-id="selectedTaskId"
-        :loading="loading"
-        :error="loadError"
-        :route-notice="routeNotice"
-        :collapsible="true"
-        @select-task="selectTask"
-        @refresh="refreshAfterAction"
-        @collapse="leftCollapsed = true"
-      />
-      <MovementLedgerPanel
-        :movements="movements"
-        :highlighted-station-id="selectedStationId"
-        @select-station="focusStationFromLedger"
-        @select-task="focusTaskFromLedger"
-      />
-    </div>
-    <button
-      v-else
-      type="button"
-      class="hud-left-expand"
-      aria-label="展开统一任务池"
-      @click="leftCollapsed = false"
-    >
-      <PanelLeftOpen class="size-4 text-slate-700" aria-hidden="true" />
-      <span>任务池</span>
-      <span class="expand-count numeric">{{ tasks.length }}</span>
-    </button>
-
-    <!-- 右上角极简迷你调度车条（常驻可见，点击任意车辆在其正下方弹出详情浮窗） -->
-    <div
-      v-if="trucks.length > 0"
-      class="mini-fleet-strip"
-      role="group"
-      aria-label="调度车快捷入口"
-    >
-      <Truck class="size-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-      <button
-        v-for="(truck, idx) in trucks"
-        :key="truck.id"
-        type="button"
-        class="mini-truck-pill"
-        :class="{
-          'is-active': truckDrawerOpen && selectedTruck?.id === truck.id,
-        }"
-        :aria-expanded="truckDrawerOpen && selectedTruck?.id === truck.id"
-        :title="`查看 ${truck.code} 详情`"
-        @click="toggleTruckPopover(truck.id)"
-      >
-        <span
-          class="mini-truck-dot"
-          :style="{ background: truckDotColor(truck, idx) }"
-          aria-hidden="true"
-        />
-        <span class="numeric">
-          {{ truckShortLabel(truck, idx) }} · {{ truck.cargo }}/{{
-            truck.capacity
-          }}
-        </span>
-      </button>
-    </div>
+    </section>
 
     <!-- 底部居中悬浮条：仿真控制 + 关键潮汐时刻跳转轴 -->
     <BottomSimTimelineBar
@@ -1051,21 +1051,25 @@ onBeforeUnmount(() => {
 <style scoped>
 .hud-canvas {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100dvh;
+  padding-top: 72px;
   overflow: hidden;
   background: #f1f4f7;
 }
 
 .map-stage {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
-  height: 100%;
 }
 
 .floating-error {
   position: absolute;
-  top: 76px;
+  top: 12px;
   left: 50%;
   z-index: 30;
   transform: translateX(-50%);
@@ -1076,38 +1080,34 @@ onBeforeUnmount(() => {
   margin-left: 4px;
 }
 
-/* 顶部居中场景引导与全校总量守恒条 */
+/* 地图外部顶部单行状态细条（高度 <= 40px，不压盖地图与四角控件） */
 .hud-top-center {
-  position: absolute;
-  top: 74px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
   z-index: 23;
-  display: grid;
-  justify-items: center;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
-  max-width: calc(100% - 620px);
-}
-
-@media (max-width: 1200px) {
-  .hud-top-center {
-    max-width: calc(100% - 24px);
-  }
+  width: 100%;
+  padding: 0 16px 6px;
 }
 
 .scenario-banner {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: center;
   gap: 8px;
-  padding: 5px 10px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 3px 10px;
   border: 1px solid rgb(226 232 240 / 90%);
-  border-radius: 12px;
-  background: rgb(255 255 255 / 93%);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 3px 14px rgb(15 23 42 / 7%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 95%);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 5%);
   font-size: 11.5px;
+  overflow-x: auto;
 }
 
 .scenario-pill {
@@ -1209,14 +1209,15 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-/* 左侧悬浮任务池（300px） */
+/* 左侧悬浮任务池（308px，上下两块分舱滚动不压字） */
 .hud-left {
   position: absolute;
-  top: 76px;
+  top: 12px;
   left: 16px;
   bottom: 84px;
   z-index: 22;
-  width: 300px;
+  width: 308px;
+  min-width: 300px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1226,19 +1227,28 @@ onBeforeUnmount(() => {
 .hud-left > * {
   pointer-events: auto;
   min-height: 0;
+  overflow: hidden;
+}
+
+.hud-left > :first-child {
+  flex: 1 1 56%;
+}
+
+.hud-left > :last-child {
+  flex: 0 1 44%;
 }
 
 /* 折叠后的悬浮展开小按钮 */
 .hud-left-expand {
   position: absolute;
-  top: 76px;
+  top: 12px;
   left: 16px;
   z-index: 22;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 38px;
-  height: 38px;
+  min-height: 36px;
+  height: 36px;
   padding: 0 12px;
   border: 1px solid rgb(226 232 240 / 85%);
   border-radius: 12px;
@@ -1264,11 +1274,11 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* 右上角极简迷你调度车条 */
+/* 右上角缩放栏下方：极简迷你调度车条 */
 .mini-fleet-strip {
   position: absolute;
-  top: 76px;
-  right: 16px;
+  top: 56px;
+  right: 12px;
   z-index: 22;
   display: inline-flex;
   align-items: center;
@@ -1333,25 +1343,42 @@ onBeforeUnmount(() => {
 @media (max-width: 1080px) {
   .hud-canvas {
     height: auto;
+    padding-top: 8px;
     overflow: visible;
     display: grid;
-    gap: 12px;
-    padding: 12px;
+    gap: 10px;
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-bottom: 12px;
+  }
+
+  .hud-top-center {
+    padding: 0;
   }
 
   .map-stage {
-    height: 500px;
+    height: 560px;
     border-radius: 12px;
     overflow: hidden;
     border: 1px solid #e2e8f0;
   }
 
-  .hud-left,
-  .hud-left-expand,
+  .hud-left {
+    top: 52px;
+    left: 10px;
+    bottom: 52px;
+    width: 276px;
+    min-width: 260px;
+  }
+
+  .hud-left-expand {
+    top: 10px;
+    left: 10px;
+  }
+
   .mini-fleet-strip {
-    position: static;
-    width: 100%;
-    height: auto;
+    top: 52px;
+    right: 10px;
   }
 }
 </style>

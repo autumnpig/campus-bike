@@ -308,6 +308,8 @@ nav a[aria-current="page"] {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
 }
 
 .kpi-pill {
@@ -514,7 +516,7 @@ nav a[aria-current="page"] {
   }
 }
 
-@media (max-width: 1260px) {
+@media (max-width: 1520px) {
   .scenario-pill {
     display: none;
   }
