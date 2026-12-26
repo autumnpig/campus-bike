@@ -13,13 +13,152 @@ import cn.campusbike.algorithm.DispatchPlanner.TruckSnapshot;
 import cn.campusbike.algorithm.ShortestPathSolver.DistanceMatrix;
 import cn.campusbike.config.ScenarioCatalog;
 import java.time.Instant;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
-/** 验证贪心多趟调度与沿途顺路合趟算法。 */
+/** 验证整支车队的多趟调度与多站卸车。 */
 class DispatchPlannerTest {
 
   private final DispatchPlanner planner = new DispatchPlanner();
+
+  private PlanningInput eventInput(LocalDateTime reset, LocalDateTime deadline) {
+    var catalog = ScenarioCatalog.loadStandard();
+    var flow = new TidalRideFlow(catalog);
+    var stock = flow.replayStockUntil(reset);
+    var minute = reset.plusMinutes(1);
+    flow.ridesForMinute(catalog.seed(), minute).forEach(order -> flow.applyIfPossible(stock, order));
+    var net = flow.netWithdrawals(catalog.seed(), minute, deadline);
+    var targets = catalog.events().stream()
+        .filter(e -> e.deadlineLocalTime().equals(deadline.toLocalTime().toString()))
+        .findFirst().orElseThrow().targets().stream()
+        .collect(Collectors.toMap(ScenarioCatalog.EventTargetSpec::stationCode, t -> t));
+    var zone = ZoneId.of(catalog.timezone());
+    Instant now = minute.atZone(zone).toInstant();
+    List<StationSnapshot> stations = new ArrayList<>();
+    List<TaskInput> tasks = new ArrayList<>();
+    for (var station : catalog.stations()) {
+      String code = station.code();
+      var event = targets.get(code);
+      int target = event == null ? station.baseTarget() : event.targetValue();
+      if (event != null && event.targetMode().equals("DELTA")) target += station.baseTarget();
+      int withdrawals = net.getOrDefault(code, 0);
+      stations.add(new StationSnapshot(code, code, station.area(), stock.get(code), 0, 0,
+          target + Math.max(0, withdrawals), station.capacity()));
+      if (event != null && event.direction().equals("DEMAND") && target + withdrawals > stock.get(code)) {
+        tasks.add(new TaskInput(code, code, TaskKind.PRE_DISPATCH,
+            target + withdrawals - stock.get(code), now, deadline.atZone(zone).toInstant()));
+      } else if (stock.get(code) == 0) {
+        tasks.add(new TaskInput(code, code, TaskKind.HIGH, target, now, null));
+      }
+    }
+    var trucks = catalog.trucks().stream()
+        .map(t -> new TruckSnapshot(t.code(), t.depotCode(), t.area(), t.capacity(), now)).toList();
+    return new PlanningInput(now, stations, ShortestPathSolver.solve(catalog.buildRoadGraph()),
+        tasks, trucks, DispatchPlanner.DEFAULT_MAX_CYCLE_BIKES, TravelTimeCalculator.defaults());
+  }
+
+  @Test
+  void morningPlanReservesSupplyForRidersAndSchedulesLaterLoads() {
+    var input = eventInput(LocalDateTime.parse("2026-12-21T07:29"), LocalDateTime.parse("2026-12-21T08:00"));
+    var result = planner.plan(input);
+    assertEquals(72, result.totalBikes());
+    assertEquals(3, result.immediateTrips().size());
+    assertTrue(result.immediateTrips().stream().allMatch(t -> t.quantity() >= 14));
+    assertFalse(result.estimatedTrips().isEmpty());
+    for (var trip : result.estimatedTrips()) {
+      assertTrue(trip.departAt().isAfter(input.simNow()));
+      assertEquals(0, trip.departAt().getEpochSecond() % 60);
+      assertFalse(trip.finishAt().isAfter(input.tasks().getFirst().deadline()));
+    }
+    for (var s : input.stations()) {
+      assertTrue(result.projectedOnHand().get(s.stationCode()) >= s.onHand() - s.availableSupply());
+    }
+  }
+
+  @Test
+  void lunchRestoresEmptyStationsBeforeSendingFullLoads() {
+    var input = eventInput(LocalDateTime.parse("2026-12-21T11:55"), LocalDateTime.parse("2026-12-21T12:00"));
+    var result = planner.plan(input);
+    assertEquals(72, result.totalBikes());
+    assertEquals(3, result.immediateTrips().size());
+    assertEquals(3, result.estimatedTrips().size());
+    assertTrue(result.immediateTrips().stream().allMatch(t -> t.quantity() == 4));
+    assertTrue(result.estimatedTrips().stream().allMatch(t -> t.quantity() == 20));
+    assertTrue(result.taskOutcomes().stream().allMatch(t -> t.unmetQuantity() == 0));
+  }
+
+  @Test
+  void eveningFleetServesTerminalStationsBeforeDeadline() {
+    var input = eventInput(LocalDateTime.parse("2026-12-21T17:50"), LocalDateTime.parse("2026-12-21T18:00"));
+    var result = planner.plan(input);
+    assertEquals(50, input.tasks().stream().mapToInt(TaskInput::remainingGap).sum());
+    assertEquals(32, result.totalBikes());
+    assertEquals(eveningSingleTripUpperBound(input), result.totalBikes());
+    assertTrue(result.immediateTrips().stream().anyMatch(t -> t.stops().size() > 1));
+    assertEquals(3, result.immediateTrips().stream().map(t -> t.truckCode()).distinct().count());
+    for (var trip : result.immediateTrips()) {
+      assertTrue(trip.quantity() <= 20);
+      assertFalse(trip.finishAt().isAfter(input.tasks().getFirst().deadline()));
+      long meters = 0;
+      String from = trip.pickupStationCode();
+      for (var stop : trip.stops()) {
+        meters += input.distances().distanceM(from, stop.destinationStationCode()).orElseThrow();
+        from = stop.destinationStationCode();
+      }
+      assertEquals(meters, trip.loadedPath().distanceM());
+      assertEquals(from, trip.loadedPath().nodeIds().getLast());
+    }
+  }
+
+  // 独立枚举晚高峰一车一趟的路线。允许各车独享供车库存，得到送达量上界。
+  private int eveningSingleTripUpperBound(PlanningInput input) {
+    Map<Integer, Integer> fleet = Map.of(0, 0);
+    for (var truck : input.trucks()) {
+      Map<Integer, Integer> routes = new HashMap<>();
+      for (var pickup : input.stations()) {
+        int supply = Math.min(truck.capacity(), pickup.availableSupply());
+        if (supply == 0) continue;
+        long empty = input.distances().distanceM(truck.nodeId(), pickup.nodeId()).orElseThrow();
+        long budget = Duration.between(truck.availableAt(), input.tasks().getFirst().deadline()).toSeconds();
+        enumerateStops(input, routes, pickup.nodeId(), budget - input.travelTime().drivingSeconds(empty),
+            supply, 0, 0);
+      }
+      Map<Integer, Integer> next = new HashMap<>(fleet);
+      for (var plan : fleet.entrySet()) {
+        for (var route : routes.entrySet()) {
+          if ((plan.getKey() & route.getKey()) != 0) continue;
+          next.merge(plan.getKey() | route.getKey(), plan.getValue() + route.getValue(), Math::max);
+        }
+      }
+      fleet = next;
+    }
+    return fleet.values().stream().mapToInt(Integer::intValue).max().orElseThrow();
+  }
+
+  private void enumerateStops(PlanningInput input, Map<Integer, Integer> routes, String from,
+      long seconds, int supply, int visited, int demand) {
+    var travel = input.travelTime();
+    long handling = travel.loadSeconds(1) + travel.unloadSeconds(1);
+    for (int i = 0; i < input.tasks().size(); i++) {
+      int bit = 1 << i;
+      if ((visited & bit) != 0) continue;
+      var task = input.tasks().get(i);
+      String to = task.destinationStationCode();
+      long left = seconds - travel.drivingSeconds(input.distances().distanceM(from, to).orElseThrow());
+      int gap = demand + task.remainingGap();
+      int quantity = (int) Math.min(Math.min(gap, supply), left / handling);
+      if (quantity <= Integer.bitCount(visited)) continue;
+      routes.merge(visited | bit, quantity, Math::max);
+      enumerateStops(input, routes, to, left, supply, visited | bit, gap);
+    }
+  }
 
   @Test
   void shouldDispatchMorningShortageAcrossThreeCampusAreas() {

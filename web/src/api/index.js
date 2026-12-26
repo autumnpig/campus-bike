@@ -111,7 +111,7 @@ export function reportDispatch(payload) {
 }
 
 /**
- * 8. 执行 Dijkstra + 贪心调度规划并立即派车
+ * 8. 根据校园最短路规划车队多趟行程，派出当前批次
  * @param {object} [payload] - { taskIds?: number[] }
  */
 export function executeDispatch(payload = {}) {

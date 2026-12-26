@@ -59,6 +59,19 @@ public final class TidalRideFlow {
     return List.of();
   }
 
+  /** 从下一分钟至截止前，统计各站预期借出减去归还的数量。 */
+  public Map<String, Integer> netWithdrawals(long seed, LocalDateTime now, LocalDateTime deadline) {
+    Map<String, Integer> net = new HashMap<>();
+    for (LocalDateTime at = now.withSecond(0).withNano(0).plusMinutes(1);
+        at.isBefore(deadline); at = at.plusMinutes(1)) {
+      for (RideOrder ride : ridesForMinute(seed, at)) {
+        net.merge(ride.fromStationCode(), 1, Integer::sum);
+        net.merge(ride.toStationCode(), -1, Integer::sum);
+      }
+    }
+    return net;
+  }
+
   /** 从当日 00:00 重放潮汐骑行至指定时刻，返回各站点初始库存（保证 720 辆守恒）。 */
   public Map<String, Integer> replayStockUntil(LocalDateTime targetSimAt) {
     Map<String, Integer> stock = new HashMap<>();

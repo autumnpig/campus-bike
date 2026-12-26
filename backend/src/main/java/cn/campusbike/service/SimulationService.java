@@ -28,7 +28,9 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayDeque;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -238,7 +240,7 @@ public class SimulationService {
     }
 
     // 4. 清理过期未执行的预调度任务，并为当前有效事件及预警站点生成调度任务
-    syncTasksAt(minute, stations);
+    syncTasksAt(minute, stations, state.getSeed());
 
     // 5. 自动模式下若存在待处理任务则触发自动调度
     if ("AUTO".equals(state.getMode())) {
@@ -248,7 +250,7 @@ public class SimulationService {
     state.setCursorNo(state.getCursorNo() + 1);
   }
 
-  private void syncTasksAt(LocalDateTime simAt, List<Station> stations) {
+  private void syncTasksAt(LocalDateTime simAt, List<Station> stations, long seed) {
     // 取消已过 deadline 仍处于 WAITING 的预调度任务
     List<DispatchTask> activeTasks =
         taskMapper.selectList(
@@ -264,66 +266,67 @@ public class SimulationService {
     }
 
     // 重新统计仍活跃的站点任务集合，避免重复派单
-    Map<Long, List<DispatchTask>> activeByStation =
-        taskMapper
-            .selectList(
-                new LambdaQueryWrapper<DispatchTask>()
-                    .in(DispatchTask::getState, List.of("WAITING", "EXECUTING")))
-            .stream()
-            .collect(Collectors.groupingBy(DispatchTask::getStationId));
+    Map<Long, List<DispatchTask>> activeByStation = activeTasks.stream()
+        .filter(t -> !"CANCELLED".equals(t.getState()))
+        .sorted(Comparator.comparing(DispatchTask::getId))
+        .collect(Collectors.groupingBy(DispatchTask::getStationId));
 
     Map<String, EffectiveTarget> targets = configService.evaluateEffectiveTargets(simAt, stations);
+    Map<LocalDateTime, Map<String, Integer>> forecasts = new HashMap<>();
     for (Station s : stations) {
       EffectiveTarget et = targets.get(s.getCode());
-      int target = et == null ? s.getBaseTarget() : et.target();
-      int gap = Math.max(0, target - (s.getOnHand() - s.getReservedOut() + s.getReservedIn()));
       List<DispatchTask> existing = activeByStation.getOrDefault(s.getId(), List.of());
-
-      if (gap <= 0) {
-        continue;
-      }
-
-      // 若命中作息事件 DEMAND 目标，生成预调度任务
-      if (et != null && et.eventId() != null && "DEMAND".equalsIgnoreCase(et.direction())) {
-        boolean hasEventTask =
-            existing.stream().anyMatch(t -> et.eventId().equals(t.getEventId()));
-        if (!hasEventTask) {
-          long minsLeft = Duration.between(simAt, et.deadline()).toMinutes();
-          DispatchTask task = new DispatchTask();
-          task.setSource("EVENT");
-          task.setTaskType("PRE_DISPATCH");
-          task.setStationId(s.getId());
-          task.setEventId(et.eventId());
-          task.setPriority(minsLeft <= 10 ? 1 : 3);
-          task.setUrgency(minsLeft <= 10 ? "HIGH" : "NORMAL");
-          task.setQuantity(gap);
-          task.setDelivered(0);
-          task.setState("WAITING");
-          task.setDeadline(et.deadline());
-          task.setNote("作息事件「" + et.eventName() + "」提前补车");
-          task.setSimAt(simAt);
-          taskMapper.insert(task);
-          continue;
+      DispatchTask waiting = null;
+      boolean executing = false;
+      int reported = 0;
+      for (DispatchTask t : existing) {
+        if ("EXECUTING".equals(t.getState())) {
+          executing = true;
+        } else if ("REPORT".equals(t.getSource())) {
+          reported += t.getQuantity() - t.getDelivered();
+        } else if (waiting == null) {
+          waiting = t;
+        } else {
+          t.setState("CANCELLED");
+          taskMapper.updateById(t);
         }
       }
-
-      // 实时低库存预警站点生成巡检补车任务
-      if (Boolean.TRUE.equals(s.getAlertOpen()) && existing.isEmpty()) {
-        int urgentQty = Math.ceilDiv(s.getCapacity() * s.getUrgentPct(), 100);
-        boolean isUrgent = s.getOnHand() < urgentQty;
-        DispatchTask task = new DispatchTask();
-        task.setSource("PATROL");
-        task.setTaskType("REALTIME");
+      boolean event = et.eventId() != null && "DEMAND".equalsIgnoreCase(et.direction());
+      int stock = s.getOnHand() - s.getReservedOut() + s.getReservedIn();
+      int gap = et.target() - stock - reported;
+      if (event) {
+        // 按同一仿真种子预留事件截止前的净借出量，每分钟用实际库存重新校正。
+        Map<String, Integer> net = forecasts.computeIfAbsent(et.deadline(),
+            deadline -> rideFlow.netWithdrawals(seed, simAt, deadline));
+        gap = Math.min(gap + net.getOrDefault(s.getCode(), 0), s.getCapacity() - stock - reported);
+      }
+      if (gap <= 0 || executing) {
+        if (waiting != null) {
+          waiting.setState("CANCELLED");
+          taskMapper.updateById(waiting);
+        }
+        continue;
+      }
+      if (waiting == null && !event && !Boolean.TRUE.equals(s.getAlertOpen())) continue;
+      DispatchTask task = waiting == null ? new DispatchTask() : waiting;
+      if (waiting == null) {
         task.setStationId(s.getId());
-        task.setPriority(isUrgent ? 2 : 4);
-        task.setUrgency(isUrgent ? "HIGH" : "NORMAL");
-        task.setQuantity(gap);
         task.setDelivered(0);
         task.setState("WAITING");
-        task.setNote(isUrgent ? "站点库存跌破紧急线，急需补车" : "站点触发低库存预警，待补车");
         task.setSimAt(simAt);
-        taskMapper.insert(task);
       }
+      boolean urgent = event ? Duration.between(simAt, et.deadline()).compareTo(Duration.ofMinutes(10)) <= 0
+          : s.getOnHand() < Math.ceilDiv(s.getCapacity() * s.getUrgentPct(), 100);
+      task.setSource(event ? "EVENT" : "PATROL");
+      task.setTaskType(event ? "PRE_DISPATCH" : "REALTIME");
+      task.setEventId(event ? et.eventId() : null);
+      task.setDeadline(event ? et.deadline() : null);
+      task.setQuantity(task.getDelivered() + gap);
+      task.setPriority(event ? (urgent ? 1 : 3) : (urgent ? 2 : 4));
+      task.setUrgency(urgent ? "HIGH" : "NORMAL");
+      task.setNote(event ? "作息事件「" + et.eventName() + "」提前补车" : "当前库存低于目标线，待补车");
+      if (waiting == null) taskMapper.insert(task);
+      else taskMapper.updateById(task);
     }
   }
 
@@ -393,7 +396,7 @@ public class SimulationService {
     }
 
     // 生成目标时刻的初始待调度任务
-    syncTasksAt(targetSimAt, stations);
+    syncTasksAt(targetSimAt, stations, state.getSeed());
     if (taskMapper.selectCount(null) == 0) {
       Map<String, EffectiveTarget> targets = configService.evaluateEffectiveTargets(targetSimAt, stations);
       for (Station s : stations) {

@@ -12,6 +12,7 @@ import cn.campusbike.algorithm.DispatchPlanner.TruckSnapshot;
 import cn.campusbike.algorithm.ShortestPathSolver.DistanceMatrix;
 import cn.campusbike.algorithm.ShortestPathSolver.ShortestPath;
 import cn.campusbike.algorithm.TravelTimeCalculator;
+import cn.campusbike.algorithm.TidalRideFlow;
 import cn.campusbike.common.BusinessException;
 import cn.campusbike.common.TimeUtil;
 import cn.campusbike.dto.ApiRequests.ExecuteDispatchRequest;
@@ -30,6 +31,7 @@ import cn.campusbike.mapper.DispatchPlanMapper;
 import cn.campusbike.mapper.DispatchTaskMapper;
 import cn.campusbike.mapper.DispatchTripMapper;
 import cn.campusbike.mapper.DispatchTruckMapper;
+import cn.campusbike.mapper.SimulationStateMapper;
 import cn.campusbike.mapper.StationMapper;
 import cn.campusbike.service.CampusConfigService.EffectiveTarget;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -51,7 +53,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 调度闭环核心服务：人工上报任务、执行 Dijkstra + 贪心规划并派车、推进在途车辆装卸与里程、查询调度记录。
+ * 调度服务负责接收上报、执行车队规划、推进在途车辆装卸与里程、查询调度记录。
  */
 @Service
 public class DispatchService {
@@ -63,6 +65,8 @@ public class DispatchService {
   private final DispatchTripMapper tripMapper;
   private final CampusConfigService configService;
   private final DistanceMatrix distanceMatrix;
+  private final TidalRideFlow rideFlow;
+  private final SimulationStateMapper simulation;
   private final ObjectMapper objectMapper;
   private final DispatchPlanner planner = new DispatchPlanner();
   private final TravelTimeCalculator travelTime = TravelTimeCalculator.defaults();
@@ -75,6 +79,8 @@ public class DispatchService {
       DispatchTripMapper tripMapper,
       CampusConfigService configService,
       DistanceMatrix distanceMatrix,
+      TidalRideFlow rideFlow,
+      SimulationStateMapper simulation,
       ObjectMapper objectMapper) {
     this.stationMapper = stationMapper;
     this.truckMapper = truckMapper;
@@ -83,6 +89,8 @@ public class DispatchService {
     this.tripMapper = tripMapper;
     this.configService = configService;
     this.distanceMatrix = distanceMatrix;
+    this.rideFlow = rideFlow;
+    this.simulation = simulation;
     this.objectMapper = objectMapper;
   }
 
@@ -136,10 +144,20 @@ public class DispatchService {
     task.setSimAt(simAt);
     task.setCreatedAt(LocalDateTime.now());
     taskMapper.insert(task);
+    // 人工上报后可以立即派车，同站自动任务同步扣除已经上报的缺口。
+    for (DispatchTask pending : taskMapper.selectList(new LambdaQueryWrapper<DispatchTask>()
+        .eq(DispatchTask::getStationId, station.getId())
+        .eq(DispatchTask::getState, "WAITING")
+        .in(DispatchTask::getSource, "PATROL", "EVENT"))) {
+      int remaining = pending.getQuantity() - pending.getDelivered() - qty;
+      if (remaining <= 0) pending.setState("CANCELLED");
+      else pending.setQuantity(pending.getDelivered() + remaining);
+      taskMapper.updateById(pending);
+    }
     return toTaskItem(task, Map.of(station.getId(), station));
   }
 
-  /** 执行 Dijkstra + 贪心多趟与合趟规划，并立即派车。 */
+  /** 执行车队多趟规划并派出本轮车辆。 */
   @Transactional
   public PlanItem executeDispatch(ExecuteDispatchRequest req, String source) {
     LocalDateTime simAt = configService.currentSimAt();
@@ -149,11 +167,7 @@ public class DispatchService {
   /** AUTO 模式下静默触发自动调度（无任务或无运力时不抛异常）。 */
   @Transactional
   public void tryAutoDispatch(LocalDateTime simAt) {
-    try {
-      executeDispatchAt(null, "AUTO", simAt);
-    } catch (BusinessException ignored) {
-      // 无可派任务或运力暂满，等待下一次时钟推进
-    }
+    executeDispatchAt(null, "AUTO", simAt);
   }
 
   @Transactional
@@ -174,6 +188,7 @@ public class DispatchService {
     }
     List<DispatchTask> waitingTasks = taskMapper.selectList(taskQuery);
     if (waitingTasks.isEmpty()) {
+      if ("AUTO".equals(source)) return null;
       throw BusinessException.conflict("当前没有可调度的待处理任务");
     }
 
@@ -185,12 +200,17 @@ public class DispatchService {
                 .eq(DispatchTruck::getCargo, 0)
                 .orderByAsc(DispatchTruck::getId));
     if (idleTrucks.isEmpty()) {
+      if ("AUTO".equals(source)) return null;
       throw BusinessException.conflict("当前没有空闲可用的调度车，请稍后再试");
     }
     Map<String, DispatchTruck> truckByCode =
         idleTrucks.stream().collect(Collectors.toMap(DispatchTruck::getCode, Function.identity()));
 
     Instant simInstant = TimeUtil.toInstant(simAt);
+    // 供车站保留本次高峰期间学生预计借走的车辆，避免把缺口转移到取车站。
+    LocalDateTime horizon = targets.values().stream().map(EffectiveTarget::deadline)
+        .filter(java.util.Objects::nonNull).max(LocalDateTime::compareTo).orElse(simAt);
+    Map<String, Integer> forecast = rideFlow.netWithdrawals(simulation.selectById(1L).getSeed(), simAt, horizon);
     List<StationSnapshot> stationInputs =
         stations.stream()
             .map(
@@ -202,11 +222,11 @@ public class DispatchService {
                         s.getOnHand(),
                         s.getReservedOut(),
                         s.getReservedIn(),
-                        targets.get(s.getCode()).target(),
+                        targets.get(s.getCode()).target() + Math.max(0, forecast.getOrDefault(s.getCode(), 0)),
                         s.getCapacity()))
             .toList();
 
-    List<TruckSnapshot> truckInputs =
+    List<TruckSnapshot> truckInputs = new ArrayList<>(
         idleTrucks.stream()
             .map(
                 t ->
@@ -216,7 +236,21 @@ public class DispatchService {
                         t.getArea(),
                         t.getCapacity(),
                         simInstant))
-            .toList();
+            .toList());
+    if ("AUTO".equals(source)) {
+      // 在途车只参与后续比较，当前已预留的库存不会再参与供给。
+      for (DispatchTrip trip : tripMapper.selectList(
+          new LambdaQueryWrapper<DispatchTrip>().eq(DispatchTrip::getState, "EXECUTING"))) {
+        DispatchTruck truck = truckMapper.selectById(trip.getTruckId());
+        if (!truck.getEnabled() || !trip.getId().equals(truck.getActiveTripId())) continue;
+        LocalDateTime ready = trip.getEta().withSecond(0).withNano(0);
+        if (ready.isBefore(trip.getEta())) ready = ready.plusMinutes(1);
+        if (!ready.isAfter(simAt)) continue;
+        truckInputs.add(new TruckSnapshot(truck.getCode(),
+            stationById.get(trip.getDropoffStationId()).getNodeCode(), truck.getArea(),
+            truck.getCapacity(), TimeUtil.toInstant(ready)));
+      }
+    }
 
     Map<Long, DispatchTask> taskById = new HashMap<>();
     List<TaskInput> taskInputs = new ArrayList<>();
@@ -245,6 +279,7 @@ public class DispatchService {
               TimeUtil.toInstant(t.getDeadline())));
     }
     if (taskInputs.isEmpty()) {
+      if ("AUTO".equals(source)) return null;
       throw BusinessException.conflict("所选任务已全部完成或无需调度");
     }
 
@@ -260,6 +295,7 @@ public class DispatchService {
                 travelTime));
 
     if (result.immediateTrips().isEmpty()) {
+      if ("AUTO".equals(source)) return null;
       String reason =
           result.taskOutcomes().stream()
               .map(DispatchPlanner.TaskOutcome::reason)
@@ -637,16 +673,16 @@ public class DispatchService {
 
     ArrayNode stopsArray = objectMapper.createArrayNode();
     int stopNo = 1;
+    int loadedIndex = 0;
+    int loadedDistToStop = 0;
     for (PlannedStop stop : pt.stops()) {
       Station dest = stationByCode.get(stop.destinationStationCode());
       if (dest != null && !stationNames.contains(dest.getName())) {
         stationNames.add(dest.getName());
       }
-      int destIdxInLoaded = loaded.nodeIds().indexOf(dest.getNodeCode());
-      int loadedDistToStop = 0;
-      for (int e = 0; e < destIdxInLoaded; e++) {
-        loadedDistToStop += loaded.edgeLengthsM().get(e);
-      }
+      do {
+        loadedDistToStop += loaded.edgeLengthsM().get(loadedIndex++);
+      } while (!loaded.nodeIds().get(loadedIndex).equals(dest.getNodeCode()));
       ObjectNode stopJson = objectMapper.createObjectNode();
       stopJson.put("stopNo", stopNo++);
       stopJson.put("taskId", Long.parseLong(stop.taskId()));
