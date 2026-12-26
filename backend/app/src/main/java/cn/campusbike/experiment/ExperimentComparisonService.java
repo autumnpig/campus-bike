@@ -471,10 +471,7 @@ public class ExperimentComparisonService {
     return count;
   }
 
-  /**
-   * 基线（无调度）本就存在借还失败或缺车的站点。只有这类站点未改善才有叙事意义：
-   * 基线本来正常的站点不参与「未改善」统计，避免出现「21/24 个站点未改善」的误导性结论。
-   */
+  /** 基线（无调度）本就存在借还失败或缺车的站点。只有这类站点未改善才有叙事意义： 基线本来正常的站点不参与「未改善」统计，避免出现「21/24 个站点未改善」的误导性结论。 */
   private static boolean hasBaselineProblem(StationMetrics metrics) {
     return metrics.borrowFailures() > 0
         || metrics.returnFailures() > 0
