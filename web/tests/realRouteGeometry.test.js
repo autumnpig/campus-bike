@@ -16,6 +16,7 @@ import {
   pointOnRealRouteAtDistance,
 } from "../src/utils/realRouteGeometry.js";
 import { resolveTruckPosition } from "../src/utils/truckInterpolation.js";
+import { updateMotion, advanceMotion } from "../src/utils/truckMotion.js";
 import { deriveDefaultStudentFlows } from "../src/utils/mapFlowLayers.js";
 import { resolveTidalPeriod } from "../src/stores/appState.js";
 
@@ -61,6 +62,47 @@ function routeFor(nodeIds, pickupNodeIndex = 0) {
   const edgeLengthsM = nodeIds.slice(1).map((to, i) => meters.get(nodeIds[i] + "|" + to));
   return { nodeIds, pickupNodeIndex, edgeLengthsM };
 }
+
+function trip(id, from, to) {
+  const route = routeFor(findShortestPathOnMapEdges(from, to, campus.edges));
+  route.tripId = id;
+  route.distanceM = route.edgeLengthsM.reduce((sum, m) => sum + m, 0);
+  const expanded = expandRealCampusRoute(route);
+  return (distanceM = route.distanceM) => ({
+    route, expanded, distanceM, point: pointOnRealRouteAtDistance(route, expanded, distanceM),
+  });
+}
+
+test("轮询期间沿道路连续转弯，重复快照不会让车辆倒退", () => {
+  const snapshot = trip(1, "D01", "S06");
+  let motion = updateMotion(null, snapshot(0), 60);
+  motion = updateMotion(motion, snapshot(100), 60);
+  advanceMotion(motion, 22 / 250);
+  assert.deepEqual(motion.point, coords.R011);
+  motion = updateMotion(motion, snapshot(100), 60);
+  advanceMotion(motion, 68 / 250);
+  assert.deepEqual(motion.point, coords.R008);
+  motion = updateMotion(motion, snapshot(), 60);
+  advanceMotion(motion, 1);
+  assert.deepEqual(motion.point, coords.S06);
+  assert.equal(motion.legs.length, 0);
+});
+
+test("跨趟刷新必须经过卸车站，趟次结束后沿剩余道路抵达停靠位置", () => {
+  const first = trip(1, "S03", "S02");
+  const second = trip(2, "S02", "S01");
+  let motion = updateMotion(null, first(first().route.distanceM - 25), 60);
+  motion = updateMotion(motion, second(50), 60);
+  advanceMotion(motion, 0.1);
+  assert.deepEqual(motion.point, coords.S02);
+  advanceMotion(motion, 0.2);
+  assert.deepEqual(motion.point, second(50).point);
+  motion = updateMotion(motion, { point: coords.S01, route: null }, 60);
+  advanceMotion(motion, 0.1);
+  assert.notDeepEqual(motion.point, coords.S01);
+  advanceMotion(motion, 1);
+  assert.deepEqual(motion.point, coords.S01);
+});
 
 test("所有站点及车库到各站的路线逐边到达路口，学生与调度路线一致", () => {
   for (const { code: from } of [...campus.stations, ...campus.depots]) {

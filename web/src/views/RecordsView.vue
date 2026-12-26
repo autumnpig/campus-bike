@@ -376,6 +376,7 @@ onMounted(() => {
               :map="campusMap"
               :stations="stations"
               :trucks="[]"
+              :speed="0"
               :selected-trip-route="previewRoute"
               :active-trip-routes="previewRoute ? [previewRoute] : []"
               :immersive="false"

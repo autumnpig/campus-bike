@@ -5,7 +5,8 @@
  * - 实时呈现 24 处站点气泡（缺车红脉冲 / 可调出绿 / 正常蓝）、在途调度贴路折线与方向箭头、调度车胶囊
  * - 支持滚轮缩放（⌘/Ctrl + 滚轮 或按钮）、拖拽平移、点击站点/车辆高亮与弹窗联动
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { advanceMotion, updateMotion } from "../utils/truckMotion";
 import {
   Building2,
   Grid2x2,
@@ -94,6 +95,7 @@ const props = defineProps({
   focusStationId: { type: [Number, String], default: null },
   focusNonce: { type: Number, default: 0 },
   simAt: { type: String, default: null },
+  speed: { type: Number, required: true },
   paused: { type: Boolean, default: false },
   immersive: { type: Boolean, default: true },
   rightPanelOpen: { type: Boolean, default: false },
@@ -249,6 +251,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  cancelAnimationFrame(motionFrame);
   resizeObserver?.disconnect();
   resizeObserver = null;
 });
@@ -847,16 +850,15 @@ const effectiveNodesForInterpolation = computed(() => {
   });
 });
 
-const truckViews = computed(() => {
+const truckSnapshots = computed(() => {
   const nodes = nodesById.value;
   const routeByTripId = new Map();
   for (const r of routesToRender.value) {
     routeByTripId.set(String(r.tripId ?? r.id), r);
   }
 
-  const views = [];
-  const placedTrucks = [];
-  props.trucks.forEach((truck, index) => {
+  const snapshots = new Map();
+  for (const truck of props.trucks) {
     const mappedDirect = isRealCampus.value
       ? NUIST_REAL_NODE_COORDS[truck.nodeCode]
       : null;
@@ -869,6 +871,8 @@ const truckViews = computed(() => {
         ? (routeByTripId.get(String(truck.activeTripId)) ?? null)
         : null;
 
+    let expanded = null;
+    let distanceM = 0;
     if (truckRoute) {
       const position = resolveTruckPosition({
         route: truckRoute,
@@ -879,28 +883,63 @@ const truckViews = computed(() => {
         fallbackNodeId: truck.nodeCode,
       });
       if (isRealCampus.value && !position.stale) {
-        const expanded = expandedRealRoutesByTripId.value.get(
+        expanded = expandedRealRoutesByTripId.value.get(
           String(truckRoute.tripId ?? truckRoute.id),
         );
-        const onRoad = expanded
-          ? pointOnRealRouteAtDistance(truckRoute, expanded, position.distanceM)
-          : null;
-        if (onRoad) {
-          x = onRoad.x;
-          y = onRoad.y;
-        } else if (position.x !== null && position.y !== null) {
-          x = position.x;
-          y = position.y;
-        }
+        distanceM = position.distanceM;
+        ({ x, y } = pointOnRealRouteAtDistance(truckRoute, expanded, distanceM));
       }
     }
+    if (x === null || y === null) continue;
+    snapshots.set(truck.id, {
+      route: expanded ? truckRoute : null, expanded, distanceM, point: { x, y },
+    });
+  }
+  return snapshots;
+});
 
-    if (x === null || y === null) return;
+const truckPoints = shallowRef(new Map());
+const labelPoints = shallowRef(new Map());
+let motions = new Map();
+let motionFrame = 0;
+let lastFrame = 0;
+
+function renderMotion(now) {
+  const seconds = Math.max(0, Math.min(50, now - lastFrame)) / 1000;
+  lastFrame = now;
+  const points = new Map();
+  let moving = false;
+  for (const [id, motion] of motions) {
+    advanceMotion(motion, seconds);
+    points.set(id, motion.point);
+    moving ||= motion.legs.length > 0;
+  }
+  truckPoints.value = points;
+  const labels = new Map();
+  for (const target of truckTargets.value) {
+    const current = labelPoints.value.get(target.id) ?? target;
+    const delta = Math.hypot(target.x - current.x, target.y - current.y);
+    const ratio = props.paused || delta < 0.25 ? 1 : 1 - Math.exp(-seconds * 18);
+    labels.set(target.id, {
+      x: current.x + (target.x - current.x) * ratio,
+      y: current.y + (target.y - current.y) * ratio,
+    });
+    moving ||= ratio < 1;
+  }
+  labelPoints.value = labels;
+  motionFrame = moving ? requestAnimationFrame(renderMotion) : 0;
+}
+
+const truckTargets = computed(() => {
+  const views = [];
+  const placedTrucks = [];
+  props.trucks.forEach((truck, index) => {
+    const point = truckPoints.value.get(truck.id);
+    if (!point) return;
+    const { x, y } = point;
 
     let finalX = x;
     let finalY = y;
-    let leaderFrom = null;
-    let leaderTo = null;
     if (isRealCampus.value) {
       const placed = resolveTruckPlacement(
         { x, y },
@@ -911,12 +950,11 @@ const truckViews = computed(() => {
       );
       finalX = placed.x;
       finalY = placed.y;
-      leaderFrom = placed.leaderFrom;
-      leaderTo = placed.leaderTo;
       placedTrucks.push({ x: finalX, y: finalY });
     }
 
     const stateLabel = TRUCK_STATE_LABEL[truck.state] ?? truck.state;
+    const dock = stationViews.value.find((s) => s.x === x && s.y === y);
     views.push({
       id: truck.id,
       code: truck.code,
@@ -929,13 +967,33 @@ const truckViews = computed(() => {
       enabled: truck.enabled !== false,
       x: finalX,
       y: finalY,
-      leaderFrom,
-      leaderTo,
       ariaLabel: `调度车 ${truck.code}，${stateLabel}，载货 ${truck.cargo ?? 0}/${truck.capacity ?? 20}`,
+      roadX: x,
+      roadY: y,
+      dockRadius: dock ? dock.visualRadius + px(3) : null,
     });
   });
   return views;
 });
+
+watch([truckSnapshots, () => props.paused, () => props.simAt, ctmScale],
+  ([snapshots, paused, time, scale], prior) => {
+    const reset = paused || !prior?.[0] || Date.parse(time) < Date.parse(prior[2]);
+    const next = new Map();
+    for (const [id, snapshot] of snapshots) {
+      next.set(id, updateMotion(reset ? null : motions.get(id), snapshot, props.speed));
+    }
+    motions = next;
+    if (reset || scale !== prior[3]) labelPoints.value = new Map();
+    cancelAnimationFrame(motionFrame);
+    lastFrame = performance.now();
+    renderMotion(lastFrame);
+  }, { immediate: true });
+
+const truckViews = computed(() => truckTargets.value.map((truck) => ({
+  ...truck,
+  ...labelPoints.value.get(truck.id),
+})));
 
 function roadPath(points) {
   return points.length ? "M" + points.map(({ x, y }) => `${x} ${y}`).join(" L") : "";
@@ -1414,7 +1472,8 @@ const svgStyle = computed(() =>
               />
             </g>
             <g
-              v-if="rv.labelPoint"
+              v-if="rv.labelPoint && !truckViews.some(t =>
+                Math.abs(t.roadX - rv.labelPoint.x) < px(47) && Math.abs(t.roadY - rv.labelPoint.y) < px(20))"
               :transform="`translate(${rv.labelPoint.x} ${rv.labelPoint.y})`"
             >
               <rect
@@ -1527,11 +1586,10 @@ const svgStyle = computed(() =>
           >
             <title>{{ truck.ariaLabel }}</title>
             <line
-              v-if="truck.leaderFrom && truck.leaderTo"
-              :x1="truck.leaderFrom.x"
-              :y1="truck.leaderFrom.y"
-              :x2="truck.leaderTo.x"
-              :y2="truck.leaderTo.y"
+              :x1="truck.roadX"
+              :y1="truck.roadY"
+              :x2="truck.x"
+              :y2="truck.y"
               :stroke="truck.color"
               :stroke-width="px(1.4)"
               :stroke-dasharray="`${px(3).toFixed(1)} ${px(2).toFixed(1)}`"
@@ -1550,15 +1608,7 @@ const svgStyle = computed(() =>
                   stroke-width="1.5"
                   filter="url(#map-card-shadow)"
                 />
-                <g transform="translate(-33 -5.5)">
-                  <rect x="0" y="1" width="8.5" height="6.5" rx="1.2" :fill="truck.color" />
-                  <path d="M 8.5 2.8 L 11.4 2.8 L 13 5.2 L 13 7.5 L 8.5 7.5 Z" :fill="truck.color" opacity="0.85" />
-                  <g fill="#334155">
-                    <circle cx="2.7" cy="8.5" r="1.4" />
-                    <circle cx="10.7" cy="8.5" r="1.4" />
-                  </g>
-                </g>
-                <text class="truck-pill-text" x="7" y="3.5">
+                <text class="truck-pill-text" x="0" y="3.5">
                   {{ truck.shortNo }} · {{ truck.cargo }}/{{ truck.capacity }}
                 </text>
               </g>
@@ -1566,7 +1616,7 @@ const svgStyle = computed(() =>
           </g>
         </g>
 
-        <!-- =================== 5. 站点圆泡层（始终置顶） =================== -->
+        <!-- =================== 5. 站点圆泡层 =================== -->
         <g class="station-layer">
           <g
             v-for="{ station, x, y } in stationMarkers"
@@ -1642,6 +1692,29 @@ const svgStyle = computed(() =>
               </text>
             </g>
             <circle :cx="station.x" :cy="station.y" :r="STATION_HIT_RADIUS" fill="transparent" />
+          </g>
+        </g>
+
+        <!-- 行驶时显示真实路面位置，停靠后用同色圆环保留站点库存读数。 -->
+        <g v-if="showDispatchLayer">
+          <g
+            v-for="truck in truckViews"
+            :key="truck.id"
+            class="truck-marker"
+            :transform="`translate(${truck.roadX} ${truck.roadY})`"
+            :opacity="truck.enabled ? 1 : 0.45"
+            style="cursor: pointer"
+            @click.stop="handleSelectTruck(truck.id)"
+          >
+            <title>{{ truck.ariaLabel }}</title>
+            <circle v-if="truck.dockRadius" :r="truck.dockRadius" fill="none"
+              :stroke="truck.color" :stroke-width="px(2.5)" />
+            <g v-else :transform="`scale(${px(1)})`">
+              <circle r="10" :fill="truck.color" stroke="white" stroke-width="1.6" />
+              <path d="M-6 -4 H1 V2 H-6 Z M2 -2 H4 L6 0 V2 H2 Z" fill="white" />
+              <circle cx="-3.5" cy="3.1" r="1.5" fill="white" />
+              <circle cx="4" cy="3.1" r="1.5" fill="white" />
+            </g>
           </g>
         </g>
 

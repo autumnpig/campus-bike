@@ -400,6 +400,7 @@ onBeforeUnmount(() => {
       :focus-station-id="focusStationId"
       :focus-nonce="focusNonce"
       :sim-at="simulation?.simAt ?? null"
+      :speed="currentSpeed"
       :paused="!isRunning"
       :immersive="true"
       :right-panel-open="taskPanelOpen"

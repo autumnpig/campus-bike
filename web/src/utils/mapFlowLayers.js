@@ -244,14 +244,15 @@ export function resolveTruckPlacement(
         Math.abs(y - obs.cy) < truckHalfH + obs.hh,
     );
 
-  // 原位置本就不与任何站点或车辆重叠，直接就地绘制
-  if (!hitsAny(truckPos.x, truckPos.y)) {
+  // 在道路上保留车辆图标，单独为载货标签选择位置。
+  const above = truckPos.y - toU(32);
+  if (!hitsAny(truckPos.x, above)) {
     return {
       x: truckPos.x,
-      y: truckPos.y,
+      y: above,
       dockedStationId: null,
-      leaderFrom: null,
-      leaderTo: null,
+      leaderFrom: truckPos,
+      leaderTo: { x: truckPos.x, y: above },
     };
   }
 

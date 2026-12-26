@@ -37,8 +37,8 @@
       "area": "WEST",
       "k": 1,
       "name": "文园西",
-      "x": 276,
-      "y": 995,
+      "x": 277,
+      "y": 1008,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 44,
@@ -49,8 +49,8 @@
       "area": "WEST",
       "k": 2,
       "name": "文园东",
-      "x": 467,
-      "y": 980,
+      "x": 435,
+      "y": 984,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 16,
@@ -61,8 +61,8 @@
       "area": "WEST",
       "k": 3,
       "name": "滨江楼",
-      "x": 481,
-      "y": 392,
+      "x": 456,
+      "y": 435,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -73,8 +73,8 @@
       "area": "WEST",
       "k": 4,
       "name": "揽江楼",
-      "x": 438,
-      "y": 255,
+      "x": 473,
+      "y": 275,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -85,8 +85,8 @@
       "area": "WEST",
       "k": 5,
       "name": "阅江楼自习区",
-      "x": 384,
-      "y": 354,
+      "x": 418,
+      "y": 373,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -97,8 +97,8 @@
       "area": "WEST",
       "k": 6,
       "name": "西苑食堂",
-      "x": 249,
-      "y": 888,
+      "x": 244,
+      "y": 845,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -109,8 +109,8 @@
       "area": "WEST",
       "k": 7,
       "name": "西苑运动场",
-      "x": 316,
-      "y": 554,
+      "x": 257,
+      "y": 522,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -133,8 +133,8 @@
       "area": "CENTRAL",
       "k": 1,
       "name": "沁园西",
-      "x": 933,
-      "y": 604,
+      "x": 932,
+      "y": 616,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 44,
@@ -145,8 +145,8 @@
       "area": "CENTRAL",
       "k": 2,
       "name": "沁园东",
-      "x": 1114,
-      "y": 638,
+      "x": 1093,
+      "y": 636,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 16,
@@ -157,8 +157,8 @@
       "area": "CENTRAL",
       "k": 3,
       "name": "明德楼",
-      "x": 1420,
-      "y": 966,
+      "x": 1426,
+      "y": 930,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -169,8 +169,8 @@
       "area": "CENTRAL",
       "k": 4,
       "name": "尚贤楼",
-      "x": 1414,
-      "y": 892,
+      "x": 1417,
+      "y": 875,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -181,8 +181,8 @@
       "area": "CENTRAL",
       "k": 5,
       "name": "图书馆",
-      "x": 941,
-      "y": 778,
+      "x": 865,
+      "y": 768,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -193,8 +193,8 @@
       "area": "CENTRAL",
       "k": 6,
       "name": "中苑食堂",
-      "x": 1009,
-      "y": 484,
+      "x": 1006,
+      "y": 506,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -205,8 +205,8 @@
       "area": "CENTRAL",
       "k": 7,
       "name": "中苑运动场",
-      "x": 1190,
-      "y": 809,
+      "x": 1263,
+      "y": 823,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -217,8 +217,8 @@
       "area": "CENTRAL",
       "k": 8,
       "name": "风云剧场",
-      "x": 1304,
-      "y": 760,
+      "x": 1282,
+      "y": 755,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -229,8 +229,8 @@
       "area": "EAST",
       "k": 1,
       "name": "晖园",
-      "x": 1556,
-      "y": 1069,
+      "x": 1560,
+      "y": 1046,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 44,
@@ -241,8 +241,8 @@
       "area": "EAST",
       "k": 2,
       "name": "硕园",
-      "x": 1763,
-      "y": 1100,
+      "x": 1731,
+      "y": 1094,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 16,
@@ -253,8 +253,8 @@
       "area": "EAST",
       "k": 3,
       "name": "文德楼",
-      "x": 1660,
-      "y": 840,
+      "x": 1608,
+      "y": 829,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -265,8 +265,8 @@
       "area": "EAST",
       "k": 4,
       "name": "气象楼",
-      "x": 1794,
-      "y": 936,
+      "x": 1788,
+      "y": 975,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -277,8 +277,8 @@
       "area": "EAST",
       "k": 5,
       "name": "东苑自习区",
-      "x": 1979,
-      "y": 958,
+      "x": 1993,
+      "y": 960,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -289,8 +289,8 @@
       "area": "EAST",
       "k": 6,
       "name": "东苑食堂",
-      "x": 1545,
-      "y": 1149,
+      "x": 1540,
+      "y": 1168,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -301,8 +301,8 @@
       "area": "EAST",
       "k": 7,
       "name": "体育馆",
-      "x": 1995,
-      "y": 1170,
+      "x": 1957,
+      "y": 1164,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -313,8 +313,8 @@
       "area": "EAST",
       "k": 8,
       "name": "东苑东门",
-      "x": 2214,
-      "y": 1009,
+      "x": 2215,
+      "y": 1010,
       "capacity": 60,
       "baseTarget": 24,
       "initialBikes": 30,
@@ -3728,98 +3728,98 @@
       "to": "S01",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 14
+      "lengthM": 2
     },
     {
       "from": "S01",
       "to": "B01",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 14
+      "lengthM": 2
     },
     {
       "from": "B02",
       "to": "S02",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 34
+      "lengthM": 2
     },
     {
       "from": "S02",
       "to": "B02",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 34
+      "lengthM": 2
     },
     {
       "from": "B03",
       "to": "S03",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 52
+      "lengthM": 2
     },
     {
       "from": "S03",
       "to": "B03",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 52
+      "lengthM": 2
     },
     {
       "from": "B04",
       "to": "S04",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 42
+      "lengthM": 2
     },
     {
       "from": "S04",
       "to": "B04",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 42
+      "lengthM": 2
     },
     {
       "from": "B05",
       "to": "S05",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 42
+      "lengthM": 2
     },
     {
       "from": "S05",
       "to": "B05",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 42
+      "lengthM": 2
     },
     {
       "from": "B06",
       "to": "S06",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 45
+      "lengthM": 2
     },
     {
       "from": "S06",
       "to": "B06",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 45
+      "lengthM": 2
     },
     {
       "from": "B07",
       "to": "S07",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 69
+      "lengthM": 2
     },
     {
       "from": "S07",
       "to": "B07",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 69
+      "lengthM": 2
     },
     {
       "from": "B08",
@@ -3840,224 +3840,224 @@
       "to": "S09",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 14
+      "lengthM": 2
     },
     {
       "from": "S09",
       "to": "B09",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 14
+      "lengthM": 2
     },
     {
       "from": "B10",
       "to": "S10",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 22
+      "lengthM": 2
     },
     {
       "from": "S10",
       "to": "B10",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 22
+      "lengthM": 2
     },
     {
       "from": "B11",
       "to": "S11",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 38
+      "lengthM": 2
     },
     {
       "from": "S11",
       "to": "B11",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 38
+      "lengthM": 2
     },
     {
       "from": "B12",
       "to": "S12",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 19
+      "lengthM": 2
     },
     {
       "from": "S12",
       "to": "B12",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 19
+      "lengthM": 2
     },
     {
       "from": "B13",
       "to": "S13",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 78
+      "lengthM": 2
     },
     {
       "from": "S13",
       "to": "B13",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 78
+      "lengthM": 2
     },
     {
       "from": "B14",
       "to": "S14",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 25
+      "lengthM": 2
     },
     {
       "from": "S14",
       "to": "B14",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 25
+      "lengthM": 2
     },
     {
       "from": "B15",
       "to": "S15",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 77
+      "lengthM": 2
     },
     {
       "from": "S15",
       "to": "B15",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 77
+      "lengthM": 2
     },
     {
       "from": "B16",
       "to": "S16",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 25
+      "lengthM": 2
     },
     {
       "from": "S16",
       "to": "B16",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 25
+      "lengthM": 2
     },
     {
       "from": "B17",
       "to": "S17",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 25
+      "lengthM": 2
     },
     {
       "from": "S17",
       "to": "B17",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 25
+      "lengthM": 2
     },
     {
       "from": "B18",
       "to": "S18",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 35
+      "lengthM": 2
     },
     {
       "from": "S18",
       "to": "B18",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 35
+      "lengthM": 2
     },
     {
       "from": "B19",
       "to": "S19",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 55
+      "lengthM": 2
     },
     {
       "from": "S19",
       "to": "B19",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 55
+      "lengthM": 2
     },
     {
       "from": "B20",
       "to": "S20",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 42
+      "lengthM": 2
     },
     {
       "from": "S20",
       "to": "B20",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 42
+      "lengthM": 2
     },
     {
       "from": "B21",
       "to": "S21",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 15
+      "lengthM": 2
     },
     {
       "from": "S21",
       "to": "B21",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 15
+      "lengthM": 2
     },
     {
       "from": "B22",
       "to": "S22",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 18
+      "lengthM": 2
     },
     {
       "from": "S22",
       "to": "B22",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 18
+      "lengthM": 2
     },
     {
       "from": "B23",
       "to": "S23",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 41
+      "lengthM": 2
     },
     {
       "from": "S23",
       "to": "B23",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 41
+      "lengthM": 2
     },
     {
       "from": "B24",
       "to": "S24",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 4
+      "lengthM": 2
     },
     {
       "from": "S24",
       "to": "B24",
       "kind": "ACCESS",
       "name": "站点接入",
-      "lengthM": 4
+      "lengthM": 2
     }
   ],
   "events": [
