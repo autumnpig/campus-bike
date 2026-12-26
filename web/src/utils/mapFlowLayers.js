@@ -4,6 +4,8 @@
  * - 三档缩放：overview (100%-140%) / mid (141%-200%) / detail (201%-280%)
  */
 
+import scenario from "../../../backend/src/main/resources/scenarios/nuist-pukou-v1.json" with { type: "json" };
+
 export const MAP_SEMANTIC_COLORS = {
   walk: "#64748B",
   bike: "#2563EB",
@@ -331,9 +333,7 @@ export function resolveTruckPlacement(
     x: best.x,
     y: best.y,
     dockedStationId: dockedStation ? dockedStation.id : null,
-    leaderFrom: dockedStation
-      ? { x: dockedStation.x, y: dockedStation.y }
-      : { x: truckPos.x, y: truckPos.y },
+    leaderFrom: { x: truckPos.x, y: truckPos.y },
     leaderTo: { x: best.x, y: best.y },
   };
 }
@@ -509,87 +509,33 @@ export function mergeStudentFlowsBySegment(flows) {
   return Array.from(grouped.values());
 }
 
-function isDormStation(station) {
-  return /园|公寓|宿舍/.test(station.name || "");
-}
-
-function isAcademicStation(station) {
-  return /楼|馆|中心|学院|实验|教室/.test(station.name || "");
-}
-
-/**
- * 依据当前站点库存状态与仿真时段推导三苑全部 6 个宿舍 ↔ 本苑教学楼的学生潮汐流动：
- * - 西苑：文园西 / 文园东 ↔ 滨江楼 / 揽江楼（确保早课前文园东也有人车流向南汇入西苑主路）
- * - 中苑：沁园西 / 沁园东 ↔ 图书馆 / 明德楼
- * - 东苑：晖园 / 硕园 ↔ 文德楼 / 气象楼
- */
-export function deriveDefaultStudentFlows(stations, simTimeLabel) {
-  if (!stations || stations.length < 2) return [];
-
-  const hourMatch = /(\d{1,2}):\d{2}/.exec(simTimeLabel ?? "");
-  const hour = hourMatch ? Number(hourMatch[1]) : 7;
-  // 06:00-11:59、13:00-15:59 为去教学楼潮汐；其余时段为回宿舍潮汐
-  const toAcademic = (hour >= 6 && hour < 12) || (hour >= 13 && hour < 16);
-
-  const toPair = (s) => ({
-    station: s,
-    num: parseStationNumericId(s.code) ?? parseStationNumericId(s.id),
-  });
-
-  const dorms = stations.filter(isDormStation).map(toPair).filter((x) => x.num !== null);
-  const academics = stations.filter(isAcademicStation).map(toPair).filter((x) => x.num !== null);
-  if (dorms.length === 0 || academics.length === 0) return [];
-
-  // 按片区分组，保证西/中/东三苑的全部 6 个宿舍都各自就近配对本苑教学楼
-  const areas = ["WEST", "CENTRAL", "EAST"];
+// 根据时段内各站点的出发和到达权重估算苑内流向。步行人数仍为展示估计值。
+export function deriveDefaultStudentFlows(stations, period) {
+  if (!period.active) return [];
+  const profile = scenario.rideProfiles.find((p) => `E${p.index + 1}` === period.code);
+  const available = new Set(stations.map((s) => s.code));
   const flows = [];
-  const usedPairs = new Set();
-
-  const pushFlowPair = (dormItem, acadItem, idx) => {
-    if (!dormItem || !acadItem || dormItem.num === acadItem.num) return;
-    const fromId = toAcademic ? dormItem.num : acadItem.num;
-    const toId = toAcademic ? acadItem.num : dormItem.num;
-    const pairKey = `${fromId}->${toId}`;
-    if (usedPairs.has(pairKey)) return;
-    usedPairs.add(pairKey);
-
-    const rideCount = Math.max(
-      4,
-      Math.min(18, 6 + Math.round((dormItem.station.gap ?? 0) * 0.5)),
-    );
-    const walkCount = Math.max(3, Math.min(12, 4 + (idx % 3) * 2));
-    flows.push({
-      id: `auto-ride-${fromId}-${toId}`,
-      fromStationId: fromId,
-      toStationId: toId,
-      mode: "RIDE",
-      count: rideCount,
-    });
-    flows.push({
-      id: `auto-walk-${fromId}-${toId}`,
-      fromStationId: fromId,
-      toStationId: toId,
-      mode: "WALK",
-      count: walkCount,
-    });
-  };
-
-  let flowIdx = 0;
-  for (const area of areas) {
-    const areaDorms = dorms
-      .filter((d) => d.station.area === area)
-      .sort((a, b) => a.num - b.num);
-    const areaAcads = academics
-      .filter((a) => a.station.area === area)
-      .sort((a, b) => a.num - b.num);
-    const targetPool = areaAcads.length > 0 ? areaAcads : academics;
-
-    for (let i = 0; i < areaDorms.length; i += 1) {
-      const target = targetPool[i % targetPool.length];
-      pushFlowPair(areaDorms[i], target, flowIdx);
-      flowIdx += 1;
+  for (const area of scenario.areas) {
+    const local = scenario.stations.filter((s) => s.area === area.code && available.has(s.code));
+    const weights = (sequence) => local.map((s) => ({
+      id: parseStationNumericId(s.code),
+      share: [...sequence].filter((k) => Number(k) === s.k).length / sequence.length,
+    })).filter((s) => s.share > 0);
+    const destinations = weights(profile.destinationSequence);
+    for (const from of weights(profile.originSequence)) {
+      for (const to of destinations) {
+        const count = Math.round(profile.requestsPerArea * from.share * to.share);
+        for (const mode of ["RIDE", "WALK"]) {
+          flows.push({
+            id: `${mode}-${from.id}-${to.id}`,
+            fromStationId: from.id,
+            toStationId: to.id,
+            mode,
+            count: mode === "RIDE" ? count : Math.round(count / 2),
+          });
+        }
+      }
     }
   }
-
   return flows;
 }

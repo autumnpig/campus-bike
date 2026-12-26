@@ -66,7 +66,6 @@ import {
   stageForTruckState,
 } from "../utils/truckInterpolation";
 import {
-  buildRoundedPolylinePath,
   computeCtmScale,
   computeSafeLabelPoint,
   deriveDefaultStudentFlows,
@@ -83,6 +82,7 @@ import {
   screenToUser,
   STATION_SCREEN_RADIUS_PX,
 } from "../utils/mapFlowLayers";
+import { resolveTidalPeriod } from "../stores/appState";
 
 const props = defineProps({
   map: { type: Object, default: null },
@@ -95,7 +95,6 @@ const props = defineProps({
   focusNonce: { type: Number, default: 0 },
   simAt: { type: String, default: null },
   paused: { type: Boolean, default: false },
-  simTimeLabel: { type: String, default: "" },
   immersive: { type: Boolean, default: true },
   rightPanelOpen: { type: Boolean, default: false },
 });
@@ -657,12 +656,8 @@ const routesToRender = computed(() => {
 const expandedRealRoutesByTripId = computed(() => {
   const out = new Map();
   if (!isRealCampus.value) return out;
-  const nodes = nodesById.value;
   for (const route of routesToRender.value) {
-    const expanded = expandRealCampusRoute(route, nodes, projectMapNode);
-    if (expanded) {
-      out.set(String(route.tripId ?? route.id), expanded);
-    }
+    out.set(String(route.tripId ?? route.id), expandRealCampusRoute(route));
   }
   return out;
 });
@@ -710,24 +705,14 @@ const routeViews = computed(() => {
     const expanded = expandedRealRoutesByTripId.value.get(String(rid));
     if (!expanded) continue;
 
-    const dispatchOffsetPx = laneScreenOffsetPx("DISPATCH", zoomTier.value);
-    const offsetEmpty = offsetPolylineByScreenPx(
-      expanded.emptyPoints,
-      dispatchOffsetPx,
-      ctmScale.value,
-    );
-    const offsetLoaded = offsetPolylineByScreenPx(
-      expanded.loadedPoints,
-      dispatchOffsetPx,
-      ctmScale.value,
-    );
+    const { emptyPoints, loadedPoints } = expanded;
     const totalQty = (route.stops ?? []).reduce((sum, s) => sum + (s.quantity ?? 0), 0);
-    const firstPt = offsetLoaded[0];
-    const lastPt = offsetLoaded[offsetLoaded.length - 1];
+    const firstPt = loadedPoints[0];
+    const lastPt = loadedPoints[loadedPoints.length - 1];
     const safePt =
       firstPt && lastPt
         ? computeSafeLabelPoint(
-            offsetLoaded,
+            loadedPoints,
             firstPt,
             lastPt,
             ctmScale.value,
@@ -741,9 +726,9 @@ const routeViews = computed(() => {
       color: routeColor,
       selected: isSelected || isFocused,
       dimmed,
-      emptyPath: buildRoundedPolylinePath(offsetEmpty, px(7)),
-      loadedPath: buildRoundedPolylinePath(offsetLoaded, px(8)),
-      loadedArrows: sampleArrowsAlongPolyline(offsetLoaded, Math.max(48, px(96))),
+      emptyPath: roadPath(emptyPoints),
+      loadedPath: roadPath(loadedPoints),
+      loadedArrows: sampleArrowsAlongPolyline(loadedPoints, Math.max(48, px(96))),
       labelPoint:
         safePt && totalQty > 0
           ? {
@@ -765,7 +750,7 @@ const studentFlowViews = computed(() => {
   if (!isRealCampus.value || byNum.size === 0 || props.stations.length < 2) {
     return [];
   }
-  const rawFlows = deriveDefaultStudentFlows(props.stations, props.simTimeLabel);
+  const rawFlows = deriveDefaultStudentFlows(props.stations, resolveTidalPeriod(props.simAt));
   if (rawFlows.length === 0) return [];
 
   const merged = mergeStudentFlowsBySegment(rawFlows);
@@ -782,7 +767,6 @@ const studentFlowViews = computed(() => {
       : visible;
 
   const edges = props.map?.edges ?? [];
-  const nodes = nodesById.value;
   const views = [];
 
   // 统计同一有向起终点对是否存在 RIDE + WALK 双模式，若共存则沿折线前后错开标注点
@@ -801,8 +785,6 @@ const studentFlowViews = computed(() => {
       from.nodeId,
       to.nodeId,
       edges,
-      nodes,
-      projectMapNode,
     );
     if (!basePts || basePts.length < 2) continue;
 
@@ -833,7 +815,7 @@ const studentFlowViews = computed(() => {
       key: flow.key,
       mode: flow.mode,
       count: flow.count,
-      path: buildRoundedPolylinePath(pts, px(8)),
+      path: roadPath(pts),
       color: flow.mode === "RIDE" ? MAP_SEMANTIC_COLORS.bike : MAP_SEMANTIC_COLORS.walk,
       strokeWidth,
       dashArray:
@@ -954,6 +936,10 @@ const truckViews = computed(() => {
   });
   return views;
 });
+
+function roadPath(points) {
+  return points.length ? "M" + points.map(({ x, y }) => `${x} ${y}`).join(" L") : "";
+}
 
 function handleSelectStation(stationId) {
   focusedTruckId.value = null;
@@ -1476,10 +1462,11 @@ const svgStyle = computed(() =>
         </g>
 
         <!-- =================== 3. 学生潮汐流动层 =================== -->
-        <g v-if="studentFlowViews.length > 0" style="pointer-events: none">
+        <g v-if="studentFlowViews.length > 0" class="student-flow-layer" style="pointer-events: none">
           <path
             v-for="flow in studentFlowViews"
             :key="flow.key"
+            :data-flow="flow.key"
             :d="flow.path"
             fill="none"
             :stroke="flow.color"
@@ -1519,7 +1506,7 @@ const svgStyle = computed(() =>
                 text-anchor="middle"
                 dominant-baseline="central"
               >
-                {{ flow.mode === "RIDE" ? "骑" : "步" }} {{ flow.count }}
+                {{ flow.mode === "RIDE" ? "骑" : "步" }} ≈{{ flow.count }}
               </text>
             </g>
           </g>

@@ -133,10 +133,12 @@ export function pointAtDistance(path, distanceM) {
 
 function stopNodeIndexes(route, path) {
   const result = [];
+  let cursor = (route.pickupNodeIndex ?? 0) + 1;
   for (const stop of route.stops ?? []) {
-    const nodeIndex = path.nodeIds.indexOf(stop.nodeId);
+    const nodeIndex = path.nodeIds.indexOf(stop.nodeId, cursor);
     if (nodeIndex >= 0) {
       result.push({ nodeIndex, distanceM: path.cumulativeM[nodeIndex] });
+      cursor = nodeIndex + 1;
     }
   }
   result.sort((a, b) => a.nodeIndex - b.nodeIndex);

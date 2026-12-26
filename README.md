@@ -6,9 +6,9 @@
 
 ## 一、系统核心亮点
 
-1. **真实校园路网与潮汐仿真**：内置 `nuist-pukou-v1.json` 场景数据——覆盖 **24 个核心站点**（西苑/中苑/东苑三片区）、**1440 个总车位**、**720 辆单车**、**140 条有向道路边**、**6 个校园作息事件**与 **3 辆调度车**，按早课/午休/晚高峰真实潮汐方向模拟学生骑行。
+1. **真实校园路网与潮汐仿真**使用 `nuist-pukou-v1.json` 场景数据，覆盖三苑的 **24 个站点**、**1440 个车位**、**720 辆单车**、**104 个路口**、**414 条有向边**、**6 个校园作息事件**与 **3 辆调度车**。地图按当前时段的起终点权重估算苑内学生流向，骑行记录按实际完成的借还车统计。
 2. **全程 720 辆单车严格守恒**：实时监控并校验 `站点在桩总数 (SUM station.on_hand) + 调度车在途货量 (SUM dispatch_truck.cargo) === 720`，装车、在途、卸车与骑行全链路守恒。
-3. **Dijkstra 最短路 + 贪心多趟与合趟调度**：基于校园 140 条有向边构建路网图与全源距离矩阵，支持自动（`AUTO`）与手动（`MANUAL`）派车切换，统一任务池融合事件预警、巡检缺口与人工上报，按四级优先级贪心分配调度车并支持沿途合趟捎带。
+3. **Dijkstra 最短路与多趟调度**使用 414 条有向边构建全源距离矩阵，支持自动（`AUTO`）与手动（`MANUAL`）派车。调度程序按四级优先级处理事件预警、巡检缺口与人工上报，支持合并沿途任务。
 4. **高精度离线 SVG 校园地图 + 实时动画**：无需外网地图 Key，内置南信大浦口校区贴路折线底图，实时展示站点水位预警、调度车贴路行驶动画与进度插值，配合 ECharts 单站借还趋势曲线。
 5. **标准轻量前后端架构**：
    - 后端单模块标准三层结构（47 个主 Java 文件），使用轻量 `HttpSession` + `HandlerInterceptor` 鉴权，零 Spring Security / Flyway 冗余配置。
@@ -167,7 +167,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home ./backe
 | 1 | `POST /api/auth/login` | 管理员登录 | `{ username, password }` -> `{ id, username, role }` |
 | 2 | `POST /api/auth/logout` | 退出登录 | 清除 Session -> `null` |
 | 3 | `GET /api/auth/me` | 获取当前登录用户 | 未登录返回 HTTP 401 -> `{ id, username, role }` |
-| 4 | `GET /api/map` | 静态校园路网数据 | 24 站点、140 有向边、片区、建筑坐标，直接喂给 `CampusMapSvg` |
+| 4 | `GET /api/map` | 静态校园路网数据 | 155 个节点、414 条有向边和片区范围，供 `CampusMapSvg` 使用 |
 | 5 | `GET /api/dashboard` | 首页实时快照（每秒轮询） | `simulation`、`conservation(720)`、`summary`、`stations`、`trucks`、`tasks`、`activeTripRoutes` |
 | 6 | `POST /api/simulation/control` | 仿真控制 | `{ action: START\|PAUSE\|STEP\|RESET\|CONFIG, speed: 1\|10\|60, mode: AUTO\|MANUAL, targetTime }` |
 | 7 | `POST /api/dispatch/report` | 人工缺口上报 / 新增任务 | `{ stationId, quantity, urgency, note }` -> `TaskItem` |
@@ -190,7 +190,8 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home ./backe
 ### 核心算法原理（答辩常问点）
 
 1. **Dijkstra 最短路与距离矩阵（`ShortestPathSolver`）**：
-   - 启动时从 `nuist-pukou-v1.json` 载入 140 条有向路网边，使用优先队列版 Dijkstra 计算任意两节点间最短路（返回精确距离 `distanceM`、节点序列 `nodeIds`、每段边长 `edgeLengthsM`），并预计算 24 个站点间的全源距离矩阵，使调度规划毫秒级响应。
+   - 启动时从 `nuist-pukou-v1.json` 载入 414 条有向边，使用 Dijkstra 算法预计算任意两个节点间的最短路。前端根据 `nodeIds` 逐段拼接底图折线，按照 `edgeLengthsM` 和 `traveledM` 定位调度车。每个底图单位对应 1.566 米，场景坐标以左下角为原点。
+   - 在项目根目录执行 `node --test web/tests/realRouteGeometry.test.js` 可以检查节点坐标、道路长度、站点和车库之间的路线、卸车位置以及三个预设时段的学生流向。
 2. **四级优先级 + 贪心多趟与沿途合趟调度（`DispatchPlanner`）**：
    - 将作息事件预调度、巡检预警、人工上报统一汇总到 `dispatch_task` 任务池，按紧急程度与截止时间排序（紧急缺车 > 临近事件 > 普通缺口 > 冗余清运）。
    - 为每个需求站贪心挑选综合成本（空驶距离 + 搬运距离 + 到达时间）最优的空闲调度车和富余供车点；若单辆车装车后仍有余量，自动顺路**合趟捎带**同方向邻近缺车站，生成 `stops` 多站卸车明细，降低总空驶里程。

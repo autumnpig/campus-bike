@@ -107,19 +107,6 @@ const waitingTaskCount = computed(
   () => tasks.value.filter((t) => t.state === "WAITING").length,
 );
 
-const simTimeLabel = computed(() => {
-  const simAt = simulation.value?.simAt;
-  if (!simAt) return "";
-  const d = new Date(simAt);
-  if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).format(d);
-});
-
 const selectedStation = computed(
   () => stations.value.find((s) => s.id === selectedStationId.value) ?? null,
 );
@@ -414,7 +401,6 @@ onBeforeUnmount(() => {
       :focus-nonce="focusNonce"
       :sim-at="simulation?.simAt ?? null"
       :paused="!isRunning"
-      :sim-time-label="simTimeLabel"
       :immersive="true"
       :right-panel-open="taskPanelOpen"
       @select-station="onSelectStation"
