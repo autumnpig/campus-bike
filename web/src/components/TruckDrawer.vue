@@ -1,342 +1,179 @@
-<script setup lang="ts">
+<script setup>
 /**
- * 右侧滑出调度车详情抽屉（默认隐藏，点击地图车辆胶囊或右上角迷你车条时滑出）。
- * 展示车辆载货、实时状态、位置节点、多趟路线停靠与预计剩余时间（ETA），
- * 并提供查看调度记录与撤销关联任务的快捷入口。
+ * 调度车详情抽屉：
+ * - 展示车辆片区、状态、载货进度、当前节点
+ * - 展示当前在途趟次的取车站、总里程/已行驶、逐站卸车停靠清单
  */
-import { computed, nextTick, ref, watch } from "vue";
-import { ArrowRight, ExternalLink, Route, Truck, X } from "lucide-vue-next";
-import type { TaskItem, TripRoute, TruckItem, TruckState } from "@/api/types";
-import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
-import { Progress } from "./ui/progress";
+import { computed } from "vue";
+import { ExternalLink, Route, Truck, X } from "lucide-vue-next";
 
-const props = withDefaults(
-  defineProps<{
-    open: boolean;
-    truck?: TruckItem | null;
-    route?: TripRoute | null;
-    routeLoading?: boolean;
-    linkedTask?: TaskItem | null;
-    returnFocusTo?: HTMLElement | null;
-  }>(),
-  {
-    truck: null,
-    route: null,
-    routeLoading: false,
-    linkedTask: null,
-    returnFocusTo: null,
-  },
-);
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  truck: { type: Object, default: null },
+  route: { type: Object, default: null },
+  offsetRight: { type: Boolean, default: false },
+});
 
-const emit = defineEmits<{
-  close: [];
-  "select-task": [taskId: string];
-}>();
+const emit = defineEmits(["close"]);
 
-const closeButton = ref<HTMLButtonElement | null>(null);
-let focusTarget: HTMLElement | null = null;
-
-const AREA_LABELS: Record<string, string> = {
+const AREA_LABELS = {
   WEST: "西苑",
   CENTRAL: "中苑",
   EAST: "东苑",
 };
 
-const STATE_LABELS: Record<TruckState, string> = {
+const STATE_LABELS = {
   IDLE: "空闲待命",
   TO_PICKUP: "前往取车",
   LOADING: "装车中",
   IN_TRANSIT: "载货在途",
   UNLOADING: "卸车中",
-  BLOCKED: "故障冻结",
 };
 
 const truckAccent = computed(() => {
-  const code = props.truck?.code ?? "";
-  if (props.truck?.state === "BLOCKED") {
-    return { bar: "bg-[#86198F]", color: "#86198F", badge: "fault" as const };
-  }
-  if (/2$/.test(code)) {
-    return { bar: "bg-[#F59E0B]", color: "#F59E0B", badge: "backlog" as const };
-  }
-  if (/3$/.test(code)) {
-    return { bar: "bg-[#0EA5E9]", color: "#0EA5E9", badge: "transit" as const };
-  }
-  return { bar: "bg-[#10B981]", color: "#10B981", badge: "normal" as const };
+  const code = props.truck?.code || "";
+  if (/2$/.test(code)) return "#D97706";
+  if (/3$/.test(code)) return "#E11D48";
+  return "#EA580C";
+});
+
+const cargoPct = computed(() => {
+  if (!props.truck || !props.truck.capacity) return 0;
+  return Math.min(100, Math.round(((props.truck.cargo ?? 0) / props.truck.capacity) * 100));
 });
 
 const remainingDistanceM = computed(() => {
-  if (!props.route) {
-    return null;
-  }
-  return Math.max(0, Math.round(props.route.distanceM - props.route.traveledM));
+  if (!props.route) return null;
+  return Math.max(0, Math.round((props.route.distanceM ?? 0) - (props.route.traveledM ?? 0)));
 });
 
-const linkedTaskDeadline = computed(
-  () => props.linkedTask?.deadlineAt ?? props.linkedTask?.deadline ?? null,
-);
-
-const linkedTaskOvertimeMinutes = computed(() => {
-  const task = props.linkedTask;
-  if (!task) {
-    return null;
-  }
-  if (
-    typeof task.overtimeMinutes === "number" &&
-    Number.isFinite(task.overtimeMinutes)
-  ) {
-    return task.overtimeMinutes;
-  }
-  const dl = task.deadlineAt ?? task.deadline;
-  if (!dl || !task.estimatedCompletionAt) {
-    return null;
-  }
-  const diff =
-    new Date(task.estimatedCompletionAt).getTime() - new Date(dl).getTime();
-  return Number.isFinite(diff) && diff > 0 ? Math.ceil(diff / 60_000) : null;
+const etaText = computed(() => {
+  if (remainingDistanceM.value === null) return "暂无在途趟次";
+  if (remainingDistanceM.value === 0) return "即将到达";
+  const mins = remainingDistanceM.value / (4.17 * 60);
+  return mins < 1 ? "< 1 分钟" : `约 ${mins.toFixed(1)} 分钟`;
 });
-
-function formatShortTime(value: string | null | undefined): string {
-  if (!value) {
-    return "—";
-  }
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).format(d);
-}
-
-const decisionBasisSummary = computed(() => {
-  const ds = props.linkedTask?.decisionSummary;
-  const distText = props.route ? `${props.route.distanceM} m` : "—";
-  const capText = props.truck ? `${props.truck.capacity} 辆` : "—";
-  if (ds) {
-    return [
-      ds.supplyStationName ? `供车站 ${ds.supplyStationName}` : "",
-      ds.supplySelectionReason ?? "优先本区且预留后续需求",
-      `最短路 ${ds.shortestPathDistanceM ?? props.route?.distanceM ?? "—"} m`,
-      `车容量 ${ds.truckCapacity ?? props.truck?.capacity ?? "—"} 辆`,
-      ds.strategyNote ?? "多趟贪心分配",
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  return `供车依据：优先本区且预留后续需求 · 最短路 ${distText} · 车容量 ${capText} · 多趟贪心分配`;
-});
-
-/** 标准校内调度车速约 15 km/h（4.17 m/s），仅作可读估算提示。 */
-const estimatedEtaText = computed(() => {
-  const remain = remainingDistanceM.value;
-  if (remain === null) {
-    return "暂无在途趟次";
-  }
-  if (remain === 0) {
-    return "即将到达";
-  }
-  const minutes = remain / (4.17 * 60);
-  return minutes < 1 ? "< 1 min" : `约 ${minutes.toFixed(1)} min`;
-});
-
-watch(
-  () => props.open,
-  async (isOpen) => {
-    if (isOpen) {
-      focusTarget = props.returnFocusTo ?? null;
-      await nextTick();
-      closeButton.value?.focus();
-      return;
-    }
-    const target = focusTarget;
-    focusTarget = null;
-    if (target && typeof target.focus === "function") {
-      await nextTick();
-      target.focus();
-    }
-  },
-);
 </script>
 
 <template>
   <Transition name="drawer-slide">
     <aside
       v-if="open && truck"
-      class="truck-drawer"
+      class="side-drawer"
+      :class="{ 'is-offset-right': offsetRight }"
       role="dialog"
-      aria-labelledby="truck-drawer-title"
-      data-testid="truck-drawer"
+      aria-label="调度车详情"
       @keydown.esc.stop.prevent="emit('close')"
     >
       <header class="drawer-head">
-        <div class="title-lockup">
-          <span
-            class="truck-icon-box"
-            :style="{ color: truckAccent.color }"
-            aria-hidden="true"
-          >
-            <Truck class="size-4" />
+        <div class="head-title">
+          <span class="truck-icon-box" :style="{ color: truckAccent }">
+            <Truck class="icon-sm" />
           </span>
           <div>
-            <h2 id="truck-drawer-title">调度车 {{ truck.code }}</h2>
-            <p class="sub-text">
-              {{
-                truck.area
-                  ? (AREA_LABELS[truck.area] ?? truck.area)
-                  : "全校调度"
-              }}
-              · 当前节点 {{ truck.nodeCode }}
+            <h2>调度车 {{ truck.code }}</h2>
+            <p class="sub-line">
+              {{ AREA_LABELS[truck.area] ?? truck.area ?? "全校" }} · 节点 {{ truck.nodeCode }}
             </p>
           </div>
         </div>
-        <button
-          ref="closeButton"
-          type="button"
-          class="icon-close"
-          aria-label="关闭调度车详情"
-          @click="emit('close')"
-        >
-          <X class="size-4" aria-hidden="true" />
+        <button type="button" class="close-btn" aria-label="关闭" @click="emit('close')">
+          <X class="icon-sm" />
         </button>
       </header>
 
       <div class="status-card">
         <div class="status-top">
-          <Badge :variant="truckAccent.badge">
-            {{ STATE_LABELS[truck.state] }}
-          </Badge>
-          <span class="cargo-ratio numeric">
-            {{ truck.cargo }} / {{ truck.capacity }} 辆
+          <span class="badge" :class="truck.state === 'IDLE' ? 'badge-ok' : 'badge-warn'">
+            {{ STATE_LABELS[truck.state] ?? truck.state }}
           </span>
+          <span class="cargo-ratio numeric">{{ truck.cargo }} / {{ truck.capacity }} 辆</span>
         </div>
-        <Progress
-          :model-value="truck.cargo"
-          :max="Math.max(1, truck.capacity)"
-          :indicator-class="truckAccent.bar"
-          class="h-2"
-        />
+        <div class="progress-track">
+          <div class="progress-fill" :style="{ width: `${cargoPct}%`, background: truckAccent }" />
+        </div>
         <div class="eta-row numeric">
-          <span>预计送达（ETA）</span>
-          <strong>{{ estimatedEtaText }}</strong>
+          <span>预计剩余时间</span>
+          <strong>{{ etaText }}</strong>
         </div>
       </div>
 
-      <section class="route-section" aria-label="多趟路线与停靠">
+      <section class="route-section">
         <div class="section-title">
-          <Route class="size-3.5 text-slate-500" aria-hidden="true" />
+          <Route class="icon-xs" />
           <h3>当前激活路线</h3>
         </div>
-        <p v-if="routeLoading" class="muted-note" role="status">路线读取中…</p>
-        <div v-else-if="route" class="route-body">
-          <div class="route-metrics numeric">
-            <span>总里程 {{ route.distanceM }} m</span>
-            <span>已行驶 {{ route.traveledM }} m</span>
+        <div v-if="route" class="route-body">
+          <div class="route-meta">
+            <span>取车站：<strong>{{ route.pickupStationName || route.pickupStationCode }}</strong></span>
           </div>
-          <ol v-if="route.stops.length > 0" class="stops-list">
+          <div class="route-metrics numeric">
+            <span>总里程 {{ Math.round(route.distanceM ?? 0) }} m</span>
+            <span>已行驶 {{ Math.round(route.traveledM ?? 0) }} m</span>
+          </div>
+          <ol v-if="route.stops?.length" class="stops-list">
             <li v-for="stop in route.stops" :key="stop.stopNo" class="stop-row">
-              <span
-                class="stop-idx numeric"
-                :style="{ background: truckAccent.color }"
-              >
+              <span class="stop-idx numeric" :style="{ background: truckAccent }">
                 {{ stop.stopNo }}
               </span>
-              <span class="stop-name">{{ stop.stationName }}</span>
+              <span class="stop-name">{{ stop.stationName || stop.stationCode }}</span>
               <span class="stop-qty numeric">卸车 {{ stop.quantity }} 辆</span>
             </li>
           </ol>
-          <p v-else class="muted-note">当前路线暂无待卸停靠点。</p>
         </div>
-        <p v-else class="muted-note">
-          当前车辆无激活在途趟次，处于待命或已完成状态。
-        </p>
+        <p v-else class="muted-note">当前车辆无在途趟次，处于待命状态。</p>
       </section>
 
-      <section
-        class="decision-section"
-        aria-label="调度决策依据"
-        data-testid="truck-decision-basis"
-      >
-        <h3>调度决策依据</h3>
-        <p class="muted-note">{{ decisionBasisSummary }}</p>
-        <div
-          v-if="linkedTask && linkedTask.resultCode === 3003"
-          class="timeout-3003-box"
-          data-testid="truck-3003-reason"
-        >
-          <strong>剩余时间不足，无法按期完成运输</strong>
-          <p class="numeric">
-            截止 {{ formatShortTime(linkedTaskDeadline) }} · 预计卸车完成
-            {{ formatShortTime(linkedTask.estimatedCompletionAt) }}
-            <template v-if="linkedTaskOvertimeMinutes !== null">
-              · 预计超时 {{ linkedTaskOvertimeMinutes }} 分钟
-            </template>
-          </p>
-          <details class="tech-details">
-            <summary>技术详情</summary>
-            <span class="numeric">结果码 {{ linkedTask.resultCode }}</span>
-          </details>
-        </div>
-      </section>
-
-      <div class="drawer-actions">
-        <Button
-          v-if="linkedTask"
-          type="button"
-          variant="outline"
-          size="sm"
-          class="w-full justify-between"
-          @click="emit('select-task', linkedTask.id)"
-        >
-          <span>定位关联任务（任务池）</span>
-          <ArrowRight class="size-3.5" aria-hidden="true" />
-        </Button>
-        <a href="/dispatch-records" class="records-link">
-          <span>前往调度记录查看 / 撤销方案</span>
-          <ExternalLink class="size-3.5" aria-hidden="true" />
-        </a>
+      <div class="drawer-foot">
+        <RouterLink to="/records" class="records-link" @click="emit('close')">
+          <span>查看全部调度记录</span>
+          <ExternalLink class="icon-xs" />
+        </RouterLink>
       </div>
     </aside>
   </Transition>
 </template>
 
 <style scoped>
-.truck-drawer {
+.side-drawer {
   position: fixed;
-  top: 124px;
+  top: 76px;
   right: 16px;
-  z-index: 45;
+  z-index: 50;
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 166px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  width: min(340px, calc(100vw - 32px));
-  max-height: calc(100dvh - 208px);
   padding: 16px;
-  overflow-y: auto;
   border: 1px solid rgb(203 213 225 / 90%);
-  border-radius: 14px;
-  background: rgb(255 255 255 / 95%);
+  border-radius: var(--radius-lg);
+  background: rgb(255 255 255 / 96%);
   backdrop-filter: blur(14px);
-  box-shadow: 0 14px 36px rgb(15 23 42 / 14%);
-  transform-origin: top right;
+  box-shadow: var(--shadow-md);
+  transition: right 180ms ease;
+}
+
+.side-drawer.is-offset-right {
+  right: 344px;
+}
+
+@media (max-width: 960px) {
+  .side-drawer.is-offset-right {
+    right: 16px;
+  }
 }
 
 .drawer-slide-enter-active,
 .drawer-slide-leave-active {
-  transition:
-    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 150ms ease;
+  transition: transform 180ms ease, opacity 160ms ease;
 }
 
 .drawer-slide-enter-from,
 .drawer-slide-leave-to {
   opacity: 0;
-  transform: translateY(-8px) scale(0.985);
+  transform: translateX(18px);
 }
 
 .drawer-head {
@@ -345,10 +182,10 @@ watch(
   justify-content: space-between;
   gap: 10px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #eef2f6;
+  border-bottom: 1px solid var(--color-divider);
 }
 
-.title-lockup {
+.head-title {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -361,51 +198,42 @@ watch(
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
 }
 
 .drawer-head h2 {
-  margin: 0;
   font-size: 15px;
-  line-height: 20px;
   font-weight: 700;
-  color: #0f172a;
 }
 
-.sub-text {
-  margin: 2px 0 0;
-  font-size: 11.5px;
-  color: #64748b;
+.sub-line {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 
-.icon-close {
+.close-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 30px;
-  min-height: 30px;
   height: 30px;
-  padding: 0;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-divider);
   border-radius: 8px;
   background: #ffffff;
   color: #475569;
   cursor: pointer;
 }
 
-.icon-close:hover {
-  background: #f1f5f9;
-  color: #0f172a;
-}
-
 .status-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
   padding: 12px;
   border: 1px solid #eef2f6;
   border-radius: 10px;
-  background: #f8fafc;
+  background: var(--color-surface);
 }
 
 .status-top,
@@ -413,58 +241,74 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
 }
 
 .cargo-ratio {
   font-size: 13px;
   font-weight: 700;
-  color: #0f172a;
+}
+
+.progress-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 200ms ease;
 }
 
 .eta-row {
   font-size: 12px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 .eta-row strong {
-  color: #0f172a;
-  font-weight: 600;
+  color: var(--color-text);
 }
 
 .route-section {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
 .section-title {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+  color: #475569;
 }
 
 .section-title h3 {
-  margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: #0f172a;
 }
 
 .route-body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+}
+
+.route-meta {
+  font-size: 12.5px;
+  color: #334155;
 }
 
 .route-metrics {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
-  color: #64748b;
+  font-size: 12px;
+  color: var(--color-text-muted);
 }
 
 .stops-list {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -479,7 +323,7 @@ watch(
   border: 1px solid #eef2f6;
   border-radius: 8px;
   background: #ffffff;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .stop-idx {
@@ -490,7 +334,7 @@ watch(
   height: 18px;
   border-radius: 9999px;
   color: #ffffff;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -498,83 +342,50 @@ watch(
 .stop-name {
   flex: 1;
   font-weight: 500;
-  color: #0f172a;
 }
 
 .stop-qty {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #475569;
 }
 
 .muted-note {
-  margin: 0;
   padding: 10px;
   border-radius: 8px;
-  background: #f8fafc;
-  font-size: 12px;
-  color: #64748b;
+  background: var(--color-surface);
+  font-size: 12.5px;
+  color: var(--color-text-muted);
 }
 
-.decision-section {
-  display: grid;
-  gap: 6px;
-}
-
-.decision-section h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: #0f172a;
-}
-
-.timeout-3003-box {
-  display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid #fecaca;
-  border-radius: 8px;
-  background: #fef2f2;
-  color: #991b1b;
-  font-size: 11.5px;
-}
-
-.timeout-3003-box p {
-  margin: 0;
-}
-
-.tech-details {
-  color: #64748b;
-  font-size: 11px;
-}
-
-.tech-details summary {
-  cursor: pointer;
-}
-
-.drawer-actions {
-  display: grid;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid #eef2f6;
+.drawer-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-divider);
 }
 
 .records-link {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: space-between;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  border: 1px solid var(--color-divider);
+  border-radius: 8px;
   background: #ffffff;
-  color: #0f172a;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  text-decoration: none;
-  transition: background-color 140ms ease;
 }
 
 .records-link:hover {
-  background: #f8fafc;
+  background: var(--color-surface);
+}
+
+.icon-sm {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-xs {
+  width: 14px;
+  height: 14px;
 }
 </style>
