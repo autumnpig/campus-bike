@@ -18,9 +18,10 @@ import {
 import { getDispatchPlans, getMap, getStations } from "../api";
 import { formatCampusDateTime } from "../stores/appState";
 import CampusMapSvg from "../components/CampusMapSvg.vue";
+import AppSelect from "../components/AppSelect.vue";
 
 const SOURCE_OPTIONS = [
-  { value: "", label: "全部来源" },
+  { value: null, label: "全部来源" },
   { value: "AUTO", label: "自动调度" },
   { value: "EVENT", label: "作息事件" },
   { value: "PATROL", label: "自动巡检" },
@@ -29,7 +30,7 @@ const SOURCE_OPTIONS = [
 ];
 
 const STATE_OPTIONS = [
-  { value: "", label: "全部状态" },
+  { value: null, label: "全部状态" },
   { value: "EXECUTING", label: "执行中" },
   { value: "COMPLETED", label: "已完成" },
   { value: "SUCCESS", label: "成功" },
@@ -57,8 +58,8 @@ const STATE_LABELS = {
   DEPARTED: "已发车",
 };
 
-const sourceFilter = ref("");
-const stateFilter = ref("");
+const sourceFilter = ref(null);
+const stateFilter = ref(null);
 const keywordFilter = ref("");
 
 const plans = ref([]);
@@ -152,8 +153,8 @@ async function loadPlans() {
 }
 
 function resetFilters() {
-  sourceFilter.value = "";
-  stateFilter.value = "";
+  sourceFilter.value = null;
+  stateFilter.value = null;
   keywordFilter.value = "";
   void loadPlans();
 }
@@ -210,19 +211,11 @@ onMounted(() => {
       <form class="filter-row" @submit.prevent="loadPlans">
         <label class="filter-field">
           <span>触发来源</span>
-          <select v-model="sourceFilter" class="select" @change="loadPlans">
-            <option v-for="opt in SOURCE_OPTIONS" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
+          <AppSelect v-model="sourceFilter" :options="SOURCE_OPTIONS" @change="loadPlans" />
         </label>
         <label class="filter-field">
           <span>执行状态</span>
-          <select v-model="stateFilter" class="select" @change="loadPlans">
-            <option v-for="opt in STATE_OPTIONS" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
+          <AppSelect v-model="stateFilter" :options="STATE_OPTIONS" @change="loadPlans" />
         </label>
         <label class="filter-field keyword-field">
           <span>关键字</span>

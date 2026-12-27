@@ -18,12 +18,14 @@ import {
 } from "../api";
 import StationRidesChart from "../components/StationRidesChart.vue";
 import EventModal from "../components/EventModal.vue";
+import AppSelect from "../components/AppSelect.vue";
 
 const AREAS = [
-  { code: "WEST", label: "西苑" },
-  { code: "CENTRAL", label: "中苑" },
-  { code: "EAST", label: "东苑" },
+  { value: "WEST", label: "西苑" },
+  { value: "CENTRAL", label: "中苑" },
+  { value: "EAST", label: "东苑" },
 ];
+const AREA_FILTERS = [{ value: null, label: "全部苑区" }, ...AREAS];
 
 const KIND_LABELS = {
   CLASS_START: "上课",
@@ -45,7 +47,7 @@ const TRUCK_STATE_LABELS = {
 
 /* ---------------------------- 1. 站点列表与编辑 ---------------------------- */
 
-const filterArea = ref("");
+const filterArea = ref(null);
 const filterKeyword = ref("");
 const stations = ref([]);
 const allStations = ref([]);
@@ -73,7 +75,7 @@ const ridesLoading = ref(false);
 const ridesError = ref("");
 
 function areaLabel(code) {
-  return AREAS.find((a) => a.code === code)?.label ?? code;
+  return AREAS.find((a) => a.value === code)?.label ?? code;
 }
 
 async function loadStations() {
@@ -99,7 +101,7 @@ async function loadStations() {
 }
 
 function resetFilters() {
-  filterArea.value = "";
+  filterArea.value = null;
   filterKeyword.value = "";
   void loadStations();
 }
@@ -305,15 +307,13 @@ onMounted(() => {
           <h2>站点列表与阈值策略</h2>
         </div>
         <form class="filter-bar" @submit.prevent="loadStations">
-          <select v-model="filterArea" class="select" @change="loadStations">
-            <option value="">全部苑区</option>
-            <option v-for="a in AREAS" :key="a.code" :value="a.code">{{ a.label }}</option>
-          </select>
+          <AppSelect v-model="filterArea" :options="AREA_FILTERS" aria-label="苑区" @change="loadStations" />
           <input
             v-model="filterKeyword"
             class="input"
             type="search"
-            placeholder="搜索站名或编号（如 S01）"
+            placeholder="搜索站名或编号"
+            aria-label="搜索站名或编号"
           />
           <button type="submit" class="btn btn-primary btn-sm">
             <Search class="icon-xs" />
@@ -469,7 +469,7 @@ onMounted(() => {
               <th>适用星期</th>
               <th>目标站点</th>
               <th>状态</th>
-              <th>操作</th>
+              <th class="action-cell">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -490,13 +490,20 @@ onMounted(() => {
                 </span>
               </td>
               <td class="action-cell">
-                <button type="button" class="btn btn-sm" @click="toggleEventEnabled(ev)">
-                  {{ ev.enabled ? "停用" : "启用" }}
-                </button>
-                <button type="button" class="btn btn-sm" @click="openEditEvent(ev)">
-                  <Edit3 class="icon-xs" />
-                  <span>编辑</span>
-                </button>
+                <div class="event-actions">
+                  <button type="button" class="event-action" @click="openEditEvent(ev)">
+                    <Edit3 class="icon-xs" aria-hidden="true" />
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    class="event-action"
+                    :class="ev.enabled ? 'disable-event' : 'enable-event'"
+                    @click="toggleEventEnabled(ev)"
+                  >
+                    {{ ev.enabled ? "停用" : "启用" }}
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -547,9 +554,12 @@ onMounted(() => {
               <td class="numeric">{{ t.nodeCode }}</td>
               <td class="num-col">{{ t.cargo }} / {{ t.capacity }}</td>
               <td>
-                <select v-model="truckDrafts[t.id].area" class="select compact-select">
-                  <option v-for="a in AREAS" :key="a.code" :value="a.code">{{ a.label }}</option>
-                </select>
+                <AppSelect
+                  v-model="truckDrafts[t.id].area"
+                  :options="AREAS"
+                  :aria-label="t.code + ' 负责苑区'"
+                  compact
+                />
               </td>
               <td>
                 <input
@@ -724,14 +734,47 @@ onMounted(() => {
   color: #475569;
 }
 
-.action-cell {
-  display: flex;
-  gap: 6px;
+.data-table .action-cell {
+  width: 1%;
+  text-align: center;
 }
 
-.compact-select {
-  height: 30px;
-  min-width: 90px;
+.event-actions {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.event-action {
+  --hover-bg: var(--color-transit-bg);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.disable-event {
+  --hover-bg: var(--color-shortage-bg);
+  color: #b91c1c;
+}
+
+.enable-event {
+  --hover-bg: var(--color-normal-bg);
+  color: #15803d;
+}
+
+.event-action:hover,
+.event-action:focus-visible {
+  background: var(--hover-bg);
 }
 
 .compact-input {
