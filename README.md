@@ -2,21 +2,29 @@
 
 面向高校校园早/午/晚高峰潮汐用车场景的共享单车仿真与智能调度系统（以南京信息工程大学浦口校区为原型），采用清晰标准的 **Spring Boot 3.5 + MyBatis-Plus 3.5 + MySQL 8 + Vue 3 (纯 JavaScript) + ECharts** 架构实现，无多余企业级中间件依赖，适合课程设计与毕业答辩演示。
 
-## 使用演示数据启动
+## Windows 一键部署
+
+将下面这句话发给能在这台电脑上运行 PowerShell 的 Agent。
+
+> 请在我的 Windows 电脑上部署 https://github.com/autumnpig/campus-bike
+
+Agent 请按 [AGENTS.md](AGENTS.md) 执行。默认使用本机原生部署，无需 Docker。脚本自动补装缺少的工具、导入 [campus_bike.sql](campus_bike.sql)、启动项目、验证登录并打开网页。首次运行需要联网。若 Windows 提示安装 Visual C++ 运行库，请本人确认。
+
+已经下载源码时，可在项目根目录打开 PowerShell 执行以下命令。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\native.ps1 Start
+```
+
+使用 **admin / 123456** 登录。首次启动从 **07:42** 的暂停状态开始。再次启动会保留进度。停止时将命令末尾的 `Start` 改为 `Stop`。详见 [Windows 部署与排查](docs/Windows部署.md)。
+
+## 手动部署
 
 按照[手动部署教程](#manual-setup)导入根目录的 [campus_bike.sql](campus_bike.sql)，即可从 **07:42** 的暂停状态继续演示。快照包含站点配置、调度任务、调度方案、行程和骑行记录。系统登录账号为 `admin`，密码为 `123456`，仅供本机演示。
 
-## Windows 使用 Docker 部署
+## 可选的 Docker 部署
 
-Docker 使用独立的数据卷，首次启动时从 **07:29** 的初始场景开始。下列命令和批处理脚本使用 Docker。
-
-把下面这句话发给能在本机执行 PowerShell 的 Agent。
-
-> 请在这台 Windows 电脑上部署 https://github.com/autumnpig/campus-bike ，按照根目录的 AGENTS.md 安装环境、启动项目、验证登录并打开浏览器。
-
-Agent 请直接阅读 [AGENTS.md](AGENTS.md)。默认分支 `main` 已包含完整部署文件，首次安装需要联网。管理员授权、许可协议和系统重启由使用者本人确认。
-
-也可以点击 **Code → Download ZIP**，解压后双击 `启动项目.bat`。浏览器会自动打开本机网址，使用 **admin** 和 **123456** 登录。双击 `停止项目.bat` 可停止服务并保留数据。详见 [Windows 部署教程与故障排查](docs/Windows部署.md)。
+根目录的 `启动项目.bat`、`停止项目.bat` 和 `重置数据.bat` 专用于 [Docker 部署](docs/Windows部署.md#docker)。该方式使用独立数据卷，首次启动从 **07:29** 的初始场景开始。
 
 ---
 

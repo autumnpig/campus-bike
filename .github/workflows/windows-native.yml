@@ -1,0 +1,28 @@
+name: Windows 原生部署验证
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 从系统工具环境安装依赖并验证首次启动和重启
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          function Invoke-Deployment($action) {
+              powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\native.ps1 $action -NoBrowser
+              if ($LASTEXITCODE) { throw "部署命令失败 $action" }
+          }
+          Invoke-Deployment Start
+          Invoke-Deployment Verify
+          $marker = (Get-Item .work/native/imported).LastWriteTimeUtc
+          Invoke-Deployment Stop
+          Invoke-Deployment Start
+          if ((Get-Item .work/native/imported).LastWriteTimeUtc -ne $marker) { throw '重复导入快照' }
+          Invoke-Deployment Stop
