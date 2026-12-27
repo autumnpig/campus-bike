@@ -1,511 +1,388 @@
-<script setup lang="ts">
+<script setup>
 /**
- * 站点详情侧栏（T-29）。
- * - 展示站号、站名、苑区、容量、现存量（只读）、取/送预留、有效目标及来源、
- *   净缺口、可供余量、告警与冷却状态。
- * - 提供快捷上报本站缺口/积压与主动发起本站补车入口；严禁任何改库存操作。
- * - 关闭侧栏后焦点返回打开前的入口（由调用方传入 returnFocusTo）。
+ * 站点详情侧边抽屉：
+ * - 展示站点实时库存、目标、缺口、预留量、告警与阈值配置
+ * - 支持一键快捷上报缺口（POST /api/dispatch/report）
  */
-import { computed, nextTick, ref, watch } from "vue";
-import { ApiError, ApiTimeoutError } from "../api/client";
-import { createManualTask, submitReport } from "../api/dispatch";
-import type {
-  ReportDisposition,
-  ReportReason,
-  StationInventoryItem,
-} from "../api/types";
+import { computed, ref, watch } from "vue";
+import { AlertTriangle, MapPin, Send, X } from "lucide-vue-next";
+import { reportDispatch } from "../api";
 
-const props = withDefaults(
-  defineProps<{
-    open: boolean;
-    station?: StationInventoryItem | null;
-    returnFocusTo?: HTMLElement | null;
-    busy?: boolean;
-  }>(),
-  {
-    station: null,
-    returnFocusTo: null,
-    busy: false,
-  },
-);
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  station: { type: Object, default: null },
+  offsetRight: { type: Boolean, default: false },
+});
 
-const emit = defineEmits<{
-  close: [];
-  changed: [];
-}>();
+const emit = defineEmits(["close", "reported"]);
 
-const AREA_LABELS: Readonly<Record<string, string>> = {
+const AREA_LABELS = {
   WEST: "西苑",
   CENTRAL: "中苑",
   EAST: "东苑",
 };
 
-const TARGET_SOURCE_LABELS = {
-  BASE: "基础目标",
-  EVENT: "事件目标",
-} as const;
-
-const DISPOSITION_LABELS: Readonly<Record<ReportDisposition, string>> = {
-  CREATED_TASK: "已创建任务",
-  MERGED_TASK: "已归并现有任务",
-  LINKED_EVENT: "关联有效事件",
-  RECORDED_ONLY: "仅登记",
-  SUPPRESSED: "已抑制，不生成任务",
-};
-
-interface Notice {
-  kind: "success" | "error" | "timeout";
-  message: string;
-  requestId: string;
-}
-
-const closeButton = ref<HTMLButtonElement | null>(null);
-const executing = ref(false);
-const notice = ref<Notice | null>(null);
-const pendingManualKey = ref<{ stationId: string; key: string } | null>(null);
-let focusTarget: HTMLElement | null = null;
-
-const isBusy = computed(() => executing.value || props.busy);
-
-const areaLabel = computed(() => {
-  const area = props.station?.area ?? "";
-  return AREA_LABELS[area] ?? area;
-});
-
-const targetSourceLabel = computed(() => {
-  const source = props.station?.targetSource;
-  return source ? TARGET_SOURCE_LABELS[source] : "基础目标";
-});
-
-const cooldownLabel = computed(() => {
-  const until = props.station?.cooldownUntil;
-  if (!until) {
-    return "未处于冷却";
-  }
-  const date = new Date(until);
-  if (Number.isNaN(date.getTime())) {
-    return until;
-  }
-  return `冷却至 ${formatSimDateTime(until)}`;
-});
-
-const alertLabel = computed(() => {
-  const station = props.station;
-  if (!station) {
-    return "—";
-  }
-  return station.alertOpen ? `告警中（第 ${station.alertCycle} 轮）` : "无告警";
-});
-
-const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-});
-
-function formatSimDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  const parts = dateTimeFormatter.formatToParts(date);
-  const pick = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value ?? "";
-  return `${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}:${pick("second")}`;
-}
-
-function nextIdempotencyKey(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `station-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function describeError(cause: unknown): Notice {
-  if (cause instanceof ApiTimeoutError) {
-    return {
-      kind: "timeout",
-      message: cause.message,
-      requestId: cause.requestId ?? "",
-    };
-  }
-  if (cause instanceof ApiError) {
-    return {
-      kind: "error",
-      message: cause.message || "请求失败",
-      requestId: cause.requestId || "",
-    };
-  }
-  return {
-    kind: "error",
-    message:
-      cause instanceof Error && cause.message
-        ? `请求失败：${cause.message}`
-        : "请求失败",
-    requestId: "",
-  };
-}
+const quantity = ref(10);
+const urgency = ref("HIGH");
+const note = ref("");
+const submitting = ref(false);
+const notice = ref(null);
 
 watch(
-  () => props.open,
-  async (open) => {
-    if (open) {
-      focusTarget = props.returnFocusTo ?? null;
-      notice.value = null;
-      await nextTick();
-      closeButton.value?.focus();
-      return;
-    }
-    const target = focusTarget;
-    focusTarget = null;
-    if (target) {
-      await nextTick();
-      if (typeof target.focus === "function") {
-        target.focus();
-      }
-    }
+  () => props.station?.id,
+  () => {
+    notice.value = null;
+    note.value = "";
+    const suggested = props.station?.gap > 0 ? props.station.gap : 10;
+    quantity.value = suggested;
+    urgency.value = props.station?.gap > 0 ? "HIGH" : "NORMAL";
   },
   { immediate: true },
 );
 
-watch(
-  () => props.station?.stationId,
-  () => {
-    notice.value = null;
-    pendingManualKey.value = null;
-  },
+const areaLabel = computed(
+  () => AREA_LABELS[props.station?.area] ?? props.station?.area ?? "—",
 );
 
-function close() {
-  emit("close");
-}
+const surplus = computed(() => {
+  const st = props.station;
+  if (!st) return 0;
+  return Math.max(0, (st.onHand ?? 0) - (st.reservedOut ?? 0) - (st.target ?? 0));
+});
 
-async function report(reason: ReportReason) {
-  const station = props.station;
-  if (!station || isBusy.value) {
+const statusBadge = computed(() => {
+  const st = props.station;
+  if (!st) return { text: "正常", cls: "badge-info" };
+  if ((st.gap ?? 0) > 0) return { text: `缺车 ${st.gap} 辆`, cls: "badge-err" };
+  if (surplus.value > 0) return { text: `可调出 ${surplus.value} 辆`, cls: "badge-ok" };
+  return { text: "库存正常", cls: "badge-info" };
+});
+
+async function submitReport() {
+  if (!props.station || submitting.value) return;
+  const qty = Number(quantity.value);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+    notice.value = { type: "error", text: "上报数量请填写 1~100 的整数" };
     return;
   }
-  executing.value = true;
+
+  submitting.value = true;
   notice.value = null;
   try {
-    const result = await submitReport({
-      stationId: station.stationId,
-      reason,
-      note: null,
+    await reportDispatch({
+      stationId: props.station.id,
+      quantity: qty,
+      urgency: urgency.value,
+      note: note.value.trim() || `${props.station.name} 人工上报缺口`,
     });
-    notice.value = {
-      kind: "success",
-      message: `上报结果：${DISPOSITION_LABELS[result.disposition]}，结果码 ${result.resultCode}${result.detail ? `，${result.detail}` : ""}。`,
-      requestId: "",
-    };
-    emit("changed");
-  } catch (cause) {
-    notice.value = describeError(cause);
+    notice.value = { type: "success", text: `已成功创建 ${qty} 辆补车任务` };
+    note.value = "";
+    emit("reported");
+  } catch (err) {
+    notice.value = { type: "error", text: err.message || "上报失败" };
   } finally {
-    executing.value = false;
-  }
-}
-
-async function startManualTask() {
-  const station = props.station;
-  if (!station || isBusy.value) {
-    return;
-  }
-  const idempotencyKey =
-    pendingManualKey.value?.stationId === station.stationId
-      ? pendingManualKey.value.key
-      : nextIdempotencyKey();
-  executing.value = true;
-  notice.value = null;
-  try {
-    const task = await createManualTask(
-      { stationId: station.stationId, note: null },
-      { idempotencyKey },
-    );
-    pendingManualKey.value = null;
-    notice.value = {
-      kind: "success",
-      message: `已发起本站补车：任务 ${task.id}，需求 ${task.quantity} 辆。`,
-      requestId: "",
-    };
-    emit("changed");
-  } catch (cause) {
-    if (cause instanceof ApiTimeoutError) {
-      pendingManualKey.value = {
-        stationId: station.stationId,
-        key: idempotencyKey,
-      };
-    }
-    notice.value = describeError(cause);
-  } finally {
-    executing.value = false;
+    submitting.value = false;
   }
 }
 </script>
 
 <template>
-  <aside
-    v-if="open && station"
-    class="station-drawer"
-    role="dialog"
-    aria-labelledby="station-drawer-title"
-    data-testid="station-drawer"
-    @keydown.esc.stop.prevent="close"
-  >
-    <header class="drawer-head">
-      <h2 id="station-drawer-title">{{ station.code }} {{ station.name }}</h2>
-      <button
-        ref="closeButton"
-        type="button"
-        class="close-button"
-        aria-label="关闭站点详情"
-        @click="close"
-      >
-        关闭
-      </button>
-    </header>
-
-    <dl class="station-facts">
-      <div>
-        <dt>站号</dt>
-        <dd class="numeric">{{ station.code }}</dd>
-      </div>
-      <div>
-        <dt>站名</dt>
-        <dd>{{ station.name }}</dd>
-      </div>
-      <div>
-        <dt>苑区</dt>
-        <dd>{{ areaLabel }}</dd>
-      </div>
-      <div>
-        <dt>容量（辆）</dt>
-        <dd class="numeric">{{ station.capacity }}</dd>
-      </div>
-      <div>
-        <dt>现存量（只读，辆）</dt>
-        <dd class="numeric">{{ station.onHand }}</dd>
-      </div>
-      <div>
-        <dt>取车预留（辆）</dt>
-        <dd class="numeric">{{ station.reservedOut }}</dd>
-      </div>
-      <div>
-        <dt>送车预留（辆）</dt>
-        <dd class="numeric">{{ station.reservedIn }}</dd>
-      </div>
-      <div>
-        <dt>有效目标（辆）</dt>
-        <dd class="numeric">{{ station.target }}（{{ targetSourceLabel }}）</dd>
-      </div>
-      <div>
-        <dt>净缺口（辆）</dt>
-        <dd class="numeric gap-value">{{ station.gap }}</dd>
-      </div>
-      <div>
-        <dt>可供余量（辆）</dt>
-        <dd class="numeric">
-          {{ station.availableSurplus ?? 0 }}
-        </dd>
-      </div>
-      <div>
-        <dt>告警状态</dt>
-        <dd>{{ alertLabel }}</dd>
-      </div>
-      <div>
-        <dt>冷却状态</dt>
-        <dd>{{ cooldownLabel }}</dd>
-      </div>
-    </dl>
-
-    <div class="drawer-actions" role="group" aria-label="站点快捷操作">
-      <button
-        type="button"
-        :disabled="isBusy"
-        @click="report('SHORTAGE_REPORT')"
-      >
-        上报本站缺口
-      </button>
-      <button
-        type="button"
-        :disabled="isBusy"
-        @click="report('SURPLUS_REPORT')"
-      >
-        上报本站积压
-      </button>
-      <button
-        type="button"
-        class="primary"
-        :disabled="isBusy"
-        @click="startManualTask"
-      >
-        {{ pendingManualKey ? "按原幂等键重试补车" : "主动发起本站补车" }}
-      </button>
-    </div>
-
-    <p
-      v-if="notice"
-      class="notice"
-      :class="`notice--${notice.kind}`"
-      role="alert"
+  <Transition name="drawer-slide">
+    <aside
+      v-if="open && station"
+      class="side-drawer"
+      :class="{ 'is-offset-right': offsetRight }"
+      role="dialog"
+      aria-label="站点详情"
+      @keydown.esc.stop.prevent="emit('close')"
     >
-      {{ notice.message }}
-      <span v-if="notice.requestId">（请求编号 {{ notice.requestId }}）</span>
-      <span v-if="pendingManualKey" class="timeout-hint">
-        请使用原 Idempotency-Key 重试核实，禁止更换新键。
-      </span>
-    </p>
+      <header class="drawer-head">
+        <div class="head-title">
+          <span class="icon-badge"><MapPin class="icon-sm" /></span>
+          <div>
+            <h2>{{ station.code }} {{ station.name }}</h2>
+            <p class="sub-line">{{ areaLabel }} · 节点 {{ station.nodeCode }}</p>
+          </div>
+        </div>
+        <button type="button" class="close-btn" aria-label="关闭" @click="emit('close')">
+          <X class="icon-sm" />
+        </button>
+      </header>
 
-    <p class="readonly-note">库存与预留由仿真与调度执行维护，此处只读。</p>
-  </aside>
+      <div class="status-row">
+        <span class="badge" :class="statusBadge.cls">{{ statusBadge.text }}</span>
+        <span v-if="station.alertOpen" class="badge badge-warn">
+          <AlertTriangle class="icon-xs" />告警中
+        </span>
+      </div>
+
+      <dl class="fact-grid numeric">
+        <div class="fact-item">
+          <dt>现存车辆</dt>
+          <dd>{{ station.onHand }} / {{ station.capacity }}</dd>
+        </div>
+        <div class="fact-item">
+          <dt>当前目标</dt>
+          <dd>{{ station.target }} 辆</dd>
+        </div>
+        <div class="fact-item">
+          <dt>净缺口</dt>
+          <dd :class="{ 'text-err': station.gap > 0 }">{{ station.gap }} 辆</dd>
+        </div>
+        <div class="fact-item">
+          <dt>可供余量</dt>
+          <dd :class="{ 'text-ok': surplus > 0 }">{{ surplus }} 辆</dd>
+        </div>
+        <div class="fact-item">
+          <dt>预留取车</dt>
+          <dd>{{ station.reservedOut ?? 0 }} 辆</dd>
+        </div>
+        <div class="fact-item">
+          <dt>预留送车</dt>
+          <dd>{{ station.reservedIn ?? 0 }} 辆</dd>
+        </div>
+      </dl>
+
+      <div class="threshold-box numeric">
+        <span>基础目标：{{ station.baseTarget }} 辆</span>
+        <span>阈值：{{ station.urgentPct }}% / {{ station.triggerPct }}% / {{ station.clearPct }}%</span>
+      </div>
+
+      <form class="report-form" @submit.prevent="submitReport">
+        <h3>快捷人工上报缺口</h3>
+        <div class="form-row">
+          <label class="field">
+            <span>需求数量（辆）</span>
+            <input
+              v-model.number="quantity"
+              class="input numeric"
+              type="number"
+              min="1"
+              max="100"
+              required
+            />
+          </label>
+          <label class="field">
+            <span>紧急程度</span>
+            <select v-model="urgency" class="select">
+              <option value="HIGH">高紧急</option>
+              <option value="NORMAL">普通</option>
+              <option value="LOW">低紧急</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>备注说明</span>
+          <input
+            v-model="note"
+            class="input"
+            type="text"
+            maxlength="120"
+            placeholder="例如：早课突发缺车"
+          />
+        </label>
+        <button type="submit" class="btn btn-primary w-full" :disabled="submitting">
+          <Send class="icon-xs" />
+          <span>{{ submitting ? "提交中…" : "提交缺口任务" }}</span>
+        </button>
+      </form>
+
+      <p
+        v-if="notice"
+        class="alert"
+        :class="notice.type === 'error' ? 'alert-error' : 'alert-success'"
+      >
+        {{ notice.text }}
+      </p>
+    </aside>
+  </Transition>
 </template>
 
 <style scoped>
-.station-drawer {
+.side-drawer {
   position: fixed;
-  top: 88px;
-  right: var(--space-4);
-  z-index: 40;
+  top: 76px;
+  right: 16px;
+  z-index: 50;
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 166px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  width: min(380px, calc(100vw - var(--space-8)));
-  max-height: calc(100dvh - 112px);
-  padding: var(--space-4);
-  overflow-y: auto;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-control);
-  background: var(--color-bg);
-  box-shadow: 0 8px 24px rgb(23 23 23 / 16%);
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid rgb(203 213 225 / 90%);
+  border-radius: var(--radius-lg);
+  background: rgb(255 255 255 / 96%);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-md);
+  transition: right 180ms ease;
+}
+
+.side-drawer.is-offset-right {
+  right: 344px;
+}
+
+@media (max-width: 960px) {
+  .side-drawer.is-offset-right {
+    right: 16px;
+  }
+}
+
+.drawer-slide-enter-active,
+.drawer-slide-leave-active {
+  transition: transform 180ms ease, opacity 160ms ease;
+}
+
+.drawer-slide-enter-from,
+.drawer-slide-leave-to {
+  opacity: 0;
+  transform: translateX(18px);
 }
 
 .drawer-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.drawer-head h2 {
-  margin: 0;
-}
-
-.close-button {
-  flex: none;
-  height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--control-border-color);
-  border-radius: var(--radius-control);
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.station-facts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-3);
-  margin: 0;
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-}
-
-.station-facts div {
-  display: grid;
-  gap: 2px;
-  padding-bottom: var(--space-2);
+  gap: 10px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--color-divider);
 }
 
-.station-facts dt {
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.drawer-head h2 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sub-line {
+  margin-top: 2px;
+  font-size: 12px;
   color: var(--color-text-muted);
 }
 
-.station-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.gap-value {
-  color: var(--color-shortage);
-  font-weight: var(--font-weight-strong);
-}
-
-.drawer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.drawer-actions button {
-  height: var(--control-height);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--control-border-color);
-  border-radius: var(--radius-control);
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: inherit;
+.close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--color-divider);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #475569;
   cursor: pointer;
 }
 
-.drawer-actions button.primary {
-  border-color: var(--color-text);
-  background: var(--color-text);
-  color: var(--color-bg);
-}
-
-.drawer-actions button:disabled {
-  color: var(--color-text-muted);
+.close-btn:hover {
   background: var(--color-surface);
-  border-color: var(--color-divider);
-  cursor: not-allowed;
 }
 
-.notice {
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-control);
+}
+
+.fact-item {
+  padding: 8px 10px;
+  border: 1px solid #eef2f6;
+  border-radius: 8px;
   background: var(--color-surface);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  overflow-wrap: anywhere;
 }
 
-.notice--success {
-  color: var(--color-normal);
+.fact-item dt {
+  font-size: 11.5px;
+  color: var(--color-text-muted);
 }
 
-.notice--error {
+.fact-item dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.text-err {
   color: var(--color-shortage);
 }
 
-.notice--timeout {
-  color: var(--color-backlog);
+.text-ok {
+  color: var(--color-normal);
 }
 
-.timeout-hint {
-  display: block;
-  margin-top: var(--space-1);
+.threshold-box {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  font-size: 11.5px;
+  color: #475569;
 }
 
-.readonly-note {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
+.report-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-divider);
 }
 
-@media (max-width: 640px) {
-  .station-facts {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.report-form h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.w-full {
+  width: 100%;
+}
+
+.icon-sm {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-xs {
+  width: 13px;
+  height: 13px;
 }
 </style>

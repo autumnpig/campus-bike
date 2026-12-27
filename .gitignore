@@ -1,20 +1,22 @@
-# 本机配置和运行文件
+# 本机配置与运行文件
 .DS_Store
-.idea/
-.vscode/
-*.iml
-.work/
-*.log
-logs/
 .env
 .env.*
 !.env.example
 application-local.*
+.work/
+*.log
+logs/
 
-# 构建与测试产物
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Java / Maven
 target/
+
+# Node / Vite
 node_modules/
 dist/
-coverage/
-test-results/
-playwright-report/
+.vite/

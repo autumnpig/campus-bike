@@ -1,0 +1,4609 @@
+{
+  "scenarioVersion": "nuist-pukou-v1",
+  "seed": 20261219,
+  "timezone": "Asia/Shanghai",
+  "defaultStartAt": "2026-12-21T07:29:00+08:00",
+  "widthM": 2506,
+  "heightM": 1397,
+  "areas": [
+    {
+      "code": "WEST",
+      "name": "西苑",
+      "xMinM": 0,
+      "xMaxExclusiveM": 740,
+      "yMinM": 0,
+      "yMaxM": 1397
+    },
+    {
+      "code": "CENTRAL",
+      "name": "中苑",
+      "xMinM": 740,
+      "xMaxExclusiveM": 1500,
+      "yMinM": 0,
+      "yMaxM": 1397
+    },
+    {
+      "code": "EAST",
+      "name": "东苑",
+      "xMinM": 1500,
+      "xMaxExclusiveM": 2506,
+      "yMinM": 0,
+      "yMaxM": 1397
+    }
+  ],
+  "stations": [
+    {
+      "code": "S01",
+      "area": "WEST",
+      "k": 1,
+      "name": "文园西",
+      "x": 277,
+      "y": 1008,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 44,
+      "junctionCode": "R004"
+    },
+    {
+      "code": "S02",
+      "area": "WEST",
+      "k": 2,
+      "name": "文园东",
+      "x": 435,
+      "y": 984,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 16,
+      "junctionCode": "R009"
+    },
+    {
+      "code": "S03",
+      "area": "WEST",
+      "k": 3,
+      "name": "滨江楼",
+      "x": 456,
+      "y": 435,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R017"
+    },
+    {
+      "code": "S04",
+      "area": "WEST",
+      "k": 4,
+      "name": "揽江楼",
+      "x": 473,
+      "y": 275,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R019"
+    },
+    {
+      "code": "S05",
+      "area": "WEST",
+      "k": 5,
+      "name": "阅江楼自习区",
+      "x": 418,
+      "y": 373,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R010"
+    },
+    {
+      "code": "S06",
+      "area": "WEST",
+      "k": 6,
+      "name": "西苑食堂",
+      "x": 244,
+      "y": 845,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R008"
+    },
+    {
+      "code": "S07",
+      "area": "WEST",
+      "k": 7,
+      "name": "西苑运动场",
+      "x": 257,
+      "y": 522,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R013"
+    },
+    {
+      "code": "S08",
+      "area": "WEST",
+      "k": 8,
+      "name": "西苑南门",
+      "x": 610,
+      "y": 177,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R030"
+    },
+    {
+      "code": "S09",
+      "area": "CENTRAL",
+      "k": 1,
+      "name": "沁园西",
+      "x": 932,
+      "y": 616,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 44,
+      "junctionCode": "R043"
+    },
+    {
+      "code": "S10",
+      "area": "CENTRAL",
+      "k": 2,
+      "name": "沁园东",
+      "x": 1093,
+      "y": 636,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 16,
+      "junctionCode": "R056"
+    },
+    {
+      "code": "S11",
+      "area": "CENTRAL",
+      "k": 3,
+      "name": "明德楼",
+      "x": 1426,
+      "y": 930,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R075"
+    },
+    {
+      "code": "S12",
+      "area": "CENTRAL",
+      "k": 4,
+      "name": "尚贤楼",
+      "x": 1417,
+      "y": 875,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R070"
+    },
+    {
+      "code": "S13",
+      "area": "CENTRAL",
+      "k": 5,
+      "name": "图书馆",
+      "x": 865,
+      "y": 768,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R036"
+    },
+    {
+      "code": "S14",
+      "area": "CENTRAL",
+      "k": 6,
+      "name": "中苑食堂",
+      "x": 1006,
+      "y": 506,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R044"
+    },
+    {
+      "code": "S15",
+      "area": "CENTRAL",
+      "k": 7,
+      "name": "中苑运动场",
+      "x": 1263,
+      "y": 823,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R060"
+    },
+    {
+      "code": "S16",
+      "area": "CENTRAL",
+      "k": 8,
+      "name": "风云剧场",
+      "x": 1282,
+      "y": 755,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R063"
+    },
+    {
+      "code": "S17",
+      "area": "EAST",
+      "k": 1,
+      "name": "晖园",
+      "x": 1560,
+      "y": 1046,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 44,
+      "junctionCode": "R078"
+    },
+    {
+      "code": "S18",
+      "area": "EAST",
+      "k": 2,
+      "name": "硕园",
+      "x": 1731,
+      "y": 1094,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 16,
+      "junctionCode": "R087"
+    },
+    {
+      "code": "S19",
+      "area": "EAST",
+      "k": 3,
+      "name": "文德楼",
+      "x": 1608,
+      "y": 829,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R085"
+    },
+    {
+      "code": "S20",
+      "area": "EAST",
+      "k": 4,
+      "name": "气象楼",
+      "x": 1788,
+      "y": 975,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R087"
+    },
+    {
+      "code": "S21",
+      "area": "EAST",
+      "k": 5,
+      "name": "东苑自习区",
+      "x": 1993,
+      "y": 960,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R098"
+    },
+    {
+      "code": "S22",
+      "area": "EAST",
+      "k": 6,
+      "name": "东苑食堂",
+      "x": 1540,
+      "y": 1168,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R081"
+    },
+    {
+      "code": "S23",
+      "area": "EAST",
+      "k": 7,
+      "name": "体育馆",
+      "x": 1957,
+      "y": 1164,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R102"
+    },
+    {
+      "code": "S24",
+      "area": "EAST",
+      "k": 8,
+      "name": "东苑东门",
+      "x": 2215,
+      "y": 1010,
+      "capacity": 60,
+      "baseTarget": 24,
+      "initialBikes": 30,
+      "junctionCode": "R103"
+    }
+  ],
+  "buildings": [
+    {
+      "code": "B01",
+      "stationCode": "S01",
+      "name": "文园西",
+      "x": 277,
+      "y": 1010
+    },
+    {
+      "code": "B02",
+      "stationCode": "S02",
+      "name": "文园东",
+      "x": 433,
+      "y": 984
+    },
+    {
+      "code": "B03",
+      "stationCode": "S03",
+      "name": "滨江楼",
+      "x": 455,
+      "y": 437
+    },
+    {
+      "code": "B04",
+      "stationCode": "S04",
+      "name": "揽江楼",
+      "x": 475,
+      "y": 275
+    },
+    {
+      "code": "B05",
+      "stationCode": "S05",
+      "name": "阅江楼自习区",
+      "x": 420,
+      "y": 374
+    },
+    {
+      "code": "B06",
+      "stationCode": "S06",
+      "name": "西苑食堂",
+      "x": 243,
+      "y": 843
+    },
+    {
+      "code": "B07",
+      "stationCode": "S07",
+      "name": "西苑运动场",
+      "x": 255,
+      "y": 521
+    },
+    {
+      "code": "B08",
+      "stationCode": "S08",
+      "name": "西苑南门",
+      "x": 605,
+      "y": 185
+    },
+    {
+      "code": "B09",
+      "stationCode": "S09",
+      "name": "沁园西",
+      "x": 932,
+      "y": 618
+    },
+    {
+      "code": "B10",
+      "stationCode": "S10",
+      "name": "沁园东",
+      "x": 1091,
+      "y": 635
+    },
+    {
+      "code": "B11",
+      "stationCode": "S11",
+      "name": "明德楼",
+      "x": 1426,
+      "y": 928
+    },
+    {
+      "code": "B12",
+      "stationCode": "S12",
+      "name": "尚贤楼",
+      "x": 1417,
+      "y": 873
+    },
+    {
+      "code": "B13",
+      "stationCode": "S13",
+      "name": "图书馆",
+      "x": 863,
+      "y": 768
+    },
+    {
+      "code": "B14",
+      "stationCode": "S14",
+      "name": "中苑食堂",
+      "x": 1006,
+      "y": 508
+    },
+    {
+      "code": "B15",
+      "stationCode": "S15",
+      "name": "中苑运动场",
+      "x": 1265,
+      "y": 824
+    },
+    {
+      "code": "B16",
+      "stationCode": "S16",
+      "name": "风云剧场",
+      "x": 1280,
+      "y": 755
+    },
+    {
+      "code": "B17",
+      "stationCode": "S17",
+      "name": "晖园",
+      "x": 1560,
+      "y": 1044
+    },
+    {
+      "code": "B18",
+      "stationCode": "S18",
+      "name": "硕园",
+      "x": 1729,
+      "y": 1094
+    },
+    {
+      "code": "B19",
+      "stationCode": "S19",
+      "name": "文德楼",
+      "x": 1606,
+      "y": 829
+    },
+    {
+      "code": "B20",
+      "stationCode": "S20",
+      "name": "气象楼",
+      "x": 1787,
+      "y": 977
+    },
+    {
+      "code": "B21",
+      "stationCode": "S21",
+      "name": "东苑自习区",
+      "x": 1995,
+      "y": 961
+    },
+    {
+      "code": "B22",
+      "stationCode": "S22",
+      "name": "东苑食堂",
+      "x": 1540,
+      "y": 1167
+    },
+    {
+      "code": "B23",
+      "stationCode": "S23",
+      "name": "体育馆",
+      "x": 1955,
+      "y": 1164
+    },
+    {
+      "code": "B24",
+      "stationCode": "S24",
+      "name": "东苑东门",
+      "x": 2216,
+      "y": 1012
+    }
+  ],
+  "junctions": [
+    {
+      "code": "R001",
+      "name": "校园路口 R001",
+      "x": 174,
+      "y": 769
+    },
+    {
+      "code": "R002",
+      "name": "校园路口 R002",
+      "x": 183,
+      "y": 850
+    },
+    {
+      "code": "R003",
+      "name": "校园路口 R003",
+      "x": 207,
+      "y": 972
+    },
+    {
+      "code": "R004",
+      "name": "校园路口 R004",
+      "x": 253,
+      "y": 1011
+    },
+    {
+      "code": "R005",
+      "name": "校园路口 R005",
+      "x": 256,
+      "y": 967
+    },
+    {
+      "code": "R006",
+      "name": "校园路口 R006",
+      "x": 261,
+      "y": 960
+    },
+    {
+      "code": "R007",
+      "name": "校园路口 R007",
+      "x": 271,
+      "y": 759
+    },
+    {
+      "code": "R008",
+      "name": "校园路口 R008",
+      "x": 278,
+      "y": 838
+    },
+    {
+      "code": "R009",
+      "name": "校园路口 R009",
+      "x": 318,
+      "y": 956
+    },
+    {
+      "code": "R010",
+      "name": "校园路口 R010",
+      "x": 338,
+      "y": 371
+    },
+    {
+      "code": "R011",
+      "name": "校园路口 R011",
+      "x": 345,
+      "y": 832
+    },
+    {
+      "code": "R012",
+      "name": "校园路口 R012",
+      "x": 349,
+      "y": 764
+    },
+    {
+      "code": "R013",
+      "name": "校园路口 R013",
+      "x": 365,
+      "y": 677
+    },
+    {
+      "code": "R014",
+      "name": "校园路口 R014",
+      "x": 401,
+      "y": 407
+    },
+    {
+      "code": "R015",
+      "name": "校园路口 R015",
+      "x": 418,
+      "y": 828
+    },
+    {
+      "code": "R016",
+      "name": "校园路口 R016",
+      "x": 434,
+      "y": 829
+    },
+    {
+      "code": "R017",
+      "name": "校园路口 R017",
+      "x": 446,
+      "y": 432
+    },
+    {
+      "code": "R018",
+      "name": "校园路口 R018",
+      "x": 446,
+      "y": 691
+    },
+    {
+      "code": "R019",
+      "name": "校园路口 R019",
+      "x": 463,
+      "y": 297
+    },
+    {
+      "code": "R020",
+      "name": "校园路口 R020",
+      "x": 490,
+      "y": 248
+    },
+    {
+      "code": "R021",
+      "name": "校园路口 R021",
+      "x": 500,
+      "y": 315
+    },
+    {
+      "code": "R022",
+      "name": "校园路口 R022",
+      "x": 518,
+      "y": 205
+    },
+    {
+      "code": "R023",
+      "name": "校园路口 R023",
+      "x": 519,
+      "y": 472
+    },
+    {
+      "code": "R024",
+      "name": "校园路口 R024",
+      "x": 521,
+      "y": 825
+    },
+    {
+      "code": "R025",
+      "name": "校园路口 R025",
+      "x": 526,
+      "y": 268
+    },
+    {
+      "code": "R026",
+      "name": "校园路口 R026",
+      "x": 536,
+      "y": 696
+    },
+    {
+      "code": "R027",
+      "name": "校园路口 R027",
+      "x": 551,
+      "y": 221
+    },
+    {
+      "code": "R028",
+      "name": "校园路口 R028",
+      "x": 563,
+      "y": 496
+    },
+    {
+      "code": "R029",
+      "name": "校园路口 R029",
+      "x": 570,
+      "y": 295
+    },
+    {
+      "code": "R030",
+      "name": "校园路口 R030",
+      "x": 577,
+      "y": 234
+    },
+    {
+      "code": "R031",
+      "name": "校园路口 R031",
+      "x": 598,
+      "y": 244
+    },
+    {
+      "code": "R032",
+      "name": "校园路口 R032",
+      "x": 608,
+      "y": 314
+    },
+    {
+      "code": "R033",
+      "name": "校园路口 R033",
+      "x": 766,
+      "y": 835
+    },
+    {
+      "code": "R034",
+      "name": "校园路口 R034",
+      "x": 802,
+      "y": 616
+    },
+    {
+      "code": "R035",
+      "name": "校园路口 R035",
+      "x": 841,
+      "y": 844
+    },
+    {
+      "code": "R036",
+      "name": "校园路口 R036",
+      "x": 850,
+      "y": 845
+    },
+    {
+      "code": "R037",
+      "name": "校园路口 R037",
+      "x": 880,
+      "y": 646
+    },
+    {
+      "code": "R038",
+      "name": "校园路口 R038",
+      "x": 884,
+      "y": 614
+    },
+    {
+      "code": "R039",
+      "name": "校园路口 R039",
+      "x": 898,
+      "y": 495
+    },
+    {
+      "code": "R040",
+      "name": "校园路口 R040",
+      "x": 937,
+      "y": 1060
+    },
+    {
+      "code": "R041",
+      "name": "校园路口 R041",
+      "x": 958,
+      "y": 502
+    },
+    {
+      "code": "R042",
+      "name": "校园路口 R042",
+      "x": 968,
+      "y": 431
+    },
+    {
+      "code": "R043",
+      "name": "校园路口 R043",
+      "x": 970,
+      "y": 622
+    },
+    {
+      "code": "R044",
+      "name": "校园路口 R044",
+      "x": 985,
+      "y": 506
+    },
+    {
+      "code": "R045",
+      "name": "校园路口 R045",
+      "x": 1006,
+      "y": 1066
+    },
+    {
+      "code": "R046",
+      "name": "校园路口 R046",
+      "x": 1008,
+      "y": 679
+    },
+    {
+      "code": "R047",
+      "name": "校园路口 R047",
+      "x": 1012,
+      "y": 1051
+    },
+    {
+      "code": "R048",
+      "name": "校园路口 R048",
+      "x": 1014,
+      "y": 1066
+    },
+    {
+      "code": "R049",
+      "name": "校园路口 R049",
+      "x": 1015,
+      "y": 1033
+    },
+    {
+      "code": "R050",
+      "name": "校园路口 R050",
+      "x": 1028,
+      "y": 512
+    },
+    {
+      "code": "R051",
+      "name": "校园路口 R051",
+      "x": 1075,
+      "y": 877
+    },
+    {
+      "code": "R052",
+      "name": "校园路口 R052",
+      "x": 1084,
+      "y": 696
+    },
+    {
+      "code": "R053",
+      "name": "校园路口 R053",
+      "x": 1105,
+      "y": 521
+    },
+    {
+      "code": "R054",
+      "name": "校园路口 R054",
+      "x": 1132,
+      "y": 1059
+    },
+    {
+      "code": "R055",
+      "name": "校园路口 R055",
+      "x": 1142,
+      "y": 705
+    },
+    {
+      "code": "R056",
+      "name": "校园路口 R056",
+      "x": 1148,
+      "y": 586
+    },
+    {
+      "code": "R057",
+      "name": "校园路口 R057",
+      "x": 1149,
+      "y": 526
+    },
+    {
+      "code": "R058",
+      "name": "校园路口 R058",
+      "x": 1242,
+      "y": 588
+    },
+    {
+      "code": "R059",
+      "name": "校园路口 R059",
+      "x": 1243,
+      "y": 718
+    },
+    {
+      "code": "R060",
+      "name": "校园路口 R060",
+      "x": 1251,
+      "y": 895
+    },
+    {
+      "code": "R061",
+      "name": "校园路口 R061",
+      "x": 1252,
+      "y": 928
+    },
+    {
+      "code": "R062",
+      "name": "校园路口 R062",
+      "x": 1281,
+      "y": 1040
+    },
+    {
+      "code": "R063",
+      "name": "校园路口 R063",
+      "x": 1286,
+      "y": 724
+    },
+    {
+      "code": "R064",
+      "name": "校园路口 R064",
+      "x": 1321,
+      "y": 943
+    },
+    {
+      "code": "R065",
+      "name": "校园路口 R065",
+      "x": 1328,
+      "y": 911
+    },
+    {
+      "code": "R066",
+      "name": "校园路口 R066",
+      "x": 1334,
+      "y": 856
+    },
+    {
+      "code": "R067",
+      "name": "校园路口 R067",
+      "x": 1340,
+      "y": 813
+    },
+    {
+      "code": "R068",
+      "name": "校园路口 R068",
+      "x": 1347,
+      "y": 761
+    },
+    {
+      "code": "R069",
+      "name": "校园路口 R069",
+      "x": 1349,
+      "y": 734
+    },
+    {
+      "code": "R070",
+      "name": "校园路口 R070",
+      "x": 1405,
+      "y": 871
+    },
+    {
+      "code": "R071",
+      "name": "校园路口 R071",
+      "x": 1410,
+      "y": 827
+    },
+    {
+      "code": "R072",
+      "name": "校园路口 R072",
+      "x": 1443,
+      "y": 832
+    },
+    {
+      "code": "R073",
+      "name": "校园路口 R073",
+      "x": 1449,
+      "y": 779
+    },
+    {
+      "code": "R074",
+      "name": "校园路口 R074",
+      "x": 1452,
+      "y": 748
+    },
+    {
+      "code": "R075",
+      "name": "校园路口 R075",
+      "x": 1462,
+      "y": 935
+    },
+    {
+      "code": "R076",
+      "name": "校园路口 R076",
+      "x": 1469,
+      "y": 882
+    },
+    {
+      "code": "R077",
+      "name": "校园路口 R077",
+      "x": 1475,
+      "y": 839
+    },
+    {
+      "code": "R078",
+      "name": "校园路口 R078",
+      "x": 1522,
+      "y": 1038
+    },
+    {
+      "code": "R079",
+      "name": "校园路口 R079",
+      "x": 1560,
+      "y": 947
+    },
+    {
+      "code": "R080",
+      "name": "校园路口 R080",
+      "x": 1580,
+      "y": 950
+    },
+    {
+      "code": "R081",
+      "name": "校园路口 R081",
+      "x": 1608,
+      "y": 1125
+    },
+    {
+      "code": "R082",
+      "name": "校园路口 R082",
+      "x": 1619,
+      "y": 1053
+    },
+    {
+      "code": "R083",
+      "name": "校园路口 R083",
+      "x": 1634,
+      "y": 960
+    },
+    {
+      "code": "R084",
+      "name": "校园路口 R084",
+      "x": 1704,
+      "y": 968
+    },
+    {
+      "code": "R085",
+      "name": "校园路口 R085",
+      "x": 1724,
+      "y": 850
+    },
+    {
+      "code": "R086",
+      "name": "校园路口 R086",
+      "x": 1742,
+      "y": 745
+    },
+    {
+      "code": "R087",
+      "name": "校园路口 R087",
+      "x": 1749,
+      "y": 971
+    },
+    {
+      "code": "R088",
+      "name": "校园路口 R088",
+      "x": 1756,
+      "y": 745
+    },
+    {
+      "code": "R089",
+      "name": "校园路口 R089",
+      "x": 1785,
+      "y": 861
+    },
+    {
+      "code": "R090",
+      "name": "校园路口 R090",
+      "x": 1809,
+      "y": 839
+    },
+    {
+      "code": "R091",
+      "name": "校园路口 R091",
+      "x": 1818,
+      "y": 842
+    },
+    {
+      "code": "R092",
+      "name": "校园路口 R092",
+      "x": 1821,
+      "y": 757
+    },
+    {
+      "code": "R093",
+      "name": "校园路口 R093",
+      "x": 1890,
+      "y": 991
+    },
+    {
+      "code": "R094",
+      "name": "校园路口 R094",
+      "x": 1906,
+      "y": 909
+    },
+    {
+      "code": "R095",
+      "name": "校园路口 R095",
+      "x": 1967,
+      "y": 851
+    },
+    {
+      "code": "R096",
+      "name": "校园路口 R096",
+      "x": 1990,
+      "y": 1001
+    },
+    {
+      "code": "R097",
+      "name": "校园路口 R097",
+      "x": 1999,
+      "y": 887
+    },
+    {
+      "code": "R098",
+      "name": "校园路口 R098",
+      "x": 2000,
+      "y": 922
+    },
+    {
+      "code": "R099",
+      "name": "校园路口 R099",
+      "x": 2003,
+      "y": 857
+    },
+    {
+      "code": "R100",
+      "name": "校园路口 R100",
+      "x": 2018,
+      "y": 1040
+    },
+    {
+      "code": "R101",
+      "name": "校园路口 R101",
+      "x": 2024,
+      "y": 1006
+    },
+    {
+      "code": "R102",
+      "name": "校园路口 R102",
+      "x": 2036,
+      "y": 1249
+    },
+    {
+      "code": "R103",
+      "name": "校园路口 R103",
+      "x": 2075,
+      "y": 1010
+    },
+    {
+      "code": "R104",
+      "name": "校园路口 R104",
+      "x": 2089,
+      "y": 900
+    }
+  ],
+  "depots": [
+    {
+      "code": "D01",
+      "name": "西苑车库",
+      "junctionCode": "R011",
+      "x": 346,
+      "y": 810
+    },
+    {
+      "code": "D02",
+      "name": "中苑车库",
+      "junctionCode": "R043",
+      "x": 1012,
+      "y": 627
+    },
+    {
+      "code": "D03",
+      "name": "东苑车库",
+      "junctionCode": "R081",
+      "x": 1723,
+      "y": 1125
+    }
+  ],
+  "trucks": [
+    {
+      "code": "T01",
+      "area": "WEST",
+      "depotCode": "D01",
+      "capacity": 20
+    },
+    {
+      "code": "T02",
+      "area": "CENTRAL",
+      "depotCode": "D02",
+      "capacity": 20
+    },
+    {
+      "code": "T03",
+      "area": "EAST",
+      "depotCode": "D03",
+      "capacity": 20
+    }
+  ],
+  "edges": [
+    {
+      "from": "R034",
+      "to": "R037",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 84
+    },
+    {
+      "from": "R037",
+      "to": "R034",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 84
+    },
+    {
+      "from": "R034",
+      "to": "R033",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 222
+    },
+    {
+      "from": "R033",
+      "to": "R034",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 222
+    },
+    {
+      "from": "R034",
+      "to": "R028",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 267
+    },
+    {
+      "from": "R028",
+      "to": "R034",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 267
+    },
+    {
+      "from": "R037",
+      "to": "R038",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 33
+    },
+    {
+      "from": "R038",
+      "to": "R037",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 33
+    },
+    {
+      "from": "R037",
+      "to": "R046",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 132
+    },
+    {
+      "from": "R046",
+      "to": "R037",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 132
+    },
+    {
+      "from": "R037",
+      "to": "B13",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 123
+    },
+    {
+      "from": "B13",
+      "to": "R037",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 123
+    },
+    {
+      "from": "R046",
+      "to": "D02",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "D02",
+      "to": "R046",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "R046",
+      "to": "R052",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 78
+    },
+    {
+      "from": "R052",
+      "to": "R046",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 78
+    },
+    {
+      "from": "R052",
+      "to": "B10",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 61
+    },
+    {
+      "from": "B10",
+      "to": "R052",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 61
+    },
+    {
+      "from": "R052",
+      "to": "R055",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 58
+    },
+    {
+      "from": "R055",
+      "to": "R052",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 58
+    },
+    {
+      "from": "R059",
+      "to": "R063",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R063",
+      "to": "R059",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R059",
+      "to": "R058",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 130
+    },
+    {
+      "from": "R058",
+      "to": "R059",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 130
+    },
+    {
+      "from": "R059",
+      "to": "R055",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 102
+    },
+    {
+      "from": "R055",
+      "to": "R059",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 102
+    },
+    {
+      "from": "R063",
+      "to": "B16",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 32
+    },
+    {
+      "from": "B16",
+      "to": "R063",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 32
+    },
+    {
+      "from": "R069",
+      "to": "R068",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 27
+    },
+    {
+      "from": "R068",
+      "to": "R069",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 27
+    },
+    {
+      "from": "R069",
+      "to": "R063",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 64
+    },
+    {
+      "from": "R063",
+      "to": "R069",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 64
+    },
+    {
+      "from": "R069",
+      "to": "R074",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 104
+    },
+    {
+      "from": "R074",
+      "to": "R069",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 104
+    },
+    {
+      "from": "R074",
+      "to": "R073",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 31
+    },
+    {
+      "from": "R073",
+      "to": "R074",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 31
+    },
+    {
+      "from": "R074",
+      "to": "R088",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 325
+    },
+    {
+      "from": "R088",
+      "to": "R074",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 325
+    },
+    {
+      "from": "R036",
+      "to": "R051",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 228
+    },
+    {
+      "from": "R051",
+      "to": "R036",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 228
+    },
+    {
+      "from": "R036",
+      "to": "B13",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 78
+    },
+    {
+      "from": "B13",
+      "to": "R036",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 78
+    },
+    {
+      "from": "R035",
+      "to": "R036",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 9
+    },
+    {
+      "from": "R036",
+      "to": "R035",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 9
+    },
+    {
+      "from": "R035",
+      "to": "R040",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 294
+    },
+    {
+      "from": "R040",
+      "to": "R035",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 294
+    },
+    {
+      "from": "R033",
+      "to": "R035",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 75
+    },
+    {
+      "from": "R035",
+      "to": "R033",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 75
+    },
+    {
+      "from": "R023",
+      "to": "R028",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 50
+    },
+    {
+      "from": "R028",
+      "to": "R023",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 50
+    },
+    {
+      "from": "R023",
+      "to": "R032",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 181
+    },
+    {
+      "from": "R032",
+      "to": "R023",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 181
+    },
+    {
+      "from": "R023",
+      "to": "B03",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "B03",
+      "to": "R023",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R032",
+      "to": "R029",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 42
+    },
+    {
+      "from": "R029",
+      "to": "R032",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 42
+    },
+    {
+      "from": "R032",
+      "to": "R031",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 93
+    },
+    {
+      "from": "R031",
+      "to": "R032",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 93
+    },
+    {
+      "from": "R024",
+      "to": "R026",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 129
+    },
+    {
+      "from": "R026",
+      "to": "R024",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 129
+    },
+    {
+      "from": "R024",
+      "to": "R033",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 246
+    },
+    {
+      "from": "R033",
+      "to": "R024",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 246
+    },
+    {
+      "from": "R024",
+      "to": "R016",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 87
+    },
+    {
+      "from": "R016",
+      "to": "R024",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 87
+    },
+    {
+      "from": "R026",
+      "to": "R028",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 203
+    },
+    {
+      "from": "R028",
+      "to": "R026",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 203
+    },
+    {
+      "from": "R026",
+      "to": "R018",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 90
+    },
+    {
+      "from": "R018",
+      "to": "R026",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 90
+    },
+    {
+      "from": "R017",
+      "to": "R014",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 51
+    },
+    {
+      "from": "R014",
+      "to": "R017",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 51
+    },
+    {
+      "from": "R017",
+      "to": "B03",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 11
+    },
+    {
+      "from": "B03",
+      "to": "R017",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 11
+    },
+    {
+      "from": "R017",
+      "to": "R013",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 259
+    },
+    {
+      "from": "R013",
+      "to": "R017",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 259
+    },
+    {
+      "from": "R013",
+      "to": "R018",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 83
+    },
+    {
+      "from": "R018",
+      "to": "R013",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 83
+    },
+    {
+      "from": "R013",
+      "to": "R012",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 88
+    },
+    {
+      "from": "R012",
+      "to": "R013",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 88
+    },
+    {
+      "from": "R012",
+      "to": "D01",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 46
+    },
+    {
+      "from": "D01",
+      "to": "R012",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 46
+    },
+    {
+      "from": "R011",
+      "to": "D01",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 22
+    },
+    {
+      "from": "D01",
+      "to": "R011",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 22
+    },
+    {
+      "from": "R011",
+      "to": "R015",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R015",
+      "to": "R011",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R011",
+      "to": "R008",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 68
+    },
+    {
+      "from": "R008",
+      "to": "R011",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 68
+    },
+    {
+      "from": "R040",
+      "to": "R049",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 109
+    },
+    {
+      "from": "R049",
+      "to": "R040",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 109
+    },
+    {
+      "from": "R045",
+      "to": "R048",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 8
+    },
+    {
+      "from": "R048",
+      "to": "R045",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 8
+    },
+    {
+      "from": "R045",
+      "to": "R047",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 17
+    },
+    {
+      "from": "R047",
+      "to": "R045",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 17
+    },
+    {
+      "from": "R045",
+      "to": "R040",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 70
+    },
+    {
+      "from": "R040",
+      "to": "R045",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 70
+    },
+    {
+      "from": "R054",
+      "to": "R048",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 118
+    },
+    {
+      "from": "R048",
+      "to": "R054",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 118
+    },
+    {
+      "from": "R062",
+      "to": "R054",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 152
+    },
+    {
+      "from": "R054",
+      "to": "R062",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 152
+    },
+    {
+      "from": "R062",
+      "to": "R064",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "R064",
+      "to": "R062",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "R062",
+      "to": "R061",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 132
+    },
+    {
+      "from": "R061",
+      "to": "R062",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 132
+    },
+    {
+      "from": "R031",
+      "to": "R030",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 24
+    },
+    {
+      "from": "R030",
+      "to": "R031",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 24
+    },
+    {
+      "from": "R031",
+      "to": "R029",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 58
+    },
+    {
+      "from": "R029",
+      "to": "R031",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 58
+    },
+    {
+      "from": "R027",
+      "to": "R030",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 29
+    },
+    {
+      "from": "R030",
+      "to": "R027",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 29
+    },
+    {
+      "from": "R027",
+      "to": "R025",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 53
+    },
+    {
+      "from": "R025",
+      "to": "R027",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 53
+    },
+    {
+      "from": "R027",
+      "to": "R022",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 41
+    },
+    {
+      "from": "R022",
+      "to": "R027",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 41
+    },
+    {
+      "from": "R022",
+      "to": "R020",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 51
+    },
+    {
+      "from": "R020",
+      "to": "R022",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 51
+    },
+    {
+      "from": "R022",
+      "to": "R010",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 316
+    },
+    {
+      "from": "R010",
+      "to": "R022",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 316
+    },
+    {
+      "from": "R014",
+      "to": "B05",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 38
+    },
+    {
+      "from": "B05",
+      "to": "R014",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 38
+    },
+    {
+      "from": "R014",
+      "to": "R010",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R010",
+      "to": "R014",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R019",
+      "to": "B05",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 88
+    },
+    {
+      "from": "B05",
+      "to": "R019",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 88
+    },
+    {
+      "from": "R019",
+      "to": "B04",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 24
+    },
+    {
+      "from": "B04",
+      "to": "R019",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 24
+    },
+    {
+      "from": "R020",
+      "to": "B04",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 31
+    },
+    {
+      "from": "B04",
+      "to": "R020",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 31
+    },
+    {
+      "from": "R020",
+      "to": "R025",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 40
+    },
+    {
+      "from": "R025",
+      "to": "R020",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 40
+    },
+    {
+      "from": "R018",
+      "to": "R016",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 138
+    },
+    {
+      "from": "R016",
+      "to": "R018",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 138
+    },
+    {
+      "from": "R016",
+      "to": "R015",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 16
+    },
+    {
+      "from": "R015",
+      "to": "R016",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 16
+    },
+    {
+      "from": "R039",
+      "to": "R038",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 120
+    },
+    {
+      "from": "R038",
+      "to": "R039",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 120
+    },
+    {
+      "from": "R039",
+      "to": "R041",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 60
+    },
+    {
+      "from": "R041",
+      "to": "R039",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 60
+    },
+    {
+      "from": "R039",
+      "to": "R042",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 134
+    },
+    {
+      "from": "R042",
+      "to": "R039",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 134
+    },
+    {
+      "from": "R038",
+      "to": "B09",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 49
+    },
+    {
+      "from": "B09",
+      "to": "R038",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 49
+    },
+    {
+      "from": "R043",
+      "to": "R044",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 117
+    },
+    {
+      "from": "R044",
+      "to": "R043",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 117
+    },
+    {
+      "from": "R043",
+      "to": "B09",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 38
+    },
+    {
+      "from": "B09",
+      "to": "R043",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 38
+    },
+    {
+      "from": "R043",
+      "to": "D02",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 43
+    },
+    {
+      "from": "D02",
+      "to": "R043",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 43
+    },
+    {
+      "from": "R044",
+      "to": "R041",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 28
+    },
+    {
+      "from": "R041",
+      "to": "R044",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 28
+    },
+    {
+      "from": "R044",
+      "to": "B14",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 21
+    },
+    {
+      "from": "B14",
+      "to": "R044",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 21
+    },
+    {
+      "from": "R050",
+      "to": "B14",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 23
+    },
+    {
+      "from": "B14",
+      "to": "R050",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 23
+    },
+    {
+      "from": "R050",
+      "to": "R053",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 77
+    },
+    {
+      "from": "R053",
+      "to": "R050",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 77
+    },
+    {
+      "from": "R053",
+      "to": "B10",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 115
+    },
+    {
+      "from": "B10",
+      "to": "R053",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 115
+    },
+    {
+      "from": "R057",
+      "to": "R053",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R053",
+      "to": "R057",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R057",
+      "to": "R056",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 60
+    },
+    {
+      "from": "R056",
+      "to": "R057",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 60
+    },
+    {
+      "from": "R057",
+      "to": "R058",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 176
+    },
+    {
+      "from": "R058",
+      "to": "R057",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 176
+    },
+    {
+      "from": "R042",
+      "to": "R041",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 72
+    },
+    {
+      "from": "R041",
+      "to": "R042",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 72
+    },
+    {
+      "from": "D02",
+      "to": "R050",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 116
+    },
+    {
+      "from": "R050",
+      "to": "D02",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 116
+    },
+    {
+      "from": "R025",
+      "to": "R029",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "R029",
+      "to": "R025",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "R021",
+      "to": "R025",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 54
+    },
+    {
+      "from": "R025",
+      "to": "R021",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 54
+    },
+    {
+      "from": "R021",
+      "to": "R019",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 42
+    },
+    {
+      "from": "R019",
+      "to": "R021",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 42
+    },
+    {
+      "from": "R021",
+      "to": "R029",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 103
+    },
+    {
+      "from": "R029",
+      "to": "R021",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 103
+    },
+    {
+      "from": "R015",
+      "to": "B02",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 156
+    },
+    {
+      "from": "B02",
+      "to": "R015",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 156
+    },
+    {
+      "from": "R007",
+      "to": "R008",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 80
+    },
+    {
+      "from": "R008",
+      "to": "R007",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 80
+    },
+    {
+      "from": "R007",
+      "to": "R001",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 97
+    },
+    {
+      "from": "R001",
+      "to": "R007",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 97
+    },
+    {
+      "from": "R007",
+      "to": "R012",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 78
+    },
+    {
+      "from": "R012",
+      "to": "R007",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 78
+    },
+    {
+      "from": "R008",
+      "to": "B06",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "B06",
+      "to": "R008",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R001",
+      "to": "B07",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 265
+    },
+    {
+      "from": "B07",
+      "to": "R001",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 265
+    },
+    {
+      "from": "R001",
+      "to": "R002",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 82
+    },
+    {
+      "from": "R002",
+      "to": "R001",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 82
+    },
+    {
+      "from": "R010",
+      "to": "B07",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 171
+    },
+    {
+      "from": "B07",
+      "to": "R010",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 171
+    },
+    {
+      "from": "R002",
+      "to": "R003",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "R003",
+      "to": "R002",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "R002",
+      "to": "B06",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 61
+    },
+    {
+      "from": "B06",
+      "to": "R002",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 61
+    },
+    {
+      "from": "R003",
+      "to": "R005",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 49
+    },
+    {
+      "from": "R005",
+      "to": "R003",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 49
+    },
+    {
+      "from": "R003",
+      "to": "R004",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 76
+    },
+    {
+      "from": "R004",
+      "to": "R003",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 76
+    },
+    {
+      "from": "R049",
+      "to": "R047",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 17
+    },
+    {
+      "from": "R047",
+      "to": "R049",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 17
+    },
+    {
+      "from": "R049",
+      "to": "R054",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 139
+    },
+    {
+      "from": "R054",
+      "to": "R049",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 139
+    },
+    {
+      "from": "R049",
+      "to": "R051",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 212
+    },
+    {
+      "from": "R051",
+      "to": "R049",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 212
+    },
+    {
+      "from": "R047",
+      "to": "R048",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 15
+    },
+    {
+      "from": "R048",
+      "to": "R047",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 15
+    },
+    {
+      "from": "R004",
+      "to": "B01",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 24
+    },
+    {
+      "from": "B01",
+      "to": "R004",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 24
+    },
+    {
+      "from": "R004",
+      "to": "B02",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 271
+    },
+    {
+      "from": "B02",
+      "to": "R004",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 271
+    },
+    {
+      "from": "R005",
+      "to": "R006",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 9
+    },
+    {
+      "from": "R006",
+      "to": "R005",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 9
+    },
+    {
+      "from": "R005",
+      "to": "R009",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 82
+    },
+    {
+      "from": "R009",
+      "to": "R005",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 82
+    },
+    {
+      "from": "R009",
+      "to": "R006",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 57
+    },
+    {
+      "from": "R006",
+      "to": "R009",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 57
+    },
+    {
+      "from": "B08",
+      "to": "R030",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 56
+    },
+    {
+      "from": "R030",
+      "to": "B08",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 56
+    },
+    {
+      "from": "R060",
+      "to": "R051",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 177
+    },
+    {
+      "from": "R051",
+      "to": "R060",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 177
+    },
+    {
+      "from": "R060",
+      "to": "R065",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 80
+    },
+    {
+      "from": "R065",
+      "to": "R060",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 80
+    },
+    {
+      "from": "R060",
+      "to": "B15",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "B15",
+      "to": "R060",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R060",
+      "to": "R061",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R061",
+      "to": "R060",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R065",
+      "to": "B11",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 99
+    },
+    {
+      "from": "B11",
+      "to": "R065",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 99
+    },
+    {
+      "from": "R065",
+      "to": "R064",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 32
+    },
+    {
+      "from": "R064",
+      "to": "R065",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 32
+    },
+    {
+      "from": "R065",
+      "to": "R066",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 55
+    },
+    {
+      "from": "R066",
+      "to": "R065",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 55
+    },
+    {
+      "from": "R075",
+      "to": "B11",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 37
+    },
+    {
+      "from": "B11",
+      "to": "R075",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 37
+    },
+    {
+      "from": "R075",
+      "to": "R076",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 53
+    },
+    {
+      "from": "R076",
+      "to": "R075",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 53
+    },
+    {
+      "from": "R075",
+      "to": "R079",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 98
+    },
+    {
+      "from": "R079",
+      "to": "R075",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 98
+    },
+    {
+      "from": "R081",
+      "to": "R082",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 72
+    },
+    {
+      "from": "R082",
+      "to": "R081",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 72
+    },
+    {
+      "from": "R081",
+      "to": "D03",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 129
+    },
+    {
+      "from": "D03",
+      "to": "R081",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 129
+    },
+    {
+      "from": "R081",
+      "to": "B22",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 115
+    },
+    {
+      "from": "B22",
+      "to": "R081",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 115
+    },
+    {
+      "from": "R068",
+      "to": "R067",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "R067",
+      "to": "R068",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "R068",
+      "to": "R073",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 104
+    },
+    {
+      "from": "R073",
+      "to": "R068",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 104
+    },
+    {
+      "from": "R067",
+      "to": "R071",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 72
+    },
+    {
+      "from": "R071",
+      "to": "R067",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 72
+    },
+    {
+      "from": "R066",
+      "to": "R067",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R067",
+      "to": "R066",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R066",
+      "to": "R070",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R070",
+      "to": "R066",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 73
+    },
+    {
+      "from": "R070",
+      "to": "B12",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 13
+    },
+    {
+      "from": "B12",
+      "to": "R070",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 13
+    },
+    {
+      "from": "R070",
+      "to": "R071",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R071",
+      "to": "R070",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 44
+    },
+    {
+      "from": "R076",
+      "to": "B12",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "B12",
+      "to": "R076",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 52
+    },
+    {
+      "from": "R076",
+      "to": "R077",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 43
+    },
+    {
+      "from": "R077",
+      "to": "R076",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 43
+    },
+    {
+      "from": "R077",
+      "to": "R073",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 90
+    },
+    {
+      "from": "R073",
+      "to": "R077",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 90
+    },
+    {
+      "from": "R071",
+      "to": "R072",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 33
+    },
+    {
+      "from": "R072",
+      "to": "R071",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 33
+    },
+    {
+      "from": "R072",
+      "to": "R077",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 33
+    },
+    {
+      "from": "R077",
+      "to": "R072",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 33
+    },
+    {
+      "from": "R072",
+      "to": "R073",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 53
+    },
+    {
+      "from": "R073",
+      "to": "R072",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 53
+    },
+    {
+      "from": "R082",
+      "to": "B17",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 59
+    },
+    {
+      "from": "B17",
+      "to": "R082",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 59
+    },
+    {
+      "from": "R083",
+      "to": "R080",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 54
+    },
+    {
+      "from": "R080",
+      "to": "R083",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 54
+    },
+    {
+      "from": "R083",
+      "to": "R084",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 70
+    },
+    {
+      "from": "R084",
+      "to": "R083",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 70
+    },
+    {
+      "from": "R083",
+      "to": "R082",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 94
+    },
+    {
+      "from": "R082",
+      "to": "R083",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 94
+    },
+    {
+      "from": "R064",
+      "to": "R061",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 71
+    },
+    {
+      "from": "R061",
+      "to": "R064",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 71
+    },
+    {
+      "from": "R087",
+      "to": "R084",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 45
+    },
+    {
+      "from": "R084",
+      "to": "R087",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 45
+    },
+    {
+      "from": "R087",
+      "to": "B20",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 39
+    },
+    {
+      "from": "B20",
+      "to": "R087",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 39
+    },
+    {
+      "from": "R087",
+      "to": "B18",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "B18",
+      "to": "R087",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "B18",
+      "to": "D03",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 32
+    },
+    {
+      "from": "D03",
+      "to": "B18",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 32
+    },
+    {
+      "from": "R092",
+      "to": "R090",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 83
+    },
+    {
+      "from": "R090",
+      "to": "R092",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 83
+    },
+    {
+      "from": "R092",
+      "to": "R088",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 67
+    },
+    {
+      "from": "R088",
+      "to": "R092",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 67
+    },
+    {
+      "from": "R092",
+      "to": "R095",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 234
+    },
+    {
+      "from": "R095",
+      "to": "R092",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 234
+    },
+    {
+      "from": "R088",
+      "to": "R086",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 14
+    },
+    {
+      "from": "R086",
+      "to": "R088",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 14
+    },
+    {
+      "from": "R086",
+      "to": "R085",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 106
+    },
+    {
+      "from": "R085",
+      "to": "R086",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 106
+    },
+    {
+      "from": "R086",
+      "to": "B19",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 205
+    },
+    {
+      "from": "B19",
+      "to": "R086",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 205
+    },
+    {
+      "from": "R085",
+      "to": "R089",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 62
+    },
+    {
+      "from": "R089",
+      "to": "R085",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 62
+    },
+    {
+      "from": "R085",
+      "to": "R084",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 120
+    },
+    {
+      "from": "R084",
+      "to": "R085",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 120
+    },
+    {
+      "from": "R056",
+      "to": "R058",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 95
+    },
+    {
+      "from": "R058",
+      "to": "R056",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 95
+    },
+    {
+      "from": "R056",
+      "to": "R055",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 119
+    },
+    {
+      "from": "R055",
+      "to": "R056",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 119
+    },
+    {
+      "from": "B15",
+      "to": "B16",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 71
+    },
+    {
+      "from": "B16",
+      "to": "B15",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 71
+    },
+    {
+      "from": "R089",
+      "to": "R090",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 37
+    },
+    {
+      "from": "R090",
+      "to": "R089",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 37
+    },
+    {
+      "from": "R089",
+      "to": "R091",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 92
+    },
+    {
+      "from": "R091",
+      "to": "R089",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 92
+    },
+    {
+      "from": "R080",
+      "to": "B19",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "B19",
+      "to": "R080",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 124
+    },
+    {
+      "from": "R079",
+      "to": "R080",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 21
+    },
+    {
+      "from": "R080",
+      "to": "R079",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 21
+    },
+    {
+      "from": "R079",
+      "to": "R078",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 99
+    },
+    {
+      "from": "R078",
+      "to": "R079",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 99
+    },
+    {
+      "from": "R078",
+      "to": "B17",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 38
+    },
+    {
+      "from": "B17",
+      "to": "R078",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 38
+    },
+    {
+      "from": "R078",
+      "to": "B22",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 186
+    },
+    {
+      "from": "B22",
+      "to": "R078",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 186
+    },
+    {
+      "from": "R090",
+      "to": "R091",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 9
+    },
+    {
+      "from": "R091",
+      "to": "R090",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 9
+    },
+    {
+      "from": "R094",
+      "to": "R098",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 95
+    },
+    {
+      "from": "R098",
+      "to": "R094",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 95
+    },
+    {
+      "from": "R094",
+      "to": "R093",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 84
+    },
+    {
+      "from": "R093",
+      "to": "R094",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 84
+    },
+    {
+      "from": "R094",
+      "to": "R095",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 107
+    },
+    {
+      "from": "R095",
+      "to": "R094",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 107
+    },
+    {
+      "from": "R098",
+      "to": "B21",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 39
+    },
+    {
+      "from": "B21",
+      "to": "R098",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 39
+    },
+    {
+      "from": "R098",
+      "to": "R097",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R097",
+      "to": "R098",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R095",
+      "to": "R099",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 37
+    },
+    {
+      "from": "R099",
+      "to": "R095",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 37
+    },
+    {
+      "from": "R099",
+      "to": "R097",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 31
+    },
+    {
+      "from": "R097",
+      "to": "R099",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 31
+    },
+    {
+      "from": "R099",
+      "to": "R104",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 123
+    },
+    {
+      "from": "R104",
+      "to": "R099",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 123
+    },
+    {
+      "from": "R104",
+      "to": "R097",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 92
+    },
+    {
+      "from": "R097",
+      "to": "R104",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 92
+    },
+    {
+      "from": "R104",
+      "to": "R103",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 111
+    },
+    {
+      "from": "R103",
+      "to": "R104",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 111
+    },
+    {
+      "from": "R103",
+      "to": "B24",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 145
+    },
+    {
+      "from": "B24",
+      "to": "R103",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 145
+    },
+    {
+      "from": "R103",
+      "to": "R101",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 51
+    },
+    {
+      "from": "R101",
+      "to": "R103",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 51
+    },
+    {
+      "from": "R100",
+      "to": "R101",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R101",
+      "to": "R100",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 35
+    },
+    {
+      "from": "R100",
+      "to": "B23",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 170
+    },
+    {
+      "from": "B23",
+      "to": "R100",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 170
+    },
+    {
+      "from": "R100",
+      "to": "R102",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 249
+    },
+    {
+      "from": "R102",
+      "to": "R100",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 249
+    },
+    {
+      "from": "R096",
+      "to": "R101",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 34
+    },
+    {
+      "from": "R101",
+      "to": "R096",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 34
+    },
+    {
+      "from": "R096",
+      "to": "B21",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 41
+    },
+    {
+      "from": "B21",
+      "to": "R096",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 41
+    },
+    {
+      "from": "R096",
+      "to": "R093",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 101
+    },
+    {
+      "from": "R093",
+      "to": "R096",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 101
+    },
+    {
+      "from": "R102",
+      "to": "B23",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 159
+    },
+    {
+      "from": "B23",
+      "to": "R102",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 159
+    },
+    {
+      "from": "R093",
+      "to": "B20",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 104
+    },
+    {
+      "from": "B20",
+      "to": "R093",
+      "kind": "CAMPUS",
+      "name": "校内道路",
+      "lengthM": 104
+    },
+    {
+      "from": "B01",
+      "to": "S01",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S01",
+      "to": "B01",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B02",
+      "to": "S02",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S02",
+      "to": "B02",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B03",
+      "to": "S03",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S03",
+      "to": "B03",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B04",
+      "to": "S04",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S04",
+      "to": "B04",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B05",
+      "to": "S05",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S05",
+      "to": "B05",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B06",
+      "to": "S06",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S06",
+      "to": "B06",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B07",
+      "to": "S07",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S07",
+      "to": "B07",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B08",
+      "to": "S08",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 9
+    },
+    {
+      "from": "S08",
+      "to": "B08",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 9
+    },
+    {
+      "from": "B09",
+      "to": "S09",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S09",
+      "to": "B09",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B10",
+      "to": "S10",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S10",
+      "to": "B10",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B11",
+      "to": "S11",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S11",
+      "to": "B11",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B12",
+      "to": "S12",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S12",
+      "to": "B12",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B13",
+      "to": "S13",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S13",
+      "to": "B13",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B14",
+      "to": "S14",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S14",
+      "to": "B14",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B15",
+      "to": "S15",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S15",
+      "to": "B15",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B16",
+      "to": "S16",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S16",
+      "to": "B16",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B17",
+      "to": "S17",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S17",
+      "to": "B17",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B18",
+      "to": "S18",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S18",
+      "to": "B18",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B19",
+      "to": "S19",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S19",
+      "to": "B19",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B20",
+      "to": "S20",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S20",
+      "to": "B20",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B21",
+      "to": "S21",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S21",
+      "to": "B21",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B22",
+      "to": "S22",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S22",
+      "to": "B22",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B23",
+      "to": "S23",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S23",
+      "to": "B23",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "B24",
+      "to": "S24",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    },
+    {
+      "from": "S24",
+      "to": "B24",
+      "kind": "ACCESS",
+      "name": "站点接入",
+      "lengthM": 2
+    }
+  ],
+  "events": [
+    {
+      "code": "E1",
+      "name": "上课",
+      "kind": "CLASS_START",
+      "deadlineLocalTime": "08:00",
+      "effectiveLeadMinutes": 30,
+      "weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "targets": [
+        {
+          "stationCode": "S01",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S03",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 22,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S04",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 22,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S02",
+          "targetMode": "DELTA",
+          "targetValue": 2,
+          "direction": "DEMAND",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S09",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S11",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 22,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S12",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 22,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S10",
+          "targetMode": "DELTA",
+          "targetValue": 2,
+          "direction": "DEMAND",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S17",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S19",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 22,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S20",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 22,
+          "direction": "SUPPLY",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        },
+        {
+          "stationCode": "S18",
+          "targetMode": "DELTA",
+          "targetValue": 2,
+          "direction": "DEMAND",
+          "rationale": "库存较多的宿舍支援紧缺宿舍，教学楼将接收学生车辆，保留还车空位"
+        }
+      ]
+    },
+    {
+      "code": "E2",
+      "name": "图书馆开馆",
+      "kind": "LIBRARY_OPEN",
+      "deadlineLocalTime": "09:00",
+      "effectiveLeadMinutes": 30,
+      "weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "targets": [
+        {
+          "stationCode": "S13",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "开馆流向图书馆，优先补到出发端，图书馆允许提前腾位"
+        },
+        {
+          "stationCode": "S10",
+          "targetMode": "DELTA",
+          "targetValue": 2,
+          "direction": "DEMAND",
+          "rationale": "开馆流向图书馆，优先补到出发端，图书馆允许提前腾位"
+        }
+      ]
+    },
+    {
+      "code": "E3",
+      "name": "下课",
+      "kind": "CLASS_END",
+      "deadlineLocalTime": "12:00",
+      "effectiveLeadMinutes": 30,
+      "weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "targets": [
+        {
+          "stationCode": "S06",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 18,
+          "direction": "SUPPLY",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S03",
+          "targetMode": "DELTA",
+          "targetValue": 8,
+          "direction": "DEMAND",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S04",
+          "targetMode": "DELTA",
+          "targetValue": 4,
+          "direction": "DEMAND",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S14",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 18,
+          "direction": "SUPPLY",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S11",
+          "targetMode": "DELTA",
+          "targetValue": 8,
+          "direction": "DEMAND",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S12",
+          "targetMode": "DELTA",
+          "targetValue": 4,
+          "direction": "DEMAND",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S22",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 18,
+          "direction": "SUPPLY",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S19",
+          "targetMode": "DELTA",
+          "targetValue": 8,
+          "direction": "DEMAND",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        },
+        {
+          "stationCode": "S20",
+          "targetMode": "DELTA",
+          "targetValue": 4,
+          "direction": "DEMAND",
+          "rationale": "下课从教学楼出发，食堂接收大量车辆，提前保留空位"
+        }
+      ]
+    },
+    {
+      "code": "E4",
+      "name": "午饭结束",
+      "kind": "MEAL",
+      "deadlineLocalTime": "13:00",
+      "effectiveLeadMinutes": 30,
+      "weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "targets": [
+        {
+          "stationCode": "S01",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S05",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S06",
+          "targetMode": "DELTA",
+          "targetValue": 10,
+          "direction": "DEMAND",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S09",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S13",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S14",
+          "targetMode": "DELTA",
+          "targetValue": 10,
+          "direction": "DEMAND",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S17",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S21",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        },
+        {
+          "stationCode": "S22",
+          "targetMode": "DELTA",
+          "targetValue": 10,
+          "direction": "DEMAND",
+          "rationale": "食堂成为出发站，宿舍与自习区即将有归还"
+        }
+      ]
+    },
+    {
+      "code": "E5",
+      "name": "晚饭",
+      "kind": "MEAL",
+      "deadlineLocalTime": "18:00",
+      "effectiveLeadMinutes": 30,
+      "weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "targets": [
+        {
+          "stationCode": "S06",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S03",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 28,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S04",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 28,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S07",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S14",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S11",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 28,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S12",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 28,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S15",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S22",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S19",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 28,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S20",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 28,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        },
+        {
+          "stationCode": "S23",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "DEMAND",
+          "rationale": "教学区和场馆出发，避免向食堂提前集中车辆"
+        }
+      ]
+    },
+    {
+      "code": "E6",
+      "name": "图书馆闭馆",
+      "kind": "LIBRARY_CLOSE",
+      "deadlineLocalTime": "22:00",
+      "effectiveLeadMinutes": 30,
+      "weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "targets": [
+        {
+          "stationCode": "S01",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S02",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S05",
+          "targetMode": "DELTA",
+          "targetValue": 8,
+          "direction": "DEMAND",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S06",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "DEMAND",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S09",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S10",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S13",
+          "targetMode": "DELTA",
+          "targetValue": 8,
+          "direction": "DEMAND",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S14",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "DEMAND",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S17",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S18",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 20,
+          "direction": "SUPPLY",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S21",
+          "targetMode": "DELTA",
+          "targetValue": 8,
+          "direction": "DEMAND",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        },
+        {
+          "stationCode": "S22",
+          "targetMode": "ABSOLUTE",
+          "targetValue": 24,
+          "direction": "DEMAND",
+          "rationale": "自习区和晚餐站出发，宿舍站需保留还车空间"
+        }
+      ]
+    }
+  ],
+  "rideProfiles": [
+    {
+      "index": 0,
+      "startLocalTime": "07:40",
+      "endLocalTime": "08:10",
+      "requestsPerArea": 30,
+      "originSequence": "2222222111",
+      "destinationSequence": "3333333344",
+      "mainDirection": "宿舍至教学楼"
+    },
+    {
+      "index": 1,
+      "startLocalTime": "08:40",
+      "endLocalTime": "08:50",
+      "requestsPerArea": 10,
+      "originSequence": "1111122222",
+      "destinationSequence": "5555555555",
+      "mainDirection": "宿舍至图书馆或自习区"
+    },
+    {
+      "index": 2,
+      "startLocalTime": "11:40",
+      "endLocalTime": "12:10",
+      "requestsPerArea": 30,
+      "originSequence": "3333333344",
+      "destinationSequence": "6666666666",
+      "mainDirection": "教学区至食堂"
+    },
+    {
+      "index": 3,
+      "startLocalTime": "12:40",
+      "endLocalTime": "13:10",
+      "requestsPerArea": 30,
+      "originSequence": "6666666666",
+      "destinationSequence": "1111222255",
+      "mainDirection": "食堂至宿舍或自习区"
+    },
+    {
+      "index": 4,
+      "startLocalTime": "17:40",
+      "endLocalTime": "18:00",
+      "requestsPerArea": 20,
+      "originSequence": "3333444477",
+      "destinationSequence": "6666666666",
+      "mainDirection": "教学区与场馆至食堂"
+    },
+    {
+      "index": 5,
+      "startLocalTime": "21:40",
+      "endLocalTime": "22:10",
+      "requestsPerArea": 30,
+      "originSequence": "5555555566",
+      "destinationSequence": "1111122222",
+      "mainDirection": "闭馆和晚餐后回寝"
+    }
+  ]
+}

@@ -1,7 +1,0 @@
-CAMPUS_ADMIN_PASSWORD: ${CAMPUS_TEST_ADMIN_PASSWORD}
-
-spring:
-  datasource:
-    url: ${DB_TEST_URL}
-    username: ${DB_TEST_USER}
-    password: ${DB_TEST_PASSWORD}

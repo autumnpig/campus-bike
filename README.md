@@ -1,141 +1,215 @@
-# 校骑潮汐
+# 校骑潮汐 · 校园共享单车潮汐调度系统
 
-校骑潮汐是面向校园管理员的共享单车调度系统，当前为课程设计最终交付版本。系统只允许一个预设 `ADMIN` 账号在本机登录，围绕标准场景 `nuist-pukou-v1`（种子 `20261219`）模拟学生骑行与调度搬运：24 个站点、1,440 个车位、720 辆单车、140 条有向边、6 个作息事件和 3 辆调度车。管理员可以观察仿真时钟与可复现骑行，查看预调度、实时补车和积压候选汇入的统一任务池；纯 Java `planner` 使用 Dijkstra 距离矩阵、多趟贪心与同源同路合趟生成方案，逐站原子装卸执行器完成运输，并支持失败重试、撤销与反向补偿。前端为离线单包交付的三页管理界面：调度首页（SVG 校园地图与任务池）、站点管理（站点、策略、作息事件、车队与 ECharts 借还曲线）和调度记录（方案、趟次、批次、四项效果归因与历史轮次回放）。
+面向高校校园早/午/晚高峰潮汐用车场景的共享单车仿真与智能调度系统（以南京信息工程大学浦口校区为原型），采用清晰标准的 **Spring Boot 3.5 + MyBatis-Plus 3.5 + MySQL 8 + Vue 3 (纯 JavaScript) + ECharts** 架构实现，无多余企业级中间件依赖，适合课程设计与毕业答辩演示。
 
-系统边界为单管理员、按站点和调度车聚合数量记账；不含学生端、扫码借还、盘点改库存或逐车编号。完整范围与规则见 [PRD](docs/PRD.md)，课程设计终稿报告见 [REPORT](docs/REPORT.md)。
+---
 
-## 项目文档
+## 一、系统核心亮点
 
-| 文档 | 用途 |
-|---|---|
-| [PRD](docs/PRD.md) | 产品范围、功能需求与迭代计划 |
-| [ARCHITECTURE](docs/ARCHITECTURE.md) | 模块、算法、事务和交付方式 |
-| [DATABASE](docs/DATABASE.md) | 表结构、枚举、约束和索引 |
-| [API](docs/API.md) | 鉴权、时序与全局错误码补充说明 |
-| [OpenAPI](docs/openapi.yaml) | 全部 49 个 HTTP 接口的唯一契约真相源 |
-| [ACCEPTANCE](docs/ACCEPTANCE.md) | 验收条件与验证方法 |
-| [REPORT](docs/REPORT.md) | 课程设计终稿报告（架构、接口清单与验收证据） |
-| [AGENTS](AGENTS.md) | 项目规范与合并要求 |
-| [DESIGN](docs/DESIGN.md) | 离线地图、调度页面与交互状态 |
-| [SCENARIO](docs/SCENARIO.md) | 校园道路、模拟骑行和作息目标 |
+1. **真实校园路网与潮汐仿真**使用 `nuist-pukou-v1.json` 场景数据，覆盖三苑的 **24 个站点**、**1440 个车位**、**720 辆单车**、**104 个路口**、**414 条有向边**、**6 个校园作息事件**与 **3 辆调度车**。地图按当前时段的起终点权重估算苑内学生流向，骑行记录按实际完成的借还车统计。
+2. **全程 720 辆单车严格守恒**：实时监控并校验 `站点在桩总数 (SUM station.on_hand) + 调度车在途货量 (SUM dispatch_truck.cargo) === 720`，装车、在途、卸车与骑行全链路守恒。
+3. **Dijkstra 最短路与车队调度**使用 414 条有向边构建全源距离矩阵，支持自动（`AUTO`）与手动（`MANUAL`）派车。调度程序结合学生骑行需求，统一规划多辆调度车的多趟行程，支持一趟配送多个站点。参见[三个场景的调度效率实测](docs/调度效率实测.md)。
+4. **高精度离线 SVG 校园地图 + 实时动画**：无需外网地图 Key，内置南信大浦口校区贴路折线底图，实时展示站点水位预警、调度车贴路行驶动画与进度插值，配合 ECharts 单站借还趋势曲线。
+5. **标准轻量前后端架构**：
+   - 后端单模块标准三层结构（47 个主 Java 文件），使用轻量 `HttpSession` + `HandlerInterceptor` 鉴权，零 Spring Security / Flyway 冗余配置。
+   - 前端纯 JS + 原生 CSS（21 个源码/配置文件），零 TypeScript / Tailwind / 代码生成器负担，代码打开即懂。
 
-## 运行环境
+---
 
-- **Java 21**。`backend/pom.xml` 以 Java 21 编译，Maven Enforcer 限定版本范围 `[21,22)`；T-36 最终验收使用 Eclipse Temurin `21.0.13.1`。
-- **Node.js 24**。`web/package.json` 的 `engines` 限定 `24.x`；T-36 最终验收使用 `v24.22.1`。
-- **MySQL 8.0.16 及以上**，使用 InnoDB、`utf8mb4_0900_ai_ci` 和 UTC 数据库会话；T-36 最终验收使用 `8.0.45`。Flyway 的首个迁移会设置当前库的默认字符集与排序规则，数据库账号需要当前库的 `ALTER` 权限。
-- **Maven Wrapper**。`backend/mvnw` 使用 Maven 3.9.9，无需预装 Maven。
-- **Playwright Chromium**。浏览器验收使用 Playwright 管理的 Chromium。本机安装命令为 `npm exec -- playwright install chromium`；Ubuntu CI 使用 `npm exec -- playwright install --only-shell --with-deps chromium`。
+## 二、技术栈一览
 
-在本机 MySQL 上为应用、集成测试和浏览器验收分别建立独立数据库，并为每个数据库准备单独账号，按实际需要授予该库的读写及迁移权限。`.env` 由 Git 忽略，凭据只保存在本机配置中。
+| 层级 | 技术选型 | 说明 |
+| --- | --- | --- |
+| 后端框架 | Spring Boot `3.5.16` (JDK 21) | 单模块标准 Maven 工程 |
+| 持久层 | MyBatis-Plus `3.5.12` + MySQL 8 | 单个数据库 + 单份幂等 `schema.sql` 自动建表 |
+| 会话鉴权 | `HttpSession` + `HandlerInterceptor` | 拦截 `/api/**`，放行登录与健康检查，预置 `admin / 123456` |
+| 核心算法 | 自研纯 Java 算法包 `cn.campusbike.algorithm` | Dijkstra 最短路、距离矩阵、车队多趟束搜索、潮汐骑行模型 |
+| 前端框架 | Vue `3.5` + Vite `8` + `vue-router` + `axios` | 纯 JavaScript + 原生 CSS，开发端口 `5173` 代理 `/api` 到 `8080` |
+| 数据可视化 | 自绘离线 SVG 校园地图 + ECharts `6` + `lucide-vue-next` | 实时地图监控 + 单站借还趋势折线图 |
 
-## 配置与数据库
+---
 
-使用 [.env.example](.env.example) 配置项目根目录的 `.env`。在每个用于开发、构建或验收的终端，从项目根目录设置临时目录并加载配置：
+## 三、项目目录结构
 
-```bash
-mkdir -p .work/tmp
-export TMPDIR="$PWD/.work/tmp"
-export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-Djava.io.tmpdir=\"$TMPDIR\""
-set -a
-source ./.env
-set +a
+```text
+campus-bike/
+├── .env.example                 # 单库 MySQL 连接示例（复制为 .env 使用）
+├── run-demo.sh                  # 一键启动脚本（MySQL + 后端 8080 + 前端 5173）
+├── README.md                    # 项目说明与答辩指南
+├── backend/                     # 标准单模块 Spring Boot 后端（47 Java + 3 单测 + 3 资源）
+│   ├── pom.xml                  # 单模块依赖（web + mybatis-plus + mysql + test）
+│   ├── mvnw / mvnw.cmd          # 内置 Maven Wrapper
+│   └── src/
+│       ├── main/java/cn/campusbike/
+│       │   ├── CampusBikeApplication.java   # 启动类（自动读取根目录 .env、开启定时仿真）
+│       │   ├── common/          # Result 统一响应、异常拦截、加盐 SHA-256 密码与时间工具（5）
+│       │   ├── config/          # AuthInterceptor、WebConfig、MyBatis-Plus、场景加载与首次初始化（5）
+│       │   ├── algorithm/       # RoadGraph、ShortestPathSolver、DispatchPlanner、TidalRideFlow 等（5）
+│       │   ├── entity/          # 9 张 MySQL 表对应实体类（9）
+│       │   ├── mapper/          # 9 个 MyBatis-Plus BaseMapper 接口（9）
+│       │   ├── dto/             # ApiRequests / ApiResponses 前后端传输对象（2）
+│       │   ├── service/         # 仿真引擎、调度服务、首页快照、基础配置服务（4）
+│       │   └── controller/      # 7 个 REST Controller（覆盖 16 个核心接口 + /api/health）（7）
+│       ├── main/resources/
+│       │   ├── application.yml  # 端口、单库数据源与 schema.sql 自动初始化配置
+│       │   ├── schema.sql       # 9 张核心表幂等建表脚本 + 预置 admin/123456
+│       │   └── scenarios/nuist-pukou-v1.json # 南信大浦口校区路网、站点、事件与车队场景
+│       └── test/java/cn/campusbike/
+│           ├── ShortestPathSolverTest.java   # Dijkstra 最短路与 24 站距离矩阵测试
+│           ├── DispatchPlannerTest.java      # 车队多趟调度与多站配送测试
+│           └── RideFlowConservationTest.java # 潮汐骑行与 720 辆单车守恒测试
+└── web/                         # 极简 Vue 3 纯 JS 前端（21 个核心文件）
+    ├── package.json             # 仅 5 个运行依赖 + 2 个构建依赖
+    ├── vite.config.js           # 5173 端口 + /api -> 127.0.0.1:8080 代理
+    ├── index.html
+    └── src/
+        ├── main.js / App.vue    # 入口与顶部导航布局
+        ├── router/index.js      # 4 个路由与 /api/auth/me 登录守卫
+        ├── api/index.js         # 单个 axios 文件集中封装全部 16 个接口与 401 跳转
+        ├── stores/appState.js   # 轻量响应式全局状态
+        ├── styles/main.css      # 原生 CSS 配色与通用组件样式
+        ├── data/nuistRealMap.js # 南信大离线底图与贴路坐标几何数据
+        ├── utils/               # 贴路展开、车辆插值、投影与底图渲染（5 个 JS）
+        ├── components/          # CampusMapSvg、StationRidesChart、抽屉与事件弹窗（5 个组件）
+        └── views/               # LoginView、DashboardView、StationsView、RecordsView（4 个页面）
 ```
 
-| 变量 | 必需 | 使用方与含义 |
-|---|---|---|
-| `DB_URL`、`DB_USER`、`DB_PASSWORD` | 是 | 本机应用连接串、账号与密码 |
-| `DB_TEST_URL`、`DB_TEST_USER`、`DB_TEST_PASSWORD` | 构建 `verify` 时 | Maven 集成测试使用的独立数据库 |
-| `DB_E2E_URL`、`DB_E2E_USER`、`DB_E2E_PASSWORD` | 浏览器验收时 | Playwright 启动交付包时使用的独立数据库 |
-| `CAMPUS_ADMIN_PASSWORD` | 首次启动 | 空库初始化预设账号 `admin` 的非空密码；后续启动保留已有摘要 |
-| `CAMPUS_TEST_ADMIN_PASSWORD` | 构建 `verify` 时 | 集成测试库对应的管理员密码 |
-| `CAMPUS_E2E_ADMIN_PASSWORD` | 浏览器验收时 | 浏览器验收库对应的管理员密码 |
-| `SERVER_PORT` | 可选 | 覆盖后端端口，默认 `8080`；Playwright 会设置为 `E2E_PORT` |
-| `APP_ORIGIN` | 可选 | Vite 开发服务器的 `/api` 代理目标，默认 `http://127.0.0.1:8080` |
-| `E2E_PORT` | 可选 | 浏览器验收的应用端口，默认 `8080`，运行前应空闲 |
+---
 
-连接串格式为 `jdbc:mysql://127.0.0.1:3306/<数据库名>`。GitHub Actions 额外使用 `DB_BOOTSTRAP_URL` 指向空库执行管理员初始化检查，本地开发无需设置。
+## 四、本地启动步骤
 
-## 前后端分离开发
+### 1. 环境准备
 
-在两个终端分别执行。后端终端继承应用数据库变量；前端把 `/api` 同源代理至后端。
+- **JDK 21**（如 Temurin 21：`/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home`）
+- **MySQL 8**（创建空库 `campus_bike_dev`，编码 `utf8mb4`）
+- **Node.js 20+** 与 npm
+
+### 2. 配置数据库连接
+
+复制 `.env.example` 为根目录 `.env`，填写本机 MySQL 连接信息（不要提交 `.env` 到 Git）：
 
 ```bash
-cd backend
-./mvnw -pl planner -am install
-./mvnw -pl app spring-boot:run
+cp .env.example .env
 ```
+
+```dotenv
+DB_URL='jdbc:mysql://127.0.0.1:3306/campus_bike_dev'
+DB_USER='campus_dev'
+DB_PASSWORD='你的密码'
+# SERVER_PORT=8080
+```
+
+> **自动建表与初始化说明**：后端启用了 `spring.sql.init.mode=always`，启动时会自动执行 `backend/src/main/resources/schema.sql` 幂等创建 9 张表并写入默认管理员 `admin / 123456`；随后 `DataInitializer` 检测到 `station` 表为空时，自动读取 `nuist-pukou-v1.json` 写入 24 个站点（720 辆车）、6 个作息事件、3 辆调度车与 `07:29` 初始仿真时钟。
+
+### 3. 启动项目（两种方式任选）
+
+#### 方式一：IDEA + 终端（推荐开发与答辩调试）
+
+1. 用 IntelliJ IDEA 打开 `backend/`，确保项目 SDK 为 **JDK 21**，直接点击 `CampusBikeApplication` 的绿色运行按钮启动后端（`main` 方法会自动读取根目录 `.env`，监听 `8080`）。
+2. 新开终端启动前端（监听 `5173`，自动代理 `/api` 到 `8080`）：
+   ```bash
+   cd web
+   npm install
+   npm run dev
+   ```
+3. 浏览器打开 `http://127.0.0.1:5173`，使用默认账号 **`admin`** / 密码 **`123456`** 登录。
+
+#### 方式二：一键脚本启动（演示推荐）
+
+在项目根目录直接运行：
 
 ```bash
-cd web
-npm ci
-npm run dev
+./run-demo.sh
 ```
 
-应用默认监听 `127.0.0.1:8080`，Vite 默认提供 `http://127.0.0.1:5173`。打开页面即可查看服务就绪状态并使用账号 `admin` 登录。
+- 自动加载 `.env`、拉起或复用本机 MySQL（3306）、检测 JDK 21 并行启动前后端。
+- 如果数据库里残留过旧版本的历史表（例如早期的 Flyway 表或旧结构表），可先一键清表再重建：
+  ```bash
+  ./run-demo.sh --reset-db
+  ```
+- 按 `Ctrl+C` 即可优雅停止前后端进程。
 
-## 构建与测试
+### 4. 运行后端核心单元测试
 
-在项目根目录依次执行。前端静态检查、单元测试和构建通过后，Maven 将 `web/dist` 打入应用 JAR：
+单元测试不依赖 MySQL，可独立验证 Dijkstra 最短路、车队调度与 720 辆单车守恒。
 
 ```bash
-(cd web && npm ci && npm run lint && npm run typecheck && npm run test:unit && npm run build) &&
-  (cd backend && ./mvnw -B clean verify)
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home ./backend/mvnw -f backend/pom.xml test
 ```
 
-`./mvnw -B clean verify` 依次执行格式检查、`planner` 单元测试、`app` 单元测试和真实 MySQL 8 集成测试，并产出 `backend/app/target/campus-bike.jar`。集成测试读取 `DB_TEST_*` 与 `CAMPUS_TEST_ADMIN_PASSWORD`。也可在 `backend` 目录单独运行：
+---
 
-```bash
-./mvnw -pl planner test
-./mvnw compile
-./mvnw test
-```
+## 五、MySQL 9 张核心表速查
 
-T-36 最终验收的自动化结果为零失败、零跳过：Vitest 19 个文件 115 项、`planner` 4 类 33 项、`app` 单元测试 6 类 71 项、真实 MySQL 8 集成测试 21 类 125 项、Playwright 6 个文件 7 个端到端场景，共 351 项；集成测试覆盖全部 49 / 49 个 OpenAPI 操作契约。测试明细与验收证据见 [REPORT](docs/REPORT.md#7-测试验证性能基准与全量验收结果)。
+建表脚本位于 [schema.sql](backend/src/main/resources/schema.sql)，全部使用 `InnoDB` + `utf8mb4`：
 
-浏览器验收会在 `E2E_PORT` 启动已构建的交付包，连接 `DB_E2E_*` 独立库。运行前先构建 JAR 并确保端口空闲：
+| 表名 | 用途 | 关键字段 |
+| --- | --- | --- |
+| `sys_admin` | 管理员账号表 | `username`, `password_hash`（加盐 SHA-256，预置 `admin/123456`）, `role` |
+| `simulation_state` | 全局仿真时钟状态（固定 `id=1`） | `clock`, `mode`, `sim_at`, `start_at`, `speed`, `cursor_no` |
+| `station` | 24 个校园站点配置与实时库存 | `code`, `name`, `area`, `capacity`, `base_target`, `on_hand`, `reserved_out`, `reserved_in`, `alert_open` |
+| `campus_event` | 作息事件配置（早课/午休/放学等） | `code`, `name`, `local_time`, `lead_minutes`, `weekdays`, `enabled`, `targets_json` |
+| `dispatch_truck` | 3 辆调度车配置与实时状态 | `code`, `area`, `capacity`, `enabled`, `state`, `node_code`, `cargo`, `active_trip_id` |
+| `dispatch_task` | 统一调度任务池 | `source`, `task_type`, `station_id`, `priority`, `urgency`, `quantity`, `delivered`, `state` |
+| `dispatch_plan` | 调度方案汇总 | `source`, `state`, `total_bikes`, `delivered_bikes`, `total_distance_m`, `sim_at` |
+| `dispatch_trip` | 调度趟次明细与贴路路径 | `plan_id`, `trip_no`, `truck_id`, `pickup_station_id`, `dropoff_station_id`, `quantity`, `distance_m`, `traveled_m`, `route_json`, `stops_json` |
+| `ride_record` | 学生潮汐骑行记录（驱动借还曲线） | `from_station_id`, `to_station_id`, `quantity`, `sim_at` |
 
-```bash
-cd web
-npm exec -- playwright install chromium
-npm run test:e2e
-```
+---
 
-JUnit 与 Spring Boot Test 报告保存在 `backend/*/target/surefire-reports` 和 `backend/app/target/failsafe-reports`，Playwright 报告保存在 `web/playwright-report`。
+## 六、REST API 速查表（16 个核心接口）
 
-## 启动交付包与离线演示
+- **统一返回格式**：`{ "code": 0, "message": "ok", "data": ... }`（成功 `code=0`，未登录返回 HTTP `401` + `code=401`，业务冲突 `code=409`）。
+- **鉴权说明**：基于 `HttpSession` + `AuthInterceptor`，仅放行 `POST /api/auth/login` 与免登录探活 `GET /api/health`。
 
-使用 Java 21、本机 MySQL 8 和应用数据库配置，在项目根目录启动最终产物（T-36 实测大小 `32,275,188` 字节，约 31 MB）：
+| 序号 | 方法与路径 | 说明 | 核心请求参数 / 返回要点 |
+| --- | --- | --- | --- |
+| 1 | `POST /api/auth/login` | 管理员登录 | `{ username, password }` -> `{ id, username, role }` |
+| 2 | `POST /api/auth/logout` | 退出登录 | 清除 Session -> `null` |
+| 3 | `GET /api/auth/me` | 获取当前登录用户 | 未登录返回 HTTP 401 -> `{ id, username, role }` |
+| 4 | `GET /api/map` | 静态校园路网数据 | 155 个节点、414 条有向边和片区范围，供 `CampusMapSvg` 使用 |
+| 5 | `GET /api/dashboard` | 首页实时快照（每秒轮询） | `simulation`、`conservation(720)`、`summary`、`stations`、`trucks`、`tasks`、`activeTripRoutes` |
+| 6 | `POST /api/simulation/control` | 仿真控制 | `{ action: START\|PAUSE\|STEP\|RESET\|CONFIG, speed: 1\|10\|60, mode: AUTO\|MANUAL, targetTime }` |
+| 7 | `POST /api/dispatch/report` | 人工缺口上报 / 新增任务 | `{ stationId, quantity, urgency, note }` -> `TaskItem` |
+| 8 | `POST /api/dispatch/execute` | 执行调度规划并派车 | 可选 `{ taskIds }`（空则调度全部 `WAITING` 任务）-> `PlanItem`（含 `trips`） |
+| 9 | `GET /api/dispatch/plans` | 调度记录查询 | Query：`source`, `state`, `keyword` -> `PlanItem[]`（含每趟站点路径与 `stops`） |
+| 10 | `GET /api/stations` | 站点列表查询 | Query：`area`, `keyword` -> `StationItem[]` |
+| 11 | `PUT /api/stations/{id}` | 更新站点容量与阈值 | `{ name, capacity, baseTarget, urgentPct, triggerPct, clearPct }` -> `StationItem` |
+| 12 | `GET /api/stations/{id}/rides` | 单站借还趋势数据 | `{ stationId, stationCode, stationName, items: [{ simAt, out, in }] }` |
+| 13 | `GET /api/events` | 作息事件列表 | `EventItem[]`（含关联目标站点 `targets`） |
+| 14 | `POST /api/events` | 新增作息事件 | `{ name, kind, localTime, leadMinutes, weekdays, enabled, targets }` -> `EventItem` |
+| 15 | `PUT /api/events/{id}` | 编辑 / 启停作息事件 | 同上（后端另提供 `DELETE /api/events/{id}` 删除） |
+| 16 | `PUT /api/trucks/{id}` | 配置调度车 | `{ area, capacity, enabled }` -> `TruckItem`（后端另提供 `GET /api/trucks` 查询） |
 
-```bash
-java -jar backend/app/target/campus-bike.jar
-```
+> 补充：免登录健康探活接口 `GET /api/health` 返回 `{ "code": 0, "message": "ok", "data": { "ready": true } }`。
 
-首次启动必须提供非空的 `CAMPUS_ADMIN_PASSWORD`，应用会创建管理员并执行 Flyway 迁移；后续启动使用库中已有的密码摘要。另开终端检查服务：
+---
 
-```bash
-curl --fail --show-error --include http://127.0.0.1:8080/api/v1/health
-```
+## 七、核心算法与答辩 3 分钟演示讲稿
 
-HTTP 200 的正文包含 `code=0` 与 `data.ready=true`，`X-Request-Id` 与正文 `requestId` 一致。数据库连接不可用时返回 HTTP 503、`code=5001` 和 `data.ready=false`。在终端按 Ctrl+C 停止应用。
+### 核心算法原理（答辩常问点）
 
-交付包已内嵌前端静态资源，离线演示只需本机 MySQL 8，无需启动 Vite、无需外网，也不加载 CDN。3 分钟演示步骤：
+1. **Dijkstra 最短路与距离矩阵（`ShortestPathSolver`）**：
+   - 启动时从 `nuist-pukou-v1.json` 载入 414 条有向边，使用 Dijkstra 算法预计算任意两个节点间的最短路。前端根据 `nodeIds` 逐段拼接底图折线，按照 `edgeLengthsM` 和 `traveledM` 定位调度车。每个底图单位对应 1.566 米，场景坐标以左下角为原点。
+   - 在项目根目录执行 `node --test web/tests/realRouteGeometry.test.js` 可以检查节点坐标、道路长度、站点和车库之间的路线、卸车位置以及三个预设时段的学生流向。
+2. **按优先级规划车队多趟行程（`DispatchPlanner`）**
+   - 同站巡检与事件需求共用一条自动任务，扣除在途预留量和待办人工上报量。按未来骑行的净借出量修正事件需求和可调库存。
+   - 依次最大化十分钟内到期的事件、紧急缺车、其他事件和普通缺车的计划送达量。同等送达量下，比较整支车队的行驶时间、空驶时间、出车次数、缺车等待时间及最后一趟的完成时间。
+   - 束搜索同时比较多车并行和单车多站配送，每段使用校园最短路，逐站核算装卸时间与截止时间。自动模式每分钟结合在途车预计空闲的位置和时间重新规划，只派出当前批次。
+3. **潮汐骑行仿真与 720 辆单车守恒（`TidalRideFlow` + `SimulationService`）**：
+   - 后台 `@Scheduled(fixedDelay = 1000)` 根据仿真倍速（1x / 10x / 60x）推进虚拟时钟：早高峰宿舍区（西苑/中苑）流向教学楼，午休教学楼流向食堂与宿舍，晚高峰回流宿舍。
+   - 每次骑行成对扣减起点 `on_hand`、增加终点 `on_hand`；每次调度车装车同步扣减供车站 `on_hand` 并增加 `truck.cargo`，到达后卸入目标站 `on_hand` 并清零 `cargo`——从数学上保证 `atStation + inTransit === 720` 永不漂移。
 
-1. 浏览器打开 `http://127.0.0.1:8080/`，使用 `admin` 和本机密码登录，确认首页站内 720、在途 0、合计 720。
-2. 首次启动的标准场景从 2026-12-21 `07:29:00` 开始（PAUSED、AUTO、1x）。如需重置，打开“仿真控制 → 场景重建…”，核对在途摘要后选择“早课起点 07:29”并确认。
-3. 将倍速切到 `60x` 并启动；推进到 `07:30` 可观察 E1 早课预调度自动派车，继续到 `07:42` 后暂停，观察真实模拟借还产生的库存变化。
-4. 在调度首页对 `S02 文园东` 提交缺口上报；切到“调度记录”，展开方案与趟次“查看路线”，再按方案号或操作编号查询审计流水。
-5. 切到“站点管理”，选择 `S02 文园东`，确认本地打包的 ECharts SVG 借还曲线离线渲染成功。
-6. 全程核对站内加在途始终为 720。T-36 实测该流程总耗时 `15,225 ms`，冷启动至健康检查就绪 `1,932 ms`。
+### 答辩 3 分钟现场演示流程
 
-## GitHub Actions
-
-[工作流](.github/workflows/ci.yml)在 PR 创建、重新打开或更新，以及 `main` 更新时运行；普通分支推送不触发。CI 使用 Temurin Java 21、Node.js 24 和 MySQL 8.0.45 Docker 实例，为集成测试、浏览器验收和管理员初始化分别创建数据库，执行：
-
-1. `npm ci`、`npm run lint`、`npm run typecheck`、`npm run test:unit`、`npm run build`；
-2. 启动独立 MySQL 8 并执行 `./mvnw -B clean verify`，打包 `campus-bike.jar`；
-3. 校验空库缺少 `CAMPUS_ADMIN_PASSWORD` 时终止启动，以及初始化后重启保留密码摘要；
-4. 安装 Chromium 后对真实 JAR 运行 `npm run test:e2e`；
-5. 上传 `test-reports` 与 `campus-bike` 产物，不自动部署。
-
-`main` 提交 `e50b75b` 对应的 Run [50813978878](https://github.com/autumnpig/campus-bike/actions/runs/50813978878) 实测通过（CI-04），并归档 `campus-bike` 与 `test-reports`。合并条件、CI-03 / CI-04 与验收数据的完整说明见 [ACCEPTANCE](docs/ACCEPTANCE.md#12-ci-与测试验收) 和 [REPORT](docs/REPORT.md#75-github-actions-主分支交付)。
+- **0:00 - 0:35｜登录与全景介绍（调度首页）**：
+  - 使用 `admin / 123456` 登录，展示南信大浦口校区离线 SVG 地图与顶栏 KPI：当前处于 `07:29` 早课前夕，24 站总计 **720 辆单车守恒**（在桩 720 + 在途 0）。
+- **0:35 - 1:30｜潮汐仿真与自动/手动调度闭环**：
+  - 在底部控制条切到 `60x` 倍速并点击**开始仿真**，演示宿舍区借车量上升、教学区积压与缺口预警点亮。
+  - 切换到**手动模式**，在右侧任务池点击**人工上报缺口**（例如给缺车站点上报 10 辆紧急需求），再点击**执行调度**。查看车队调度方案，观察调度车沿校园道路行驶、装车、逐站卸车。站点库存与在途货量合计保持 **720** 辆。
+  - 再切回 **自动模式**，说明系统能够根据作息事件提前量自动触发预调度。
+- **1:30 - 2:20｜站点管理、借还曲线与车队配置（站点管理页）**：
+  - 切换到「站点管理」，筛选片区并选中热门站点，展示 **ECharts 借还趋势折线图**；演示修改站点预警阈值、启停作息事件及调整调度车容量。
+- **2:20 - 3:00｜调度记录追溯与架构总结（调度记录页）**：
+  - 切换到「调度记录」，按来源筛选刚生成的调度方案，展开趟次详情展示**起点 → 终点、搬运量、总里程与途经站点路径列表**。
+  - 收尾总结：单模块 Spring Boot + MyBatis-Plus + 纯 JS Vue 3，结构清晰、算法独立可测（可展示 `mvnw test` 全绿）、全程 720 守恒无漂移。
