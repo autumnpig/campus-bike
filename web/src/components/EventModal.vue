@@ -6,6 +6,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { Plus, Trash2, X } from "lucide-vue-next";
 import { createEvent, updateEvent } from "../api";
+import AppSelect from "./AppSelect.vue";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -16,12 +17,26 @@ const props = defineProps({
 const emit = defineEmits(["close", "saved"]);
 
 const EVENT_KINDS = [
-  { value: "CLASS_START", label: "上课" },
-  { value: "CLASS_END", label: "下课" },
-  { value: "MEAL", label: "饭点" },
-  { value: "LIBRARY_OPEN", label: "开馆" },
-  { value: "LIBRARY_CLOSE", label: "闭馆" },
+  { value: "CLASS_START", label: "上课（CLASS_START）" },
+  { value: "CLASS_END", label: "下课（CLASS_END）" },
+  { value: "MEAL", label: "饭点（MEAL）" },
+  { value: "LIBRARY_OPEN", label: "开馆（LIBRARY_OPEN）" },
+  { value: "LIBRARY_CLOSE", label: "闭馆（LIBRARY_CLOSE）" },
 ];
+
+const TARGET_MODES = [
+  { value: "ABSOLUTE", label: "绝对值" },
+  { value: "DELTA", label: "相对调整量" },
+];
+
+const DIRECTIONS = [
+  { value: "DEMAND", label: "需求（补车）" },
+  { value: "SUPPLY", label: "供给（疏散）" },
+];
+
+const stationOptions = computed(() =>
+  props.stations.map((st) => ({ value: st.code, label: `${st.code} · ${st.name}` })),
+);
 
 const WEEKDAYS = [
   { value: 1, label: "周一" },
@@ -207,11 +222,7 @@ async function submit() {
             </label>
             <label class="field">
               <span>作息类型</span>
-              <select v-model="form.kind" class="select">
-                <option v-for="k in EVENT_KINDS" :key="k.value" :value="k.value">
-                  {{ k.label }}（{{ k.value }}）
-                </option>
-              </select>
+              <AppSelect v-model="form.kind" :options="EVENT_KINDS" />
             </label>
             <label class="field">
               <span>事件时刻（HH:mm:ss）</span>
@@ -257,18 +268,11 @@ async function submit() {
               <div class="target-grid">
                 <label class="field">
                   <span>站点</span>
-                  <select v-model="t.stationCode" class="select" @change="onStationChange(t)">
-                    <option v-for="st in stations" :key="st.code" :value="st.code">
-                      {{ st.code }} · {{ st.name }}
-                    </option>
-                  </select>
+                  <AppSelect v-model="t.stationCode" :options="stationOptions" @change="onStationChange(t)" />
                 </label>
                 <label class="field">
                   <span>目标模式</span>
-                  <select v-model="t.targetMode" class="select">
-                    <option value="ABSOLUTE">绝对值</option>
-                    <option value="DELTA">相对调整量</option>
-                  </select>
+                  <AppSelect v-model="t.targetMode" :options="TARGET_MODES" />
                 </label>
                 <label class="field">
                   <span>目标值（辆）</span>
@@ -276,10 +280,7 @@ async function submit() {
                 </label>
                 <label class="field">
                   <span>潮汐方向</span>
-                  <select v-model="t.direction" class="select">
-                    <option value="DEMAND">需求（补车）</option>
-                    <option value="SUPPLY">供给（疏散）</option>
-                  </select>
+                  <AppSelect v-model="t.direction" :options="DIRECTIONS" />
                 </label>
               </div>
               <div class="target-foot">

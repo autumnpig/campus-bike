@@ -33,6 +33,8 @@ import {
 import CampusMapSvg from "../components/CampusMapSvg.vue";
 import StationDrawer from "../components/StationDrawer.vue";
 import TruckDrawer from "../components/TruckDrawer.vue";
+import AppSelect from "../components/AppSelect.vue";
+import { URGENCY_LABELS, URGENCY_OPTIONS } from "../data/urgency";
 
 const POLL_MS = 1000;
 const SPEED_OPTIONS = [1, 30, 60];
@@ -54,12 +56,6 @@ const STATE_LABELS = {
   EXECUTING: "执行中",
   COMPLETED: "已完成",
   CANCELLED: "已取消",
-};
-
-const URGENCY_LABELS = {
-  HIGH: "高紧急",
-  NORMAL: "普通",
-  LOW: "低紧急",
 };
 
 const TRUCK_DOT_COLORS = ["#EA580C", "#D97706", "#E11D48"];
@@ -96,6 +92,12 @@ let inFlight = false;
 
 const simulation = computed(() => dashboard.value?.simulation ?? null);
 const stations = computed(() => dashboard.value?.stations ?? []);
+const reportStationOptions = computed(() =>
+  stations.value.map((st) => ({
+    value: st.id,
+    label: `${st.code} ${st.name}（余 ${st.onHand}）`,
+  })),
+);
 const trucks = computed(() => dashboard.value?.trucks ?? []);
 const tasks = computed(() => dashboard.value?.tasks ?? []);
 const activeTripRoutes = computed(() => dashboard.value?.activeTripRoutes ?? []);
@@ -236,13 +238,14 @@ function shiftSpeed(delta) {
 
 /** 键盘快捷键：Space 开始/暂停，← 后退 1 分钟，→ 快进 1 分钟，↑/↓ 切换倍速 */
 function onKeyDown(event) {
-  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
   const tag = target?.tagName?.toUpperCase?.() || "";
   if (
     tag === "INPUT" ||
     tag === "TEXTAREA" ||
     tag === "SELECT" ||
+    target?.closest?.('[role="combobox"], [role="listbox"]') ||
     target?.isContentEditable
   ) {
     return;
@@ -471,11 +474,7 @@ onBeforeUnmount(() => {
       <form v-if="reportFormOpen" class="report-box" @submit.prevent="handleQuickReport">
         <label class="mini-field">
           <span>缺口站点</span>
-          <select v-model="reportStationId" class="select">
-            <option v-for="st in stations" :key="st.id" :value="st.id">
-              {{ st.code }} {{ st.name }}（余 {{ st.onHand }}）
-            </option>
-          </select>
+          <AppSelect v-model="reportStationId" :options="reportStationOptions" />
         </label>
         <div class="mini-row">
           <label class="mini-field">
@@ -491,11 +490,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="mini-field">
             <span>紧急度</span>
-            <select v-model="reportUrgency" class="select">
-              <option value="HIGH">高紧急</option>
-              <option value="NORMAL">普通</option>
-              <option value="LOW">低紧急</option>
-            </select>
+            <AppSelect v-model="reportUrgency" :options="URGENCY_OPTIONS" />
           </label>
         </div>
         <input

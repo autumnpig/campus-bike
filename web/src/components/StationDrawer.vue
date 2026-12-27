@@ -7,6 +7,8 @@
 import { computed, ref, watch } from "vue";
 import { AlertTriangle, MapPin, Send, X } from "lucide-vue-next";
 import { reportDispatch } from "../api";
+import AppSelect from "./AppSelect.vue";
+import { URGENCY_OPTIONS } from "../data/urgency";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -164,11 +166,7 @@ async function submitReport() {
           </label>
           <label class="field">
             <span>紧急程度</span>
-            <select v-model="urgency" class="select">
-              <option value="HIGH">高紧急</option>
-              <option value="NORMAL">普通</option>
-              <option value="LOW">低紧急</option>
-            </select>
+            <AppSelect v-model="urgency" :options="URGENCY_OPTIONS" />
           </label>
         </div>
         <label class="field">
