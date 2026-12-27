@@ -4,9 +4,28 @@
 
 ## 获取源码
 
-1. 使用当前 Windows 用户的 64 位 PowerShell，在可交互的桌面会话中运行。已有完整源码时直接使用该目录，保留本地修改。新下载时使用用户提供的仓库和分支，选择可写、短路径、空目录，例如 `$HOME\campus-bike`。重启期间目录必须保留。
-2. 使用部署分支时执行 `git clone --branch deploy/windows-docker https://github.com/autumnpig/campus-bike.git "$HOME\campus-bike"`。使用者指定其他分支时替换分支名。没有 Git 时可从 GitHub 的 Code → Download ZIP 下载对应分支，用 `Expand-Archive` 解压到新目录。私有仓库使用本人已有授权，缺少权限时请本人完成登录。
-3. 进入包含 `compose.yaml` 的根目录。检查 `deploy/windows.ps1`、`deploy/verify.ps1`、`backend/Dockerfile`、`web/Dockerfile`、`web/package-lock.json` 和两个源码目录。缺少文件时确认所选分支和版本。避免覆盖已有目录。
+使用当前 Windows 用户的 64 位 PowerShell，在可交互的桌面会话中运行。仓库默认分支为 `main`。已有完整源码时直接进入根目录，保留本地修改。首次下载时执行以下命令，重启期间保留下载目录。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$destination = Join-Path $HOME 'campus-bike'
+if (Test-Path -LiteralPath $destination) {
+    $destination = Join-Path $HOME ("campus-bike-" + [guid]::NewGuid().ToString('N'))
+}
+if (Get-Command git.exe -ErrorAction SilentlyContinue) {
+    git.exe clone --depth 1 https://github.com/autumnpig/campus-bike.git $destination
+    if ($LASTEXITCODE) { throw '下载仓库失败，请检查 GitHub 连接。' }
+    Set-Location -LiteralPath $destination
+} else {
+    New-Item -ItemType Directory -Path $destination | Out-Null
+    $archive = Join-Path $destination 'campus-bike.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/autumnpig/campus-bike/archive/refs/heads/main.zip' -OutFile $archive
+    Expand-Archive -LiteralPath $archive -DestinationPath $destination
+    Set-Location -LiteralPath (Join-Path $destination 'campus-bike-main')
+}
+```
+
+检查根目录中的 `compose.yaml`、`deploy/windows.ps1`、`deploy/verify.ps1`、`backend/Dockerfile`、`web/Dockerfile`、`web/package-lock.json` 和两个源码目录。确认文件完整后直接执行部署和验收。
 
 ## 执行与验收
 

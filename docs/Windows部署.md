@@ -4,14 +4,14 @@
 
 打开能在这台 Windows 电脑上执行 PowerShell、下载文件和启动软件的 Agent，发送以下内容。
 
-> 请在我的 Windows 电脑上部署 https://github.com/autumnpig/campus-bike 的 deploy/windows-docker 分支。下载完整源码，阅读根目录 AGENTS.md，按说明自动检查并安装 WSL 2 和 Docker Desktop，启动项目，验证登录和调度首页，打开浏览器并告诉我访问地址、账号密码和源码位置。管理员授权、许可协议和重启由我本人确认。保留已有数据。
+> 请在这台 Windows 电脑上部署 https://github.com/autumnpig/campus-bike ，按照根目录的 AGENTS.md 安装环境、启动项目、验证登录并打开浏览器。
 
-使用其他分支时，在消息中写明分支名。仓库需要访问权限时，请在本机登录有权限的 GitHub 账号。重启后 Agent 的聊天会话可能结束，Windows 会独立继续执行部署脚本。
+仓库公开可读，默认分支 `main` 已包含 [Agent 部署指令](../AGENTS.md)。电脑没有安装 Git 时，Agent 可以自动下载并解压源码。安装期间请本人确认管理员授权、许可协议和重启。重启后 Agent 的聊天会话可能结束，使用同一账户登录后 Windows 会继续执行部署脚本。
 
 ## 自己双击启动
 
 1. 使用支持 Docker Desktop 的 64 位 Windows 电脑。按 `Win + R`，输入 `winver` 查看版本。建议使用仍在支持期内的 Windows 11。打开任务管理器的「性能 → CPU」，确认「虚拟化」已启用。准备至少 8 GB 内存、足够的磁盘空间，以及能访问 GitHub、Docker、Docker Hub、Maven Central 和 npm 的网络。
-2. 在 GitHub 仓库页面选择包含部署文件的分支，点击 **Code → Download ZIP**。下载后右键选择「全部解压」，打开包含 `启动项目.bat` 和 `compose.yaml` 的文件夹。使用本地短路径，重启前保留该文件夹。
+2. 在 [GitHub 仓库首页](https://github.com/autumnpig/campus-bike) 点击 **Code → Download ZIP**。下载后右键选择「全部解压」，打开包含 `启动项目.bat` 和 `compose.yaml` 的文件夹。使用本地短路径，重启前保留该文件夹。
 3. 双击 **启动项目.bat**。如果电脑上还没有 Docker Desktop，脚本会检查虚拟化，按需启用 Windows 功能，安装或更新 WSL 2，下载并验证 Docker 官方安装程序，再为当前用户安装 Docker Desktop。Java、Node.js 和 MySQL 由 Docker 提供，无需手动配置数据库。
 4. 遇到管理员授权时核对程序名称。出现重启提示时先保存工作。可以选择稍后自行重启。使用同一账户登录后，Windows 会执行一次已登记的继续安装命令，随后自动清除该项。系统策略阻止自动执行时，再次双击启动脚本即可。
 5. 首次打开 Docker Desktop 时请阅读许可协议，自行决定是否接受。保持 Linux 容器模式。等待命令窗口完成下载、构建、登录和数据检查。成功后浏览器会自动打开。输入用户名 **admin** 和密码 **123456**。

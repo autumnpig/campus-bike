@@ -1,8 +1,16 @@
 # 校骑潮汐 · 校园共享单车潮汐调度系统
 
-**Windows 快速演示**　下载并解压完整源码，双击 `启动项目.bat`。也可以把仓库地址发给能操作本机的 Agent，请它按照 [AGENTS.md](AGENTS.md) 安装、启动并验证。首次使用需要联网，管理员授权、重启和许可协议由本人确认。详见 [Windows 部署教程](docs/Windows部署.md)。
-
 面向高校校园早/午/晚高峰潮汐用车场景的共享单车仿真与智能调度系统（以南京信息工程大学浦口校区为原型），采用清晰标准的 **Spring Boot 3.5 + MyBatis-Plus 3.5 + MySQL 8 + Vue 3 (纯 JavaScript) + ECharts** 架构实现，无多余企业级中间件依赖，适合课程设计与毕业答辩演示。
+
+## Windows 一键部署
+
+把下面这句话发给能在本机执行 PowerShell 的 Agent。
+
+> 请在这台 Windows 电脑上部署 https://github.com/autumnpig/campus-bike ，按照根目录的 AGENTS.md 安装环境、启动项目、验证登录并打开浏览器。
+
+Agent 请直接阅读 [AGENTS.md](AGENTS.md)。默认分支 `main` 已包含完整部署文件，首次安装需要联网。管理员授权、许可协议和系统重启由使用者本人确认。
+
+也可以点击 **Code → Download ZIP**，解压后双击 `启动项目.bat`。浏览器会自动打开本机网址，使用 **admin** 和 **123456** 登录。双击 `停止项目.bat` 可停止服务并保留数据。详见 [Windows 部署教程与故障排查](docs/Windows部署.md)。
 
 ---
 
@@ -78,7 +86,9 @@ campus-bike/
 
 ---
 
-## 四、本地启动步骤
+## 四、本地开发环境与启动步骤
+
+使用 Windows 一键部署时可以跳过本节。Docker 会提供 Java、Node.js 和 MySQL 环境。
 
 ### 1. 环境准备
 
