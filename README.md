@@ -2,7 +2,13 @@
 
 面向高校校园早/午/晚高峰潮汐用车场景的共享单车仿真与智能调度系统（以南京信息工程大学浦口校区为原型），采用清晰标准的 **Spring Boot 3.5 + MyBatis-Plus 3.5 + MySQL 8 + Vue 3 (纯 JavaScript) + ECharts** 架构实现，无多余企业级中间件依赖，适合课程设计与毕业答辩演示。
 
-## Windows 一键部署
+## 使用演示数据启动
+
+按照[手动部署教程](#manual-setup)导入根目录的 [campus_bike.sql](campus_bike.sql)，即可从 **07:42** 的暂停状态继续演示。快照包含站点配置、调度任务、调度方案、行程和骑行记录。系统登录账号为 `admin`，密码为 `123456`，仅供本机演示。
+
+## Windows 使用 Docker 部署
+
+Docker 使用独立的数据卷，首次启动时从 **07:29** 的初始场景开始。下列命令和批处理脚本使用 Docker。
 
 把下面这句话发给能在本机执行 PowerShell 的 Agent。
 
@@ -86,62 +92,92 @@ campus-bike/
 
 ---
 
-## 四、本地开发环境与启动步骤
+<a id="manual-setup"></a>
 
-使用 Windows 一键部署时可以跳过本节。Docker 会提供 Java、Node.js 和 MySQL 环境。
+## 四、手动部署（无需 Docker）
 
-### 1. 环境准备
+### 1. 准备本机环境
 
-- **JDK 21**（如 Temurin 21：`/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home`）
-- **MySQL 8**（创建空库 `campus_bike_dev`，编码 `utf8mb4`）
-- **Node.js 20+** 与 npm
+下载并解压仓库源码。在包含 `campus_bike.sql`、`backend` 和 `web` 的项目根目录打开终端。安装 JDK 21、MySQL 8 服务端与命令行客户端、Node.js 24 和 npm，启动 MySQL 服务。以下命令以 Windows PowerShell 为例。
 
-### 2. 配置数据库连接
+```powershell
+java -version
+mysql --version
+node --version
+npm.cmd --version
+```
 
-复制 `.env.example` 为根目录 `.env`，填写本机 MySQL 连接信息（不要提交 `.env` 到 Git）：
+项目自带 Maven Wrapper，首次运行要联网下载依赖。请确保本机的 8080 和 5173 端口可用。
+
+### 2. 首次启动前导入数据库
+
+使用具备建库权限的本机 MySQL 账号。下例使用 `root`，按提示输入自己的 MySQL 密码。SQL 文件会创建 `campus_bike` 数据库、9 张表和演示数据。**无需预先建库，已有同名库时请停止导入。** 若需保留已有数据库并单独导入快照，请在 SQL 副本中将 `CREATE DATABASE` 和 `USE` 的库名改为同一个新名称，并同步修改下一节的连接地址。
+
+Windows PowerShell 中执行以下命令，使用 `cmd.exe` 处理文件输入。
+
+```powershell
+cmd.exe /d /c "mysql --default-character-set=utf8mb4 -u root -p < campus_bike.sql"
+if ($LASTEXITCODE -ne 0) { throw '导入失败，请检查 MySQL 提示并停止后续操作。' }
+```
+
+macOS 或 Linux 终端使用以下命令。
 
 ```bash
-cp .env.example .env
+mysql --default-character-set=utf8mb4 -u root -p < campus_bike.sql
 ```
+
+也可用 Navicat 或 MySQL Workbench 打开并执行完整 SQL 文件，选择 UTF-8 编码，遇到错误立即停止。请勿启用忽略错误或强制继续执行。
+
+导入后可在数据库客户端执行以下查询，预期结果为 `PAUSED`、`2026-12-21 07:42:00`、24 个站点和 720 辆单车。
+
+```sql
+USE campus_bike;
+SELECT clock, sim_at,
+       (SELECT COUNT(*) FROM station) AS stations,
+       (SELECT SUM(on_hand) FROM station) + (SELECT SUM(cargo) FROM dispatch_truck) AS bikes
+FROM simulation_state WHERE id = 1;
+```
+
+### 3. 配置本机连接
+
+在项目根目录新建 `.env`。如已有配置，保留原文件并核对以下字段。填写自己电脑上的 MySQL 账号和密码，确保该账号有权在目标库中建表和读写数据。`.env` 只保存在本机。
 
 ```dotenv
-DB_URL='jdbc:mysql://127.0.0.1:3306/campus_bike_dev'
-DB_USER='campus_dev'
-DB_PASSWORD='你的密码'
-# SERVER_PORT=8080
+DB_URL='jdbc:mysql://127.0.0.1:3306/campus_bike'
+DB_USER='你的本机 MySQL 用户名'
+DB_PASSWORD='你的本机 MySQL 密码'
+SERVER_PORT=8080
 ```
 
-> **自动建表与初始化说明**：后端启用了 `spring.sql.init.mode=always`，启动时会自动执行 `backend/src/main/resources/schema.sql` 幂等创建 9 张表并写入默认管理员 `admin / 123456`；随后 `DataInitializer` 检测到 `station` 表为空时，自动读取 `nuist-pukou-v1.json` 写入 24 个站点（720 辆车）、6 个作息事件、3 辆调度车与 `07:29` 初始仿真时钟。
+若使用了其他 MySQL 端口或库名，请修改 `DB_URL`。已有同名系统环境变量时，后端会优先读取系统环境变量。
 
-### 3. 启动项目（两种方式任选）
+### 4. 启动后端和前端
 
-#### 方式一：IDEA + 终端（推荐开发与答辩调试）
+在项目根目录的第一个 PowerShell 窗口启动后端，保持窗口打开。
 
-1. 用 IntelliJ IDEA 打开 `backend/`，确保项目 SDK 为 **JDK 21**，直接点击 `CampusBikeApplication` 的绿色运行按钮启动后端（`main` 方法会自动读取根目录 `.env`，监听 `8080`）。
-2. 新开终端启动前端（监听 `5173`，自动代理 `/api` 到 `8080`）：
-   ```bash
-   cd web
-   npm install
-   npm run dev
-   ```
-3. 浏览器打开 `http://127.0.0.1:5173`，使用默认账号 **`admin`** / 密码 **`123456`** 登录。
-
-#### 方式二：一键脚本启动（演示推荐）
-
-在项目根目录直接运行：
-
-```bash
-./run-demo.sh
+```powershell
+cd backend
+$env:SERVER_ADDRESS = '127.0.0.1'
+.\mvnw.cmd spring-boot:run
 ```
 
-- 自动加载 `.env`、拉起或复用本机 MySQL（3306）、检测 JDK 21 并行启动前后端。
-- 如果数据库里残留过旧版本的历史表（例如早期的 Flyway 表或旧结构表），可先一键清表再重建：
-  ```bash
-  ./run-demo.sh --reset-db
-  ```
-- 按 `Ctrl+C` 即可优雅停止前后端进程。
+在项目根目录的第二个 PowerShell 窗口启动前端。
 
-### 4. 运行后端核心单元测试
+```powershell
+cd web
+npm.cmd ci
+npm.cmd run dev
+```
+
+macOS 或 Linux 用户在 `backend` 目录执行 `SERVER_ADDRESS=127.0.0.1 ./mvnw spring-boot:run`，在 `web` 目录依次执行 `npm ci` 和 `npm run dev`。也可以在 IntelliJ IDEA 中使用 JDK 21 运行 `CampusBikeApplication`，将环境变量 `SERVER_ADDRESS` 设为 `127.0.0.1`。
+
+### 5. 登录和再次启动
+
+打开 `http://127.0.0.1:5173`，使用系统账号 **admin** 和密码 **123456** 登录。首次导入后应显示 07:42、24 个站点和 3 辆调度车。若显示 07:29，请核对后端连接的数据库名称和导入结果。
+
+在两个窗口分别按 `Ctrl+C` 停止服务。再次运行时只需启动 MySQL、后端和前端，无需重复导入。依赖没有变化时可跳过 `npm ci`。macOS 已配置本机环境后，也可以在根目录执行 `./run-demo.sh` 启动。请勿对保留演示数据的库使用 `--reset-db`，该参数会清空数据库中的表。
+
+### 6. 运行后端核心单元测试
 
 单元测试不依赖 MySQL，可独立验证 Dijkstra 最短路、车队调度与 720 辆单车守恒。
 
@@ -215,7 +251,7 @@ JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home ./backe
 ### 答辩 3 分钟现场演示流程
 
 - **0:00 - 0:35｜登录与全景介绍（调度首页）**：
-  - 使用 `admin / 123456` 登录，展示南信大浦口校区离线 SVG 地图与顶栏 KPI：当前处于 `07:29` 早课前夕，24 站总计 **720 辆单车守恒**（在桩 720 + 在途 0）。
+  - 使用 `admin / 123456` 登录，展示南信大浦口校区地图与车辆统计。导入演示快照后从 `07:42` 继续，使用初始场景时从 `07:29` 开始。两种情况下均可核对 24 个站点的在桩车辆与调度车在途货量合计为 **720 辆**。
 - **0:35 - 1:30｜潮汐仿真与自动/手动调度闭环**：
   - 在底部控制条切到 `60x` 倍速并点击**开始仿真**，演示宿舍区借车量上升、教学区积压与缺口预警点亮。
   - 切换到**手动模式**，在右侧任务池点击**人工上报缺口**（例如给缺车站点上报 10 辆紧急需求），再点击**执行调度**。查看车队调度方案，观察调度车沿校园道路行驶、装车、逐站卸车。站点库存与在途货量合计保持 **720** 辆。
