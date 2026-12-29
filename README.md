@@ -8,7 +8,7 @@
 
 > 请在我的 Windows 电脑上部署 https://github.com/autumnpig/campus-bike
 
-Agent 请按 [AGENTS.md](AGENTS.md) 执行。默认使用本机原生部署，无需 Docker。脚本自动补装缺少的工具、导入 [campus_bike.sql](campus_bike.sql)、启动项目、验证登录并打开网页。首次运行需要联网。若 Windows 提示安装 Visual C++ 运行库，请本人确认。
+Agent 请按 [AGENTS.md](AGENTS.md) 执行。使用本机原生部署。脚本自动补装缺少的工具、导入 [campus_bike.sql](campus_bike.sql)、启动项目、验证登录并打开网页。首次运行需要联网。若 Windows 提示安装 Visual C++ 运行库，请本人确认。
 
 已经下载源码时，可在项目根目录打开 PowerShell 执行以下命令。
 
@@ -21,10 +21,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\native.ps1 Star
 ## 手动部署
 
 按照[手动部署教程](#manual-setup)导入根目录的 [campus_bike.sql](campus_bike.sql)，即可从 **07:42** 的暂停状态继续演示。快照包含站点配置、调度任务、调度方案、行程和骑行记录。系统登录账号为 `admin`，密码为 `123456`，仅供本机演示。
-
-## 可选的 Docker 部署
-
-根目录的 `启动项目.bat`、`停止项目.bat` 和 `重置数据.bat` 专用于 [Docker 部署](docs/Windows部署.md#docker)。该方式使用独立数据卷，首次启动从 **07:29** 的初始场景开始。
 
 ---
 
@@ -102,7 +98,7 @@ campus-bike/
 
 <a id="manual-setup"></a>
 
-## 四、手动部署（无需 Docker）
+## 四、手动部署
 
 ### 1. 准备本机环境
 

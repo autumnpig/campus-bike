@@ -1,6 +1,6 @@
 # Windows 本机演示部署
 
-使用者要求在 Windows 上部署、运行或体验本项目时，默认执行本机原生部署。完成下载、环境检查、依赖安装、数据库导入、启动和验收。需要能够操作目标电脑的 Agent。仅在使用者明确指定 Docker 时采用 [Docker 教程](docs/Windows部署.md#docker)。阅读、审查或修改仓库时无需安装软件。
+使用者要求在 Windows 上部署、运行或体验本项目时，执行本机原生部署。完成下载、环境检查、依赖安装、数据库导入、启动和验收。需要能够操作目标电脑的 Agent。阅读、审查或修改仓库时无需安装软件。
 
 ## 获取源码
 
@@ -49,4 +49,4 @@ if ($LASTEXITCODE) { throw '部署验证失败' }
 
 ## 数据范围
 
-使用者要求停止时执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\native.ps1 Stop`。保留现有数据库、服务、配置和项目目录。禁止上传或展示凭据、清空数据、把 SQL 导入电脑已有的 MySQL 实例或开放局域网端口。根目录三个批处理文件用于 Docker，原生部署时不要执行。
+使用者要求停止时执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\native.ps1 Stop`。保留现有数据库、服务、配置和项目目录。禁止上传或展示凭据、清空数据、把 SQL 导入电脑已有的 MySQL 实例或开放局域网端口。
