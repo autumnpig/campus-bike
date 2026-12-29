@@ -1,138 +1,171 @@
-# 校骑潮汐 · 校园共享单车潮汐调度系统
+# 校骑潮汐 · 校园共享单车高峰调度与仿真系统
 
-面向高校校园早/午/晚高峰潮汐用车场景的共享单车仿真与智能调度系统（以南京信息工程大学浦口校区为原型），采用清晰标准的 **Spring Boot 3.5 + MyBatis-Plus 3.5 + MySQL 8 + Vue 3 (纯 JavaScript) + ECharts** 架构实现，无多余企业级中间件依赖，适合课程设计与毕业答辩演示。
+以南京信息工程大学浦口校区为原型的校园共享单车高峰调度与仿真平台，采用 **Java 21 + Spring Boot 3.5 + MyBatis-Plus 3.5 + MySQL 8 + Vue 3 + ECharts** 单模块三层架构实现，支持校园路网与高峰骑行仿真、多车多趟动态派车、库存预占与守恒校验、以及离线地图监控与历史路线复盘。
 
-## Windows 一键部署
+---
 
-将下面这句话发给能在这台电脑上运行 PowerShell 的 Agent。
+## 一、核心功能与架构设计
+
+1. **路网建模与确定性仿真**
+   - 基于 [nuist-pukou-v1.json](backend/src/main/resources/scenarios/nuist-pukou-v1.json) 建模 **24 个站点（1440 个车位、720 辆单车）**、**24 栋楼宇**、**104 个路口**、**3 个车库**（共 **155 个节点、414 条有向边**）、**6 个作息事件**与 **6 个工作日高峰时段**（约 20% 跨苑骑行）。
+   - 支持倍速推进（`1~3600` 可配）、单步 `+60s`、整分钟事件边界处理、固定随机种子复现及 **120 步内存快照回退（`STEP_BACK`）**。
+2. **多车多趟调度规划引擎**
+   - 启动时基于 `ShortestPathSolver`（Dijkstra）预计算全源最短路径矩阵，等长路径按节点编码字典序确定性打破。
+   - `DispatchPlanner` 采用 **4 级优先级**（10 分钟内到期事件 > 紧急缺车 > 其他事件 > 普通缺车）与**分组束搜索（宽度 640）**，结合载重、装卸耗时与截止时间规划单趟多站配送。
+   - 通过 `TidalRideFlow.netWithdrawals` 预判截止前学生净借出量，用于修正需求并保护供车库存；自动模式下每分钟结合在途车辆预计空闲位置与时间滚动重规划。
+3. **库存预占与全链路守恒**
+   - 派车时在事务内先记账供车站 `reserved_out` 与目的站 `reserved_in`，学生借还实时校验可用库存与空位（避免借空预留车辆或还满预留车位）。
+   - 同站自动巡检与作息事件任务合并去重，并扣除待办人工上报量。
+   - 装卸到站时在同一 `@Transactional` 事务中成对更新站点库存与车载货量并释放预留，全程保持 `SUM(station.on_hand) + SUM(dispatch_truck.cargo) === 720`；单实例下通过 `synchronized` 协调仿真时钟与控制入口。
+4. **离线 SVG 监控与历史复盘**
+   - 内置南信大浦口校区贴路折线底图（无需外网地图 Key），首页按需每秒轮询动态快照（页面不可见或已有在途请求时跳过）。
+   - 按后端逐边里程插值与跨趟队列平滑播放调度车轨迹，联动 ECharts 单站借还趋势曲线与历史调度方案路线回放。
+
+---
+
+## 二、调度效率实测对比
+
+在隔离双库环境下，使用固定随机种子 `20261219` 分别运行早课前（`07:29`）、午高峰（`11:55`）、晚高峰（`17:50`）3 个 1 小时窗口（每个窗口 60 次单步推进，207 笔学生骑行的时间与起终点逐条一致），对比基准贪心策略（`86a45ef`）与分组束搜索策略（`c2adab4`）：
+
+| 指标 | 基准贪心策略 | 分组束搜索策略 | 变化 |
+| --- | ---: | ---: | ---: |
+| 实际送达量 | 155 辆 | 229 辆 | **+47.7%** |
+| 完整计划里程 | 25,484 m | 15,443 m | **-39.4%** |
+| 空驶里程 | 13,265 m | 6,904 m | **-48.0%** |
+| 出车趟数 | 40 趟 | 23 趟 | **-42.5%** |
+| 各窗口装载率 | 16.6% – 24.3% | 40.0% – 56.8% | 显著提升 |
+| 全校累计缺车量 | 5,379 辆·分钟 | 4,714 辆·分钟 | **-12.4%** |
+| 单次推进最长耗时（含网络与 DB） | 约 42 ms | 约 158 ms | 延迟换收益 |
+
+- 优化版本重复运行 2 次，23 趟行程的路线、装载量与停靠时间逐条一致。
+- 晚高峰 540 秒极限窗口内送达 32 辆，达到一车一趟独立枚举上界。
+- 完整实验口径与分窗口明细见 [三个高峰场景的调度效率实测](docs/调度效率实测.md)。
+
+---
+
+## 三、技术栈
+
+| 层级 | 技术选型 | 说明 |
+| --- | --- | --- |
+| 后端 | `Java 21` + `Spring Boot 3.5.16` | 单模块标准三层 Maven 工程 |
+| 持久层 | `MyBatis-Plus 3.5.12` + `MySQL 8` | 单库 + 单份幂等 `schema.sql` 自动建表 |
+| 会话鉴权 | `HttpSession` + `HandlerInterceptor` | 拦截 `/api/**`，放行 `/api/auth/login` 与 `/api/health` |
+| 调度与仿真算法 | 纯 Java 包 `cn.campusbike.algorithm` | Dijkstra、分组束搜索、潮汐骑行模型 |
+| 前端 | `Vue 3.5` + `Vite 8.4` + `vue-router 4.5` + `axios` + `reka-ui` | 纯 JavaScript + 原生 CSS，开发端口 `5173` 代理 `/api` 到 `8080` |
+| 可视化 | 离线 SVG 校园地图 + `ECharts 6.1` + `lucide-vue-next` | 实时监控看板 + 单站借还趋势折线图 |
+| 测试 | `JUnit`（`spring-boot-starter-test`）+ Node 内置 `node:test` | 后端算法/守恒单测 + 前端路网几何与动画单测 |
+
+---
+
+## 四、项目目录结构
+
+```text
+campus-bike/
+├── .env.example                 # 单库 MySQL 连接示例（复制为 .env 使用）
+├── AGENTS.md                    # Windows 本机原生自动部署说明
+├── campus_bike.sql              # 演示数据库快照（停在 07:42，24 站 / 720 车）
+├── run-demo.sh                  # macOS 一键启动脚本
+├── deploy/                      # Windows 原生一键部署脚本
+│   ├── native.ps1               # Start / Stop / Verify 入口
+│   ├── windows-tools.ps1        # 运行环境检测与工具下载校验
+│   ├── launch.mjs               # 进程启动管理
+│   └── verify.ps1               # 健康检查、登录与数据守恒验收
+├── docs/                        # 项目文档
+│   ├── 调度效率实测.md           # 三高峰窗口对照实验明细
+│   └── Windows部署.md           # Windows 原生部署与故障排查
+├── backend/                     # 单模块 Spring Boot 后端（47 主 Java + 3 单测 + 3 资源）
+│   ├── pom.xml
+│   ├── mvnw / mvnw.cmd          # 内置 Maven Wrapper
+│   └── src/
+│       ├── main/java/cn/campusbike/
+│       │   ├── CampusBikeApplication.java
+│       │   ├── common/          # 统一响应、异常处理、密码与时间工具（5）
+│       │   ├── config/          # 鉴权拦截、Web 配置、MyBatis-Plus、场景与初始化（5）
+│       │   ├── algorithm/       # RoadGraph、ShortestPathSolver、DispatchPlanner、TidalRideFlow 等（5）
+│       │   ├── entity/          # 9 张 MySQL 表实体类（9）
+│       │   ├── mapper/          # 9 个 MyBatis-Plus BaseMapper（9）
+│       │   ├── dto/             # 请求与响应 DTO（2）
+│       │   ├── service/         # 仿真引擎、调度服务、首页快照、基础配置（4）
+│       │   └── controller/      # 7 个 REST Controller（7）
+│       ├── main/resources/
+│       │   ├── application.yml
+│       │   ├── schema.sql       # 9 张核心表幂等建表脚本
+│       │   └── scenarios/nuist-pukou-v1.json
+│       └── test/java/cn/campusbike/algorithm/
+│           ├── ShortestPathSolverTest.java
+│           ├── DispatchPlannerTest.java
+│           └── RideFlowConservationTest.java
+└── web/                         # Vue 3 纯 JS 前端（web/src 共 24 个源码文件）
+    ├── package.json             # 6 个运行依赖 + 2 个构建依赖
+    ├── vite.config.js           # 5173 端口 + /api -> 127.0.0.1:8080 代理
+    ├── native.mjs               # Windows 原生模式数据库初始化与服务托管
+    ├── tests/
+    │   └── realRouteGeometry.test.js # 7 项路网投影、连续转弯与跨趟动画测试
+    └── src/
+        ├── main.js / App.vue
+        ├── router/index.js      # 4 个路由与登录守卫
+        ├── api/index.js         # axios 接口封装与 401 跳转
+        ├── stores/appState.js   # 全局响应式状态
+        ├── styles/main.css      # 原生 CSS 样式
+        ├── data/                # 离线底图坐标与紧急度映射（2）
+        ├── utils/               # 贴路展开、里程插值、跨趟动画与底图渲染（6）
+        ├── components/          # 地图、趋势图、下拉控件、侧栏与事件弹窗（6）
+        └── views/               # LoginView、DashboardView、StationsView、RecordsView（4）
+```
+
+---
+
+## 五、快速开始
+
+### 方式一：Windows 本机原生一键部署
+
+可将下面这句话发送给能在目标电脑运行 PowerShell 的 Agent（按 [AGENTS.md](AGENTS.md) 执行）：
 
 > 请在我的 Windows 电脑上部署 https://github.com/autumnpig/campus-bike
 
-Agent 请按 [AGENTS.md](AGENTS.md) 执行。使用本机原生部署。脚本自动补装缺少的工具、导入 [campus_bike.sql](campus_bike.sql)、启动项目、验证登录并打开网页。首次运行需要联网。若 Windows 提示安装 Visual C++ 运行库，请本人确认。
-
-已经下载源码时，可在项目根目录打开 PowerShell 执行以下命令。
+或已下载源码时，在项目根目录打开 PowerShell 执行：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\native.ps1 Start
 ```
 
-使用 **admin / 123456** 登录。首次启动从 **07:42** 的暂停状态开始。再次启动会保留进度。停止时将命令末尾的 `Start` 改为 `Stop`。详见 [Windows 部署与排查](docs/Windows部署.md)。
-
-## 手动部署
-
-按照[手动部署教程](#manual-setup)导入根目录的 [campus_bike.sql](campus_bike.sql)，即可从 **07:42** 的暂停状态继续演示。快照包含站点配置、调度任务、调度方案、行程和骑行记录。系统登录账号为 `admin`，密码为 `123456`，仅供本机演示。
-
----
-
-## 一、系统核心亮点
-
-1. **真实校园路网与潮汐仿真**使用 `nuist-pukou-v1.json` 场景数据，覆盖三苑的 **24 个站点**、**1440 个车位**、**720 辆单车**、**104 个路口**、**414 条有向边**、**6 个校园作息事件**与 **3 辆调度车**。地图按当前时段的起终点权重估算苑内学生流向，骑行记录按实际完成的借还车统计。
-2. **全程 720 辆单车严格守恒**：实时监控并校验 `站点在桩总数 (SUM station.on_hand) + 调度车在途货量 (SUM dispatch_truck.cargo) === 720`，装车、在途、卸车与骑行全链路守恒。
-3. **Dijkstra 最短路与车队调度**使用 414 条有向边构建全源距离矩阵，支持自动（`AUTO`）与手动（`MANUAL`）派车。调度程序结合学生骑行需求，统一规划多辆调度车的多趟行程，支持一趟配送多个站点。参见[三个场景的调度效率实测](docs/调度效率实测.md)。
-4. **高精度离线 SVG 校园地图 + 实时动画**：无需外网地图 Key，内置南信大浦口校区贴路折线底图，实时展示站点水位预警、调度车贴路行驶动画与进度插值，配合 ECharts 单站借还趋势曲线。
-5. **标准轻量前后端架构**：
-   - 后端单模块标准三层结构（47 个主 Java 文件），使用轻量 `HttpSession` + `HandlerInterceptor` 鉴权，零 Spring Security / Flyway 冗余配置。
-   - 前端纯 JS + 原生 CSS（21 个源码/配置文件），零 TypeScript / Tailwind / 代码生成器负担，代码打开即懂。
-
----
-
-## 二、技术栈一览
-
-| 层级 | 技术选型 | 说明 |
-| --- | --- | --- |
-| 后端框架 | Spring Boot `3.5.16` (JDK 21) | 单模块标准 Maven 工程 |
-| 持久层 | MyBatis-Plus `3.5.12` + MySQL 8 | 单个数据库 + 单份幂等 `schema.sql` 自动建表 |
-| 会话鉴权 | `HttpSession` + `HandlerInterceptor` | 拦截 `/api/**`，放行登录与健康检查，预置 `admin / 123456` |
-| 核心算法 | 自研纯 Java 算法包 `cn.campusbike.algorithm` | Dijkstra 最短路、距离矩阵、车队多趟束搜索、潮汐骑行模型 |
-| 前端框架 | Vue `3.5` + Vite `8` + `vue-router` + `axios` | 纯 JavaScript + 原生 CSS，开发端口 `5173` 代理 `/api` 到 `8080` |
-| 数据可视化 | 自绘离线 SVG 校园地图 + ECharts `6` + `lucide-vue-next` | 实时地图监控 + 单站借还趋势折线图 |
-
----
-
-## 三、项目目录结构
-
-```text
-campus-bike/
-├── .env.example                 # 单库 MySQL 连接示例（复制为 .env 使用）
-├── run-demo.sh                  # 一键启动脚本（MySQL + 后端 8080 + 前端 5173）
-├── README.md                    # 项目说明与答辩指南
-├── backend/                     # 标准单模块 Spring Boot 后端（47 Java + 3 单测 + 3 资源）
-│   ├── pom.xml                  # 单模块依赖（web + mybatis-plus + mysql + test）
-│   ├── mvnw / mvnw.cmd          # 内置 Maven Wrapper
-│   └── src/
-│       ├── main/java/cn/campusbike/
-│       │   ├── CampusBikeApplication.java   # 启动类（自动读取根目录 .env、开启定时仿真）
-│       │   ├── common/          # Result 统一响应、异常拦截、加盐 SHA-256 密码与时间工具（5）
-│       │   ├── config/          # AuthInterceptor、WebConfig、MyBatis-Plus、场景加载与首次初始化（5）
-│       │   ├── algorithm/       # RoadGraph、ShortestPathSolver、DispatchPlanner、TidalRideFlow 等（5）
-│       │   ├── entity/          # 9 张 MySQL 表对应实体类（9）
-│       │   ├── mapper/          # 9 个 MyBatis-Plus BaseMapper 接口（9）
-│       │   ├── dto/             # ApiRequests / ApiResponses 前后端传输对象（2）
-│       │   ├── service/         # 仿真引擎、调度服务、首页快照、基础配置服务（4）
-│       │   └── controller/      # 7 个 REST Controller（覆盖 16 个核心接口 + /api/health）（7）
-│       ├── main/resources/
-│       │   ├── application.yml  # 端口、单库数据源与 schema.sql 自动初始化配置
-│       │   ├── schema.sql       # 9 张核心表幂等建表脚本 + 预置 admin/123456
-│       │   └── scenarios/nuist-pukou-v1.json # 南信大浦口校区路网、站点、事件与车队场景
-│       └── test/java/cn/campusbike/
-│           ├── ShortestPathSolverTest.java   # Dijkstra 最短路与 24 站距离矩阵测试
-│           ├── DispatchPlannerTest.java      # 车队多趟调度与多站配送测试
-│           └── RideFlowConservationTest.java # 潮汐骑行与 720 辆单车守恒测试
-└── web/                         # 极简 Vue 3 纯 JS 前端（21 个核心文件）
-    ├── package.json             # 仅 5 个运行依赖 + 2 个构建依赖
-    ├── vite.config.js           # 5173 端口 + /api -> 127.0.0.1:8080 代理
-    ├── index.html
-    └── src/
-        ├── main.js / App.vue    # 入口与顶部导航布局
-        ├── router/index.js      # 4 个路由与 /api/auth/me 登录守卫
-        ├── api/index.js         # 单个 axios 文件集中封装全部 16 个接口与 401 跳转
-        ├── stores/appState.js   # 轻量响应式全局状态
-        ├── styles/main.css      # 原生 CSS 配色与通用组件样式
-        ├── data/nuistRealMap.js # 南信大离线底图与贴路坐标几何数据
-        ├── utils/               # 贴路展开、车辆插值、投影与底图渲染（5 个 JS）
-        ├── components/          # CampusMapSvg、StationRidesChart、抽屉与事件弹窗（5 个组件）
-        └── views/               # LoginView、DashboardView、StationsView、RecordsView（4 个页面）
-```
-
----
+- 自动检测并按需下载校验 JDK 21、Node.js 24、MySQL 8，创建独立数据目录与随机凭据并导入 [campus_bike.sql](campus_bike.sql)。
+- 首次启动从 **07:42** 暂停状态开始，登录账号 **`admin`**、密码 **`123456`**（仅供本机演示）。
+- 复核状态或停止服务时将末尾参数分别改为 `Verify` 或 `Stop`。详细说明与排查见 [Windows 原生部署与排查](docs/Windows部署.md)。
 
 <a id="manual-setup"></a>
 
-## 四、手动部署
+### 方式二：手动部署（Windows / macOS / Linux）
 
-### 1. 准备本机环境
+#### 1. 环境准备
 
-下载并解压仓库源码。在包含 `campus_bike.sql`、`backend` 和 `web` 的项目根目录打开终端。安装 JDK 21、MySQL 8 服务端与命令行客户端、Node.js 24 和 npm，启动 MySQL 服务。以下命令以 Windows PowerShell 为例。
+安装 **JDK 21**、**MySQL 8**、**Node.js 24** 与 **npm**，启动 MySQL 服务并确保 `8080`、`5173` 端口空闲。
 
-```powershell
+```bash
 java -version
 mysql --version
 node --version
-npm.cmd --version
+npm --version
 ```
 
-项目自带 Maven Wrapper，首次运行要联网下载依赖。请确保本机的 8080 和 5173 端口可用。
+#### 2. 导入数据库快照
 
-### 2. 首次启动前导入数据库
+在包含 `campus_bike.sql` 的项目根目录执行导入（会创建 `campus_bike` 库、9 张表及 `07:42` 演示数据；**已有同名库时请先停止导入**）。
 
-使用具备建库权限的本机 MySQL 账号。下例使用 `root`，按提示输入自己的 MySQL 密码。SQL 文件会创建 `campus_bike` 数据库、9 张表和演示数据。**无需预先建库，已有同名库时请停止导入。** 若需保留已有数据库并单独导入快照，请在 SQL 副本中将 `CREATE DATABASE` 和 `USE` 的库名改为同一个新名称，并同步修改下一节的连接地址。
-
-Windows PowerShell 中执行以下命令，使用 `cmd.exe` 处理文件输入。
+Windows PowerShell：
 
 ```powershell
 cmd.exe /d /c "mysql --default-character-set=utf8mb4 -u root -p < campus_bike.sql"
 if ($LASTEXITCODE -ne 0) { throw '导入失败，请检查 MySQL 提示并停止后续操作。' }
 ```
 
-macOS 或 Linux 终端使用以下命令。
+macOS / Linux：
 
 ```bash
 mysql --default-character-set=utf8mb4 -u root -p < campus_bike.sql
 ```
 
-也可用 Navicat 或 MySQL Workbench 打开并执行完整 SQL 文件，选择 UTF-8 编码，遇到错误立即停止。请勿启用忽略错误或强制继续执行。
-
-导入后可在数据库客户端执行以下查询，预期结果为 `PAUSED`、`2026-12-21 07:42:00`、24 个站点和 720 辆单车。
+导入后可执行以下查询确认，预期为 `PAUSED`、`2026-12-21 07:42:00`、`24`、`720`：
 
 ```sql
 USE campus_bike;
@@ -142,9 +175,9 @@ SELECT clock, sim_at,
 FROM simulation_state WHERE id = 1;
 ```
 
-### 3. 配置本机连接
+#### 3. 配置本机连接
 
-在项目根目录新建 `.env`。如已有配置，保留原文件并核对以下字段。填写自己电脑上的 MySQL 账号和密码，确保该账号有权在目标库中建表和读写数据。`.env` 只保存在本机。
+参考 `.env.example` 在项目根目录创建 `.env`（仅保存在本机，勿提交）：
 
 ```dotenv
 DB_URL='jdbc:mysql://127.0.0.1:3306/campus_bike'
@@ -153,84 +186,104 @@ DB_PASSWORD='你的本机 MySQL 密码'
 SERVER_PORT=8080
 ```
 
-若使用了其他 MySQL 端口或库名，请修改 `DB_URL`。已有同名系统环境变量时，后端会优先读取系统环境变量。
+#### 4. 启动后端与前端
 
-### 4. 启动后端和前端
+macOS / Linux：
 
-在项目根目录的第一个 PowerShell 窗口启动后端，保持窗口打开。
+```bash
+# 终端 1：后端
+cd backend && SERVER_ADDRESS=127.0.0.1 ./mvnw spring-boot:run
+
+# 终端 2：前端
+cd web && npm ci && npm run dev
+```
+
+Windows PowerShell：
 
 ```powershell
+# 窗口 1：后端
 cd backend
 $env:SERVER_ADDRESS = '127.0.0.1'
 .\mvnw.cmd spring-boot:run
-```
 
-在项目根目录的第二个 PowerShell 窗口启动前端。
-
-```powershell
+# 窗口 2：前端
 cd web
 npm.cmd ci
 npm.cmd run dev
 ```
 
-macOS 或 Linux 用户在 `backend` 目录执行 `SERVER_ADDRESS=127.0.0.1 ./mvnw spring-boot:run`，在 `web` 目录依次执行 `npm ci` 和 `npm run dev`。也可以在 IntelliJ IDEA 中使用 JDK 21 运行 `CampusBikeApplication`，将环境变量 `SERVER_ADDRESS` 设为 `127.0.0.1`。
-
-### 5. 登录和再次启动
-
-打开 `http://127.0.0.1:5173`，使用系统账号 **admin** 和密码 **123456** 登录。首次导入后应显示 07:42、24 个站点和 3 辆调度车。若显示 07:29，请核对后端连接的数据库名称和导入结果。
-
-在两个窗口分别按 `Ctrl+C` 停止服务。再次运行时只需启动 MySQL、后端和前端，无需重复导入。依赖没有变化时可跳过 `npm ci`。macOS 已配置本机环境后，也可以在根目录执行 `./run-demo.sh` 启动。请勿对保留演示数据的库使用 `--reset-db`，该参数会清空数据库中的表。
-
-### 6. 运行后端核心单元测试
-
-单元测试不依赖 MySQL，可独立验证 Dijkstra 最短路、车队调度与 720 辆单车守恒。
-
-```bash
-JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home ./backend/mvnw -f backend/pom.xml test
-```
+浏览器打开 `http://127.0.0.1:5173`，使用 **`admin` / `123456`** 登录。macOS 环境就绪后也可直接执行 `./run-demo.sh` 启动（保留演示数据时勿传 `--reset-db`）。
 
 ---
 
-## 五、MySQL 9 张核心表速查
+## 六、自动化测试
 
-建表脚本位于 [schema.sql](backend/src/main/resources/schema.sql)，全部使用 `InnoDB` + `utf8mb4`：
+- **后端单元测试**（不依赖 MySQL，覆盖 `ShortestPathSolverTest`、`DispatchPlannerTest`、`RideFlowConservationTest`）：
+
+  ```bash
+  # macOS / Linux
+  ./backend/mvnw -f backend/pom.xml test
+
+  # Windows PowerShell
+  .\backend\mvnw.cmd -f backend\pom.xml test
+  ```
+
+- **前端几何与动画测试**（7 项，校验米制投影、有向道路长度、连续转弯、跨趟必经卸车站及高峰流向）：
+
+  ```bash
+  node --test web/tests/realRouteGeometry.test.js
+  ```
+
+---
+
+## 七、数据库表结构（9 张核心表）
+
+建表脚本位于 [schema.sql](backend/src/main/resources/schema.sql)，统一使用 `InnoDB` + `utf8mb4`：
 
 | 表名 | 用途 | 关键字段 |
 | --- | --- | --- |
-| `sys_admin` | 管理员账号表 | `username`, `password_hash`（加盐 SHA-256，预置 `admin/123456`）, `role` |
-| `simulation_state` | 全局仿真时钟状态（固定 `id=1`） | `clock`, `mode`, `sim_at`, `start_at`, `speed`, `cursor_no` |
-| `station` | 24 个校园站点配置与实时库存 | `code`, `name`, `area`, `capacity`, `base_target`, `on_hand`, `reserved_out`, `reserved_in`, `alert_open` |
-| `campus_event` | 作息事件配置（早课/午休/放学等） | `code`, `name`, `local_time`, `lead_minutes`, `weekdays`, `enabled`, `targets_json` |
-| `dispatch_truck` | 3 辆调度车配置与实时状态 | `code`, `area`, `capacity`, `enabled`, `state`, `node_code`, `cargo`, `active_trip_id` |
+| `sys_admin` | 管理员账号 | `username`, `password_hash`（加盐 SHA-256，预置 `admin/123456`）, `role` |
+| `simulation_state` | 全局仿真时钟（固定 `id=1`） | `clock`, `mode`, `sim_at`, `start_at`, `speed`, `cursor_no` |
+| `station` | 24 个站点配置与实时库存 | `code`, `name`, `area`, `capacity`, `base_target`, `on_hand`, `reserved_out`, `reserved_in`, `alert_open` |
+| `campus_event` | 作息事件配置 | `code`, `name`, `local_time`, `lead_minutes`, `weekdays`, `enabled`, `targets_json` |
+| `dispatch_truck` | 3 辆调度车配置与状态 | `code`, `area`, `capacity`, `enabled`, `state`, `node_code`, `cargo`, `active_trip_id` |
 | `dispatch_task` | 统一调度任务池 | `source`, `task_type`, `station_id`, `priority`, `urgency`, `quantity`, `delivered`, `state` |
 | `dispatch_plan` | 调度方案汇总 | `source`, `state`, `total_bikes`, `delivered_bikes`, `total_distance_m`, `sim_at` |
-| `dispatch_trip` | 调度趟次明细与贴路路径 | `plan_id`, `trip_no`, `truck_id`, `pickup_station_id`, `dropoff_station_id`, `quantity`, `distance_m`, `traveled_m`, `route_json`, `stops_json` |
-| `ride_record` | 学生潮汐骑行记录（驱动借还曲线） | `from_station_id`, `to_station_id`, `quantity`, `sim_at` |
+| `dispatch_trip` | 调度趟次与路线明细 | `plan_id`, `trip_no`, `truck_id`, `pickup_station_id`, `dropoff_station_id`, `quantity`, `distance_m`, `traveled_m`, `route_json`, `stops_json` |
+| `ride_record` | 学生骑行记录 | `from_station_id`, `to_station_id`, `quantity`, `sim_at` |
 
 ---
 
-## 六、REST API 速查表（16 个核心接口）
+## 八、REST API 概览（16 个核心接口）
 
-- **统一返回格式**：`{ "code": 0, "message": "ok", "data": ... }`（成功 `code=0`，未登录返回 HTTP `401` + `code=401`，业务冲突 `code=409`）。
-- **鉴权说明**：基于 `HttpSession` + `AuthInterceptor`，仅放行 `POST /api/auth/login` 与免登录探活 `GET /api/health`。
+- **统一响应**：`{ "code": 0, "message": "ok", "data": ... }`（成功 `code=0`，未登录返回 HTTP `401` + `code=401`，业务冲突 `code=409`）。
+- **鉴权规则**：基于 `HttpSession` + `AuthInterceptor`，仅放行 `POST /api/auth/login` 与健康探活 `GET /api/health`。
 
-| 序号 | 方法与路径 | 说明 | 核心请求参数 / 返回要点 |
+| 序号 | 方法与路径 | 说明 | 核心参数 / 返回要点 |
 | --- | --- | --- | --- |
 | 1 | `POST /api/auth/login` | 管理员登录 | `{ username, password }` -> `{ id, username, role }` |
 | 2 | `POST /api/auth/logout` | 退出登录 | 清除 Session -> `null` |
 | 3 | `GET /api/auth/me` | 获取当前登录用户 | 未登录返回 HTTP 401 -> `{ id, username, role }` |
-| 4 | `GET /api/map` | 静态校园路网数据 | 155 个节点、414 条有向边和片区范围，供 `CampusMapSvg` 使用 |
-| 5 | `GET /api/dashboard` | 首页实时快照（每秒轮询） | `simulation`、`conservation(720)`、`summary`、`stations`、`trucks`、`tasks`、`activeTripRoutes` |
-| 6 | `POST /api/simulation/control` | 仿真控制 | `{ action: START\|PAUSE\|STEP\|RESET\|CONFIG, speed: 1\|10\|60, mode: AUTO\|MANUAL, targetTime }` |
-| 7 | `POST /api/dispatch/report` | 人工缺口上报 / 新增任务 | `{ stationId, quantity, urgency, note }` -> `TaskItem` |
-| 8 | `POST /api/dispatch/execute` | 执行调度规划并派车 | 可选 `{ taskIds }`（空则调度全部 `WAITING` 任务）-> `PlanItem`（含 `trips`） |
-| 9 | `GET /api/dispatch/plans` | 调度记录查询 | Query：`source`, `state`, `keyword` -> `PlanItem[]`（含每趟站点路径与 `stops`） |
+| 4 | `GET /api/map` | 静态校园路网数据 | 155 个节点、414 条有向边和片区范围 |
+| 5 | `GET /api/dashboard` | 首页实时快照 | `simulation`、`conservation(720)`、`summary`、`stations`、`trucks`、`tasks`、`activeTripRoutes` |
+| 6 | `POST /api/simulation/control` | 仿真控制 | `{ action: START\|PAUSE\|STEP\|STEP_BACK\|RESET\|CONFIG, speed: 1~3600, mode: AUTO\|MANUAL, targetTime }` |
+| 7 | `POST /api/dispatch/report` | 人工缺口上报 | `{ stationId, quantity, urgency, note }` -> `TaskItem` |
+| 8 | `POST /api/dispatch/execute` | 执行调度规划并派车 | 可选 `{ taskIds }`（空则调度全部 `WAITING` 任务）-> `PlanItem` |
+| 9 | `GET /api/dispatch/plans` | 调度记录查询 | Query：`source`, `state`, `keyword` -> `PlanItem[]` |
 | 10 | `GET /api/stations` | 站点列表查询 | Query：`area`, `keyword` -> `StationItem[]` |
 | 11 | `PUT /api/stations/{id}` | 更新站点容量与阈值 | `{ name, capacity, baseTarget, urgentPct, triggerPct, clearPct }` -> `StationItem` |
 | 12 | `GET /api/stations/{id}/rides` | 单站借还趋势数据 | `{ stationId, stationCode, stationName, items: [{ simAt, out, in }] }` |
-| 13 | `GET /api/events` | 作息事件列表 | `EventItem[]`（含关联目标站点 `targets`） |
+| 13 | `GET /api/events` | 作息事件列表 | `EventItem[]` |
 | 14 | `POST /api/events` | 新增作息事件 | `{ name, kind, localTime, leadMinutes, weekdays, enabled, targets }` -> `EventItem` |
-| 15 | `PUT /api/events/{id}` | 编辑 / 启停作息事件 | 同上（后端另提供 `DELETE /api/events/{id}` 删除） |
-| 16 | `PUT /api/trucks/{id}` | 配置调度车 | `{ area, capacity, enabled }` -> `TruckItem`（后端另提供 `GET /api/trucks` 查询） |
+| 15 | `PUT /api/events/{id}` | 编辑 / 启停作息事件 | 同上（另提供 `DELETE /api/events/{id}`） |
+| 16 | `PUT /api/trucks/{id}` | 配置调度车 | `{ area, capacity, enabled }` -> `TruckItem`（另提供 `GET /api/trucks`） |
 
 > 补充：免登录健康探活接口 `GET /api/health` 返回 `{ "code": 0, "message": "ok", "data": { "ready": true } }`。
+
+---
+
+## 九、相关文档
+
+- [三个高峰场景的调度效率实测](docs/调度效率实测.md)
+- [Windows 原生部署与排查](docs/Windows部署.md)
+- [Agent 自动部署说明](AGENTS.md)
